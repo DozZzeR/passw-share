@@ -1,7 +1,7 @@
 import type { FastifyInstance } from 'fastify';
 import type { Services } from '../app.js';
 import { requireAuth } from '../http/auth-plugin.js';
-import { addMemberBody, createCategoryBody, createProjectBody, idParams } from './schemas.js';
+import { addMemberBody, createCategoryBody, createProjectBody, idParams, memberParams } from './schemas.js';
 
 export function projectRoutes(app: FastifyInstance, { vault }: Services): void {
   app.get('/projects', async (request) => vault.listProjects(requireAuth(request).user.id));
@@ -12,6 +12,12 @@ export function projectRoutes(app: FastifyInstance, { vault }: Services): void {
     return reply.status(201).send(await vault.createProject(user.id, body));
   });
 
+  app.get('/projects/:id/categories', async (request) => {
+    const { user } = requireAuth(request);
+    const { id } = idParams.parse(request.params);
+    return vault.listCategories(user.id, id);
+  });
+
   app.post('/projects/:id/categories', async (request, reply) => {
     const { user } = requireAuth(request);
     const { id } = idParams.parse(request.params);
@@ -19,10 +25,23 @@ export function projectRoutes(app: FastifyInstance, { vault }: Services): void {
     return reply.status(201).send(await vault.createCategory(user.id, id, body));
   });
 
+  app.get('/projects/:id/members', async (request) => {
+    const { user } = requireAuth(request);
+    const { id } = idParams.parse(request.params);
+    return vault.listProjectMembers(user.id, id);
+  });
+
   app.post('/projects/:id/members', async (request, reply) => {
     const { user } = requireAuth(request);
     const { id } = idParams.parse(request.params);
     const body = addMemberBody.parse(request.body);
     return reply.status(201).send(await vault.addProjectMember(user.id, id, body));
+  });
+
+  app.delete('/projects/:id/members/:userId', async (request, reply) => {
+    const { user } = requireAuth(request);
+    const { id, userId } = memberParams.parse(request.params);
+    await vault.removeProjectMember(user.id, id, userId);
+    return reply.status(204).send();
   });
 }

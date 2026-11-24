@@ -110,6 +110,12 @@ export interface GrantRequest extends GrantTarget {
   level: GrantLevel;
 }
 
+export interface GrantFilter {
+  projectId?: Id;
+  targetType?: TargetType;
+  targetId?: Id;
+}
+
 export interface AccessGrant extends Omit<GrantRequest, 'projectId'> {
   id: Id;
   grantedBy: Id;
@@ -152,7 +158,14 @@ export class DomainError extends Error {
 
 export interface AuditMeta {
   'user.registered': { projectId: Id };
+  'user.bootstrapped': { projectId: Id };
+  'workspace.created': { kind: Exclude<WorkspaceKind, 'personal'> };
   'project.created': { workspaceId: Id };
+  'project.member_added': { userId: Id; role: ProjectRole };
+  'project.member_removed': { userId: Id };
+  'group.created': Record<string, never>;
+  'group.member_added': { userId: Id };
+  'group.member_removed': { userId: Id };
   'secret.created': { projectId: Id; categoryId: Id | null; version: number };
   'secret.updated': { projectId: Id; categoryId: Id | null; version: number };
   'secret.revealed': { projectId: Id; categoryId: Id | null; version: number };
@@ -178,7 +191,7 @@ export interface AuditMeta {
 }
 
 export type AuditAction = keyof AuditMeta;
-export type AuditTargetType = 'user' | 'project' | 'secret' | 'grant';
+export type AuditTargetType = 'user' | 'project' | 'secret' | 'grant' | 'workspace' | 'group';
 
 export type AuditEvent = {
   [Action in AuditAction]: {

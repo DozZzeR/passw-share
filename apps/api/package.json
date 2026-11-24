@@ -13,6 +13,10 @@
   "dependencies": {
     "@passw-share/core": "0.1.0",
     "fastify": "^5.2.1",
+    "pg": "^8.13.3",
     "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@types/pg": "^8.11.11"
   }
 }

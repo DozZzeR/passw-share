@@ -1,9 +1,15 @@
 import type { FastifyInstance } from 'fastify';
 import type { Services } from '../app.js';
 import { requireAuth } from '../http/auth-plugin.js';
-import { grantBody, idParams } from './schemas.js';
+import { grantBody, idParams, listGrantsQuery } from './schemas.js';
 
 export function grantRoutes(app: FastifyInstance, { vault }: Services): void {
+  app.get('/grants', async (request) => {
+    const { user } = requireAuth(request);
+    const filter = listGrantsQuery.parse(request.query);
+    return vault.listGrants(user.id, filter);
+  });
+
   app.post('/grants', async (request, reply) => {
     const { user } = requireAuth(request);
     const body = grantBody.parse(request.body);

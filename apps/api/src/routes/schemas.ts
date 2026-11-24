@@ -11,6 +11,7 @@ const grantLevel = z.enum(['see', 'read', 'write', 'share']);
 const projectRole = z.enum(projectRoles);
 
 export const idParams = z.object({ id }).strict();
+export const memberParams = z.object({ id, userId: id }).strict();
 
 export const inviteBody = z.object({ email }).strict();
 export const registerBody = z.object({ inviteToken: z.string().min(16).max(256), name: text, password }).strict();
@@ -22,9 +23,12 @@ export const loginBody = z.object({
 export const refreshBody = z.object({ refreshToken: z.string().min(16).max(256) }).strict();
 export const statusBody = z.object({ status: z.enum(['active', 'disabled']) }).strict();
 
+export const createWorkspaceBody = z.object({ name: text, kind: z.enum(['company', 'client']) }).strict();
 export const createProjectBody = z.object({ name: text, workspaceId: id.optional() }).strict();
 export const createCategoryBody = z.object({ name: text, slug: z.string().max(64).optional() }).strict();
 export const addMemberBody = z.object({ userId: id, role: projectRole }).strict();
+export const createGroupBody = z.object({ name: text }).strict();
+export const addGroupMemberBody = z.object({ userId: id }).strict();
 
 const payload = z.object({
   password: z.string().max(10_000),
@@ -57,6 +61,12 @@ export const grantBody = z.object({
   principalType: z.enum(['user', 'group', 'project_role']),
   principalId: id,
   level: grantLevel,
+}).strict();
+
+export const listGrantsQuery = z.object({
+  projectId: id.optional(),
+  targetType: z.enum(['project', 'category', 'secret']).optional(),
+  targetId: id.optional(),
 }).strict();
 
 export const auditQuery = z.object({ limit: z.coerce.number().int().min(1).max(1000).default(200) }).strict();

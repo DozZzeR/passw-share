@@ -1,4 +1,4 @@
-import { accessLevels, DomainError } from './types.js';
+import { accessLevels, DomainError, projectRoles } from './types.js';
 import type { AuditAction, AuditEvent, AuditMeta, AuditTargetType, Id } from './types.js';
 
 type Validator = (value: unknown) => boolean;
@@ -12,6 +12,8 @@ const version: Validator = (value) => typeof value === 'number' && Number.isSafe
 const level: Validator = (value) => accessLevels.slice(1).some((candidate) => candidate === value);
 const scope: Validator = (value) => value === 'project' || value === 'category' || value === 'secret';
 const reason: Validator = (value) => value === 'manual' || value === 'moved' || value === 'deleted';
+const teamWorkspaceKind: Validator = (value) => value === 'company' || value === 'client';
+const role: Validator = (value) => projectRoles.some((candidate) => candidate === value);
 const secretMeta = { projectId: id, categoryId: nullableId, version };
 const grantMeta = { targetType: scope, targetId: id, level };
 
@@ -22,7 +24,14 @@ const schemas: {
   }
 } = {
   'user.registered': { target: 'user', fields: { projectId: id } },
+  'user.bootstrapped': { target: 'user', fields: { projectId: id } },
+  'workspace.created': { target: 'workspace', fields: { kind: teamWorkspaceKind } },
   'project.created': { target: 'project', fields: { workspaceId: id } },
+  'project.member_added': { target: 'project', fields: { userId: id, role } },
+  'project.member_removed': { target: 'project', fields: { userId: id } },
+  'group.created': { target: 'group', fields: {} },
+  'group.member_added': { target: 'group', fields: { userId: id } },
+  'group.member_removed': { target: 'group', fields: { userId: id } },
   'secret.created': { target: 'secret', fields: secretMeta },
   'secret.updated': { target: 'secret', fields: secretMeta },
   'secret.revealed': { target: 'secret', fields: secretMeta },

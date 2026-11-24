@@ -43,6 +43,17 @@ const webSources = {
   rules: reactHooks.configs.recommended.rules,
 };
 
+// Services must stay storage-agnostic: no direct pg or db adapter imports.
+const serviceDbBoundary = {
+  files: ['apps/api/src/services/**/*.{ts,js}'],
+  rules: {
+    'no-restricted-imports': ['error', {
+      paths: [{ name: 'pg', message: 'Services must use store interfaces, never pg directly.' }],
+      patterns: [{ group: ['**/db/*', '../db/*'], message: 'Services must not import database adapters.' }],
+    }],
+  },
+};
+
 export default tseslint.config(
   { ignores: ['**/dist/**', '**/*.tsbuildinfo'] },
   js.configs.recommended,
@@ -50,6 +61,7 @@ export default tseslint.config(
   { languageOptions: { globals: globals.node } },
   typedSources,
   webSources,
+  serviceDbBoundary,
   ...forbiddenPatterns.map((pattern) => ({
     files: pattern.include,
     ignores: pattern.exclude,

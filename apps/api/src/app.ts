@@ -10,18 +10,24 @@ import { registerErrorHandler } from './http/error-handler.js';
 import { auditRoutes } from './routes/audit.js';
 import { authRoutes } from './routes/auth.js';
 import { grantRoutes } from './routes/grants.js';
+import { groupRoutes } from './routes/groups.js';
 import { projectRoutes } from './routes/projects.js';
 import { secretRoutes } from './routes/secrets.js';
 import { userRoutes } from './routes/users.js';
+import { workspaceRoutes } from './routes/workspaces.js';
 import { AuditService } from './services/audit-service.js';
 import type { AuditReader } from './services/audit-service.js';
 import { AuthService } from './services/auth-service.js';
+import type { InviteStore, SessionStore } from './services/auth-stores.js';
 import { RateLimiter } from './services/rate-limiter.js';
 import { SessionService } from './services/session-service.js';
 
 export interface AppDeps {
   store: VaultStore & AuditReader;
   crypto: VaultCrypto;
+  sessions?: SessionStore;
+  invites?: InviteStore;
+  healthCheck?: () => Promise<void>;
   config?: Partial<ApiConfig>;
   now?: () => number;
   logger?: FastifyServerOptions['logger'];
@@ -38,6 +44,7 @@ export interface Services {
 
 export type { ApiConfig } from './config.js';
 export type { AuditReader } from './services/audit-service.js';
+export type { InviteStore, SessionStore } from './services/auth-stores.js';
 
 /** Builds a fully wired app without listening; callers decide whether to `listen()` or `inject()`. */
 export function buildApp(deps: AppDeps): FastifyInstance {
@@ -45,10 +52,10 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   const now = deps.now ?? Date.now;
   const vault = new VaultService(deps.store, deps.crypto);
   const limiter = new RateLimiter(now);
-  const sessions = new SessionService(config, now);
+  const sessions = deps.sessions ?? new SessionService(config, now);
   const services: Services = {
     config, vault, limiter,
-    auth: new AuthService(vault, sessions, limiter, config, now),
+    auth: new AuthService(vault, sessions, limiter, config, now, deps.invites),
     audit: new AuditService(vault, deps.store),
   };
 
@@ -61,9 +68,20 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     return payload;
   });
 
+  app.get('/health', async (_request, reply) => {
+    try {
+      await deps.healthCheck?.();
+      return { status: 'ok' };
+    } catch {
+      return reply.status(503).send({ status: 'unavailable' });
+    }
+  });
+
   authRoutes(app, services);
   userRoutes(app, services);
+  workspaceRoutes(app, services);
   projectRoutes(app, services);
+  groupRoutes(app, services);
   secretRoutes(app, services);
   grantRoutes(app, services);
   auditRoutes(app, services);

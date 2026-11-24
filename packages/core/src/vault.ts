@@ -7,10 +7,13 @@ import { makeAuditEvent } from './audit.js';
 import type { VaultChange, VaultCrypto, VaultLock, VaultStore } from './ports.js';
 import { DomainError } from './types.js';
 import type {
-  AccessGrant, AuditAction, AuditEvent, AuditMeta, Category, DomainErrorCode, GrantRequest, GrantTarget,
-  Id, Project, ProjectMember, ProjectRole, Secret, SecretMetadata, SecretPayload, SecretSummary, User,
-  UserStatus, VaultSnapshot, Workspace,
+  AccessGrant, AuditAction, AuditEvent, AuditMeta, Category, DomainErrorCode, GrantFilter, GrantRequest,
+  GrantTarget, Group, Id, Project, ProjectMember, ProjectRole, Secret, SecretMetadata, SecretPayload,
+  SecretSummary, User, UserStatus, VaultSnapshot, Workspace, WorkspaceKind,
 } from './types.js';
+import {
+  queryCategories, queryGrants, queryGroups, queryProjectMembers, queryUsers, queryWorkspaces,
+} from './vault-queries.js';
 
 export interface Registration {
   email: string;
@@ -22,6 +25,15 @@ export interface RegistrationResult {
   userId: Id;
   workspaceId: Id;
   projectId: Id;
+}
+
+export interface CreateWorkspace {
+  name: string;
+  kind: Exclude<WorkspaceKind, 'personal'>;
+}
+
+export interface CreateGroup {
+  name: string;
 }
 
 export interface CreateProject {
@@ -156,7 +168,7 @@ export class VaultService {
     const project: Project = {
       id: this.crypto.generateId(), workspaceId: workspace.id, name: 'Personal', createdBy: user.id, isPersonal: true,
     };
-    return this.store.withLocks([`email:${email}`], async () => {
+    return this.store.withLocks(['system:bootstrap', `email:${email}`], async () => {
       const snapshot = await this.store.read();
       if ([...snapshot.users.values()].some((existing) => existing.email.trim().toLowerCase() === email)) {
         throw new DomainError('DUPLICATE_EMAIL');
@@ -166,6 +178,45 @@ export class VaultService {
         audit: [this.event(user.id, 'user.registered', user.id, { projectId: project.id })],
       });
       return { userId: user.id, workspaceId: workspace.id, projectId: project.id };
+    });
+  }
+
+  /** Creates the first super_admin on an empty vault; fails with CONFLICT once any user exists. */
+  async bootstrapSuperAdmin(input: Registration): Promise<RegistrationResult> {
+    const email = normalizeEmail(input.email);
+    const user: User = {
+      id: this.crypto.generateId(), email, name: required(input.name), passwordHash: required(input.passwordHash),
+      systemRole: 'super_admin', status: 'active',
+    };
+    const workspace: Workspace = {
+      id: this.crypto.generateId(), kind: 'personal', name: 'Personal', ownerUserId: user.id,
+    };
+    const project: Project = {
+      id: this.crypto.generateId(), workspaceId: workspace.id, name: 'Personal', createdBy: user.id, isPersonal: true,
+    };
+    return this.store.withLocks(['system:bootstrap', `email:${email}`], async () => {
+      const snapshot = await this.store.read();
+      if (snapshot.users.size > 0) throw new DomainError('CONFLICT');
+      await this.commit({
+        users: [user], workspaces: [workspace], projects: [project],
+        audit: [this.event(user.id, 'user.bootstrapped', user.id, { projectId: project.id })],
+      });
+      return { userId: user.id, workspaceId: workspace.id, projectId: project.id };
+    });
+  }
+
+  async createWorkspace(actorId: Id, input: CreateWorkspace): Promise<Workspace> {
+    const name = required(input.name);
+    if (input.kind !== 'company' && input.kind !== 'client') throw new DomainError('INVALID_INPUT');
+    const workspace: Workspace = { id: this.crypto.generateId(), kind: input.kind, name };
+    return this.store.withLocks([`workspace:${workspace.id}`], async () => {
+      const snapshot = await this.store.read();
+      approve(isAdmin(snapshot.users.get(actorId)));
+      await this.commit({
+        workspaces: [workspace],
+        audit: [this.event(actorId, 'workspace.created', workspace.id, { kind: input.kind })],
+      });
+      return workspace;
     });
   }
 
@@ -180,7 +231,14 @@ export class VaultService {
       const snapshot = await this.store.read();
       const workspace = snapshot.workspaces.get(workspaceId);
       approve(canCreateProject(snapshot, actorId, workspace));
-      if (requestedWorkspace !== undefined && !workspace) throw new DomainError('NOT_FOUND');
+      if (requestedWorkspace !== undefined) {
+        if (!workspace) throw new DomainError('NOT_FOUND');
+        const actor = snapshot.users.get(actorId);
+        const canUseWorkspace = isAdmin(actor) || snapshot.projectMembers.some((member) =>
+          member.userId === actorId && member.role === 'project_admin' &&
+          snapshot.projects.get(member.projectId)?.workspaceId === workspace.id);
+        approve(canUseWorkspace);
+      }
       await this.commit({
         workspaces: workspace ? [] : [{ id: workspaceId, name, kind: 'company' }],
         projects: [project],
@@ -248,6 +306,10 @@ export class VaultService {
     });
   }
 
+  async listWorkspaces(actorId: Id): Promise<Workspace[]> {
+    return queryWorkspaces(await this.store.read(), actorId);
+  }
+
   async listProjects(actorId: Id): Promise<Project[]> {
     const snapshot = await this.store.read();
     const active = snapshot.users.get(actorId)?.status === 'active';
@@ -255,6 +317,26 @@ export class VaultService {
       hasAccess(evaluateProjectAccess(snapshot, actorId, project.id), 'see') ||
       (active && snapshot.projectMembers.some((member) =>
         member.projectId === project.id && member.userId === actorId)));
+  }
+
+  async listCategories(actorId: Id, projectId: Id): Promise<Category[]> {
+    return queryCategories(await this.store.read(), actorId, projectId);
+  }
+
+  async listProjectMembers(actorId: Id, projectId: Id): Promise<ProjectMember[]> {
+    return queryProjectMembers(await this.store.read(), actorId, projectId);
+  }
+
+  async listGrants(actorId: Id, filter?: GrantFilter): Promise<AccessGrant[]> {
+    return queryGrants(await this.store.read(), actorId, filter);
+  }
+
+  async listGroups(actorId: Id): Promise<Group[]> {
+    return queryGroups(await this.store.read(), actorId);
+  }
+
+  async listUsers(actorId: Id): Promise<User[]> {
+    return queryUsers(await this.store.read(), actorId);
   }
 
   async createCategory(actorId: Id, projectId: Id, input: CreateCategory): Promise<Category> {
@@ -283,8 +365,90 @@ export class VaultService {
           snapshot.users.get(member.userId)?.status !== 'active') throw new DomainError('INVALID_INPUT');
       if (snapshot.projectMembers.some((existing) =>
         existing.projectId === projectId && existing.userId === member.userId)) throw new DomainError('CONFLICT');
-      await this.commit({ projectMembers: [member], audit: [] });
+      await this.commit({
+        projectMembers: [member],
+        audit: [this.event(actorId, 'project.member_added', projectId, { userId: member.userId, role: member.role })],
+      });
       return member;
+    });
+  }
+
+  /** Removes a project member; refuses to remove the last project_admin to avoid orphaned projects. */
+  async removeProjectMember(actorId: Id, projectId: Id, userId: Id): Promise<void> {
+    const targetUserId = required(userId);
+    return this.store.withLocks([`project:${projectId}`], async () => {
+      const snapshot = await this.store.read();
+      const project = snapshot.projects.get(projectId);
+      if (!project) throw new DomainError('NOT_FOUND');
+      approve(hasAccess(evaluateProjectAccess(snapshot, actorId, projectId), 'share'));
+      if (project.isPersonal || snapshot.workspaces.get(project.workspaceId)?.kind === 'personal') {
+        throw new DomainError('INVALID_INPUT');
+      }
+      const members = snapshot.projectMembers.filter((member) => member.projectId === projectId);
+      const target = members.find((member) => member.userId === targetUserId);
+      if (!target) throw new DomainError('NOT_FOUND');
+      if (target.role === 'project_admin' && members.filter((m) => m.role === 'project_admin').length <= 1) {
+        throw new DomainError('CONFLICT');
+      }
+      await this.commit({
+        removedProjectMembers: [{ projectId, userId: targetUserId }],
+        audit: [this.event(actorId, 'project.member_removed', projectId, { userId: targetUserId })],
+      });
+    });
+  }
+
+  async createGroup(actorId: Id, input: CreateGroup): Promise<Group> {
+    const name = required(input.name).trim();
+    const normalized = name.toLowerCase();
+    const group: Group = { id: this.crypto.generateId(), name, memberUserIds: [] };
+    return this.store.withLocks([`group:name:${normalized}`], async () => {
+      const snapshot = await this.store.read();
+      approve(isAdmin(snapshot.users.get(actorId)));
+      if ([...snapshot.groups.values()].some((existing) => existing.name.trim().toLowerCase() === normalized)) {
+        throw new DomainError('CONFLICT');
+      }
+      await this.commit({
+        groups: [group],
+        audit: [this.event(actorId, 'group.created', group.id, {})],
+      });
+      return group;
+    });
+  }
+
+  async addGroupMember(actorId: Id, groupId: Id, userId: Id): Promise<Group> {
+    const targetUserId = required(userId);
+    return this.store.withLocks([`group:${groupId}`], async () => {
+      const snapshot = await this.store.read();
+      approve(isAdmin(snapshot.users.get(actorId)));
+      const group = snapshot.groups.get(groupId);
+      if (!group) throw new DomainError('NOT_FOUND');
+      if (snapshot.users.get(targetUserId)?.status !== 'active') throw new DomainError('INVALID_INPUT');
+      if (group.memberUserIds.includes(targetUserId)) throw new DomainError('CONFLICT');
+      const updated: Group = { ...group, memberUserIds: [...group.memberUserIds, targetUserId] };
+      await this.commit({
+        groups: [updated],
+        audit: [this.event(actorId, 'group.member_added', groupId, { userId: targetUserId })],
+      });
+      return updated;
+    });
+  }
+
+  async removeGroupMember(actorId: Id, groupId: Id, userId: Id): Promise<Group> {
+    const targetUserId = required(userId);
+    return this.store.withLocks([`group:${groupId}`], async () => {
+      const snapshot = await this.store.read();
+      approve(isAdmin(snapshot.users.get(actorId)));
+      const group = snapshot.groups.get(groupId);
+      if (!group) throw new DomainError('NOT_FOUND');
+      if (!group.memberUserIds.includes(targetUserId)) throw new DomainError('NOT_FOUND');
+      const updated: Group = {
+        ...group, memberUserIds: group.memberUserIds.filter((memberId) => memberId !== targetUserId),
+      };
+      await this.commit({
+        groups: [updated],
+        audit: [this.event(actorId, 'group.member_removed', groupId, { userId: targetUserId })],
+      });
+      return updated;
     });
   }
 

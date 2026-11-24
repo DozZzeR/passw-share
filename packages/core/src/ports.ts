@@ -1,9 +1,15 @@
 import type {
-  AccessGrant, AuditEvent, Category, EncryptedEnvelope, Id, Project, ProjectMember, Secret, SecretPayload,
+  AccessGrant, AuditEvent, Category, EncryptedEnvelope, Group, Id, Project, ProjectMember, Secret, SecretPayload,
   User, VaultSnapshot, Workspace,
 } from './types.js';
 
-export type VaultLock = `project:${Id}` | `secret:${Id}` | `workspace:${Id}` | `email:${string}`;
+export type VaultLock =
+  | `project:${Id}`
+  | `secret:${Id}`
+  | `workspace:${Id}`
+  | `email:${string}`
+  | `group:${Id}`
+  | 'system:bootstrap';
 
 export interface VaultCrypto {
   generateId(): Id;
@@ -18,12 +24,19 @@ export interface SecretChange {
   value: Secret | null;
 }
 
+export interface ProjectMemberKey {
+  projectId: Id;
+  userId: Id;
+}
+
 export interface VaultChange {
   users?: readonly User[];
   workspaces?: readonly Workspace[];
   projects?: readonly Project[];
   categories?: readonly Category[];
+  groups?: readonly Group[];
   projectMembers?: readonly ProjectMember[];
+  removedProjectMembers?: readonly ProjectMemberKey[];
   secret?: SecretChange;
   grants?: readonly AccessGrant[];
   audit: readonly AuditEvent[];

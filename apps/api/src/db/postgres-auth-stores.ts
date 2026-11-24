@@ -1,0 +1,198 @@
+import { DomainError } from '@passw-share/core';
+import type { Id } from '@passw-share/core';
+import type { Pool, PoolClient } from 'pg';
+import type { ApiConfig } from '../config.js';
+import { hashToken, newId, newToken } from '../security/auth-crypto.js';
+import type {
+  ClientType, CredentialKind, InviteRecord, InviteStore, IssuedTokens, SessionInfo, SessionStore,
+} from '../services/auth-stores.js';
+import type { PostgresVaultStore } from './postgres-vault-store.js';
+
+interface InviteRow {
+  id: string;
+  email: string;
+  expires_at: string;
+}
+
+interface SessionAuthRow {
+  session_id: string;
+  user_id: string;
+}
+
+interface RefreshRow {
+  session_id: string;
+  user_id: string;
+  kind: CredentialKind | 'refresh';
+  token_expires_at: string;
+  session_expires_at: string;
+  retired_at: string | null;
+}
+
+/**
+ * PostgreSQL single-use invitation store.
+ * Consumes the invitation inside the exact same REPEATABLE READ transaction as user creation,
+ * so a process crash before commit rolls back the invite deletion automatically.
+ */
+export class PostgresInviteStore implements InviteStore {
+  constructor(private readonly pool: Pool, private readonly vaultStore: PostgresVaultStore) {}
+
+  async save(tokenHash: string, invite: InviteRecord): Promise<void> {
+    await this.pool.query(
+      'INSERT INTO invitations (token_hash, id, email, expires_at) VALUES ($1, $2, $3, $4)',
+      [tokenHash, invite.id, invite.email, invite.expiresAt],
+    );
+  }
+
+  async peek(tokenHash: string, nowMs: number): Promise<InviteRecord | null> {
+    const result = await this.pool.query<InviteRow>(
+      'SELECT id, email, expires_at FROM invitations WHERE token_hash = $1 AND expires_at > $2',
+      [tokenHash, nowMs],
+    );
+    const row = result.rows[0];
+    return row ? { id: row.id, email: row.email, expiresAt: Number(row.expires_at) } : null;
+  }
+
+  async consumeAndRun<T>(tokenHash: string, nowMs: number, run: (invite: InviteRecord) => Promise<T>): Promise<T> {
+    const preview = await this.peek(tokenHash, nowMs);
+    if (!preview) throw new DomainError('INVALID_INPUT');
+    const normalizedEmail = preview.email.trim().toLowerCase();
+    return this.vaultStore.withLocks(['system:bootstrap', `email:${normalizedEmail}`], async () => {
+      const client = this.vaultStore.activeClient();
+      if (!client) throw new DomainError('STORAGE_FAILURE');
+      const result = await client.query<InviteRow>(
+        'DELETE FROM invitations WHERE token_hash = $1 RETURNING id, email, expires_at',
+        [tokenHash],
+      );
+      const row = result.rows[0];
+      if (!row || Number(row.expires_at) <= nowMs) throw new DomainError('INVALID_INPUT');
+      return run({ id: row.id, email: row.email, expiresAt: Number(row.expires_at) });
+    });
+  }
+}
+
+/**
+ * PostgreSQL session store storing only SHA-256 token digests.
+ * Refresh rotation locks the token and session rows (FOR UPDATE) so concurrent refreshes
+ * serialize and replay of any retired token immediately revokes the whole session.
+ */
+export class PostgresSessionStore implements SessionStore {
+  constructor(
+    private readonly pool: Pool,
+    private readonly config: ApiConfig,
+    private readonly now: () => number = Date.now,
+  ) {}
+
+  async create(userId: Id, clientType: ClientType): Promise<IssuedTokens> {
+    const nowMs = this.now();
+    const sessionId = newId();
+    const ttl = clientType === 'extension' ? this.config.refreshTokenTtlMs : this.config.sessionTtlMs;
+    const client = await this.pool.connect();
+    let broken = false;
+    try {
+      await client.query('BEGIN');
+      await client.query(
+        'INSERT INTO sessions (id, user_id, expires_at) VALUES ($1, $2, $3)',
+        [sessionId, userId, nowMs + ttl],
+      );
+      const tokens: IssuedTokens = { sessionId };
+      tokens.cookieToken = await this.#issue(client, sessionId, 'cookie', nowMs + this.config.sessionTtlMs);
+      if (clientType === 'extension') {
+        tokens.accessToken = await this.#issue(client, sessionId, 'access', nowMs + this.config.accessTokenTtlMs);
+        tokens.refreshToken = await this.#issue(client, sessionId, 'refresh', nowMs + this.config.refreshTokenTtlMs);
+      }
+      await client.query('COMMIT');
+      return tokens;
+    } catch (error) {
+      try {
+        await client.query('ROLLBACK');
+      } catch {
+        broken = true;
+      }
+      throw error;
+    } finally {
+      client.release(broken);
+    }
+  }
+
+  async authenticate(token: string, kind: CredentialKind): Promise<SessionInfo | null> {
+    const nowMs = this.now();
+    const result = await this.pool.query<SessionAuthRow>(`
+      SELECT s.id AS session_id, s.user_id
+      FROM session_tokens t
+      JOIN sessions s ON s.id = t.session_id
+      WHERE t.token_hash = $1
+        AND t.kind = $2
+        AND t.retired_at IS NULL
+        AND t.expires_at > $3
+        AND s.expires_at > $3
+    `, [hashToken(token), kind, nowMs]);
+    const row = result.rows[0];
+    return row ? { sessionId: row.session_id, userId: row.user_id } : null;
+  }
+
+  async refresh(refreshToken: string): Promise<(IssuedTokens & SessionInfo) | null> {
+    const digest = hashToken(refreshToken);
+    const nowMs = this.now();
+    const client = await this.pool.connect();
+    let broken = false;
+    try {
+      await client.query('BEGIN');
+      const found = await client.query<RefreshRow>(`
+        SELECT s.id AS session_id, s.user_id, t.kind,
+               t.expires_at AS token_expires_at, s.expires_at AS session_expires_at, t.retired_at
+        FROM session_tokens t
+        JOIN sessions s ON s.id = t.session_id
+        WHERE t.token_hash = $1
+        FOR UPDATE OF t, s
+      `, [digest]);
+      const row = found.rows[0];
+      if (!row || row.kind !== 'refresh') {
+        await client.query('ROLLBACK');
+        return null;
+      }
+      if (row.retired_at !== null) {
+        // Replay detected: revoke the entire session immediately.
+        await client.query('DELETE FROM sessions WHERE id = $1', [row.session_id]);
+        await client.query('COMMIT');
+        return null;
+      }
+      if (Number(row.token_expires_at) <= nowMs || Number(row.session_expires_at) <= nowMs) {
+        await client.query('ROLLBACK');
+        return null;
+      }
+
+      await client.query('UPDATE session_tokens SET retired_at = $2 WHERE token_hash = $1', [digest, nowMs]);
+      await client.query("DELETE FROM session_tokens WHERE session_id = $1 AND kind = 'access'", [row.session_id]);
+      const accessToken = await this.#issue(client, row.session_id, 'access', nowMs + this.config.accessTokenTtlMs);
+      const nextRefresh = await this.#issue(client, row.session_id, 'refresh', nowMs + this.config.refreshTokenTtlMs);
+      await client.query('COMMIT');
+      return { sessionId: row.session_id, userId: row.user_id, accessToken, refreshToken: nextRefresh };
+    } catch (error) {
+      try {
+        await client.query('ROLLBACK');
+      } catch {
+        broken = true;
+      }
+      throw error;
+    } finally {
+      client.release(broken);
+    }
+  }
+
+  async revoke(sessionId: Id): Promise<void> {
+    await this.pool.query('DELETE FROM sessions WHERE id = $1', [sessionId]);
+  }
+
+  async revokeUser(userId: Id): Promise<void> {
+    await this.pool.query('DELETE FROM sessions WHERE user_id = $1', [userId]);
+  }
+
+  async #issue(client: PoolClient, sessionId: Id, kind: CredentialKind | 'refresh', expiresAt: number): Promise<string> {
+    const token = newToken();
+    await client.query(
+      'INSERT INTO session_tokens (token_hash, session_id, kind, expires_at) VALUES ($1, $2, $3, $4)',
+      [hashToken(token), sessionId, kind, expiresAt],
+    );
+    return token;
+  }
+}

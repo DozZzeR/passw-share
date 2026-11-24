@@ -1,9 +1,9 @@
 import type { Id } from '@passw-share/core';
 import type { ApiConfig } from '../config.js';
 import { hashToken, newId, newToken } from '../security/auth-crypto.js';
+import type { ClientType, CredentialKind, IssuedTokens, SessionInfo, SessionStore } from './auth-stores.js';
 
-export type ClientType = 'web' | 'extension';
-export type CredentialKind = 'cookie' | 'access';
+export type { ClientType, CredentialKind, IssuedTokens, SessionInfo } from './auth-stores.js';
 
 interface TokenEntry {
   sessionId: Id;
@@ -19,23 +19,11 @@ interface Session {
   issued: Set<string>;
 }
 
-export interface IssuedTokens {
-  sessionId: Id;
-  cookieToken?: string;
-  accessToken?: string;
-  refreshToken?: string;
-}
-
-export interface SessionInfo {
-  sessionId: Id;
-  userId: Id;
-}
-
 /**
- * In-memory session registry that stores only SHA-256 digests of tokens. Every mutation is
- * synchronous (no await between check and write), which makes refresh rotation race-free.
+ * In-memory session registry that stores only SHA-256 digests of tokens. Every mutation completes
+ * synchronously before the returned promise resolves, keeping refresh rotation race-free.
  */
-export class SessionService {
+export class SessionService implements SessionStore {
   readonly #sessions = new Map<Id, Session>();
   readonly #tokens = new Map<string, TokenEntry>();
   /** Retired refresh digests → session, used for replay detection. */
@@ -43,7 +31,7 @@ export class SessionService {
 
   constructor(private readonly config: ApiConfig, private readonly now: () => number = Date.now) {}
 
-  create(userId: Id, clientType: ClientType): IssuedTokens {
+  async create(userId: Id, clientType: ClientType): Promise<IssuedTokens> {
     const ttl = clientType === 'extension' ? this.config.refreshTokenTtlMs : this.config.sessionTtlMs;
     const session: Session = { id: newId(), userId, expiresAt: this.now() + ttl, issued: new Set() };
     this.#sessions.set(session.id, session);
@@ -53,7 +41,7 @@ export class SessionService {
     return tokens;
   }
 
-  authenticate(token: string, kind: CredentialKind): SessionInfo | null {
+  async authenticate(token: string, kind: CredentialKind): Promise<SessionInfo | null> {
     const entry = this.#tokens.get(hashToken(token));
     const session = entry && this.#sessions.get(entry.sessionId);
     if (!entry || !session || entry.kind !== kind) return null;
@@ -62,11 +50,11 @@ export class SessionService {
   }
 
   /** Single-use rotation. Reusing a retired refresh token revokes the whole session. */
-  refresh(refreshToken: string): (IssuedTokens & SessionInfo) | null {
+  async refresh(refreshToken: string): Promise<(IssuedTokens & SessionInfo) | null> {
     const digest = hashToken(refreshToken);
     const replayed = this.#retired.get(digest);
     if (replayed !== undefined) {
-      this.revoke(replayed);
+      this.#revokeSync(replayed);
       return null;
     }
     const entry = this.#tokens.get(digest);
@@ -81,19 +69,23 @@ export class SessionService {
     return { ...this.#issuePair(session), sessionId: session.id, userId: session.userId };
   }
 
-  revoke(sessionId: Id): void {
+  async revoke(sessionId: Id): Promise<void> {
+    this.#revokeSync(sessionId);
+  }
+
+  async revokeUser(userId: Id): Promise<void> {
+    for (const session of [...this.#sessions.values()]) {
+      if (session.userId === userId) this.#revokeSync(session.id);
+    }
+  }
+
+  #revokeSync(sessionId: Id): void {
     const session = this.#sessions.get(sessionId);
     if (!session) return;
     this.#sessions.delete(sessionId);
     for (const digest of session.issued) {
       this.#tokens.delete(digest);
       this.#retired.delete(digest);
-    }
-  }
-
-  revokeUser(userId: Id): void {
-    for (const session of [...this.#sessions.values()]) {
-      if (session.userId === userId) this.revoke(session.id);
     }
   }
 

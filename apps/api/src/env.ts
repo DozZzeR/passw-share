@@ -1,0 +1,103 @@
+import { KeyRing } from '@passw-share/core';
+import { z } from 'zod';
+import type { ApiConfig } from './config.js';
+
+export interface BootstrapAdminConfig {
+  email: string;
+  name: string;
+  password: string;
+}
+
+export interface ServerEnv {
+  host: string;
+  port: number;
+  databaseUrl: string;
+  runMigrations: boolean;
+  keyRing: KeyRing;
+  apiConfig: Partial<ApiConfig>;
+  bootstrapAdmin?: BootstrapAdminConfig;
+}
+
+const boolFlag = z.enum(['true', 'false']).transform((value) => value === 'true');
+
+const baseEnvSchema = z.object({
+  DATABASE_URL: z.string().trim().min(1).refine((url) => /^postgres(?:ql)?:\/\//.test(url), {
+    message: 'must be a postgres:// or postgresql:// connection string',
+  }),
+  HOST: z.string().trim().min(1).default('0.0.0.0'),
+  PORT: z.coerce.number().int().min(0).max(65535).default(3000),
+  KEK_ACTIVE_VERSION: z.coerce.number().int().positive(),
+  ALLOWED_ORIGINS: z.string().optional(),
+  SECURE_COOKIES: boolFlag.optional(),
+  RUN_MIGRATIONS: boolFlag.default('true'),
+  BOOTSTRAP_ADMIN_EMAIL: z.string().trim().email().optional(),
+  BOOTSTRAP_ADMIN_NAME: z.string().trim().min(1).max(200).optional(),
+  BOOTSTRAP_ADMIN_PASSWORD: z.string().min(12).max(1024).optional(),
+});
+
+const base64Pattern = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
+
+function decodeKek(raw: string, varName: string): Buffer {
+  const trimmed = raw.trim();
+  let decoded: Buffer;
+  if (/^[0-9a-fA-F]{64}$/.test(trimmed)) {
+    decoded = Buffer.from(trimmed, 'hex');
+  } else if (base64Pattern.test(trimmed)) {
+    decoded = Buffer.from(trimmed, 'base64');
+  } else {
+    throw new Error(`${varName} must be 64 hex chars or valid base64`);
+  }
+  if (decoded.length !== 32) {
+    throw new Error(`${varName} must decode to exactly 32 bytes`);
+  }
+  return decoded;
+}
+
+function loadKeyRing(env: Readonly<Record<string, string | undefined>>, activeVersion: number): KeyRing {
+  const keys: Record<number, Buffer> = {};
+  for (const [name, value] of Object.entries(env)) {
+    const match = /^KEK_V([1-9][0-9]*)$/.exec(name);
+    if (!match || value === undefined || value.trim().length === 0) continue;
+    const version = Number(match[1]);
+    keys[version] = decodeKek(value, name);
+  }
+  return new KeyRing(keys, activeVersion);
+}
+
+/** Parses and validates process environment into server settings and ApiConfig overrides. */
+export function parseServerEnv(env: Readonly<Record<string, string | undefined>>): ServerEnv {
+  const parsed = baseEnvSchema.parse(env);
+  const keyRing = loadKeyRing(env, parsed.KEK_ACTIVE_VERSION);
+
+  const apiConfig: Partial<ApiConfig> = {};
+  if (parsed.ALLOWED_ORIGINS !== undefined) {
+    const origins = parsed.ALLOWED_ORIGINS.split(',').map((item) => item.trim()).filter(Boolean);
+    if (origins.length === 0) throw new Error('ALLOWED_ORIGINS must contain at least one origin when set');
+    apiConfig.allowedOrigins = origins;
+  }
+  if (parsed.SECURE_COOKIES !== undefined) {
+    apiConfig.secureCookies = parsed.SECURE_COOKIES;
+  }
+
+  const bootstrapCount = [
+    parsed.BOOTSTRAP_ADMIN_EMAIL, parsed.BOOTSTRAP_ADMIN_NAME, parsed.BOOTSTRAP_ADMIN_PASSWORD,
+  ].filter((value) => value !== undefined).length;
+  if (bootstrapCount > 0 && bootstrapCount < 3) {
+    throw new Error('BOOTSTRAP_ADMIN_EMAIL, BOOTSTRAP_ADMIN_NAME and BOOTSTRAP_ADMIN_PASSWORD must all be set together');
+  }
+  const bootstrapAdmin = bootstrapCount === 3 ? {
+    email: parsed.BOOTSTRAP_ADMIN_EMAIL!,
+    name: parsed.BOOTSTRAP_ADMIN_NAME!,
+    password: parsed.BOOTSTRAP_ADMIN_PASSWORD!,
+  } : undefined;
+
+  return {
+    host: parsed.HOST,
+    port: parsed.PORT,
+    databaseUrl: parsed.DATABASE_URL,
+    runMigrations: parsed.RUN_MIGRATIONS,
+    keyRing,
+    apiConfig,
+    ...(bootstrapAdmin ? { bootstrapAdmin } : {}),
+  };
+}

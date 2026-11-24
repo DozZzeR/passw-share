@@ -94,16 +94,29 @@ export class InMemoryVaultStore implements VaultStore {
     }
 
     const audit = change.audit.map(makeAuditEvent);
+    let projectMembers = state.projectMembers;
+    if (change.removedProjectMembers?.length) {
+      const removed = new Set(change.removedProjectMembers.map((key) => `${key.projectId}\0${key.userId}`));
+      projectMembers = projectMembers.filter((member) => !removed.has(`${member.projectId}\0${member.userId}`));
+    }
+    if (change.projectMembers?.length) {
+      const incoming = copy(change.projectMembers);
+      const replaced = new Set(incoming.map((member) => `${member.projectId}\0${member.userId}`));
+      projectMembers = [
+        ...projectMembers.filter((member) => !replaced.has(`${member.projectId}\0${member.userId}`)),
+        ...incoming,
+      ];
+    }
+
     const next: VaultSnapshot = {
       ...state,
       users: writeRecords(state.users, change.users),
       workspaces: writeRecords(state.workspaces, change.workspaces),
       projects: writeRecords(state.projects, change.projects),
       categories: writeRecords(state.categories, change.categories),
+      groups: writeRecords(state.groups, change.groups),
       grants: writeRecords(state.grants, change.grants),
-      projectMembers: change.projectMembers?.length
-        ? [...state.projectMembers, ...copy(change.projectMembers)]
-        : state.projectMembers,
+      projectMembers,
       secrets,
     };
 

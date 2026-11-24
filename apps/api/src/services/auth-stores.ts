@@ -1,0 +1,69 @@
+import { DomainError } from '@passw-share/core';
+import type { Id } from '@passw-share/core';
+
+export type ClientType = 'web' | 'extension';
+export type CredentialKind = 'cookie' | 'access';
+
+export interface IssuedTokens {
+  sessionId: Id;
+  cookieToken?: string;
+  accessToken?: string;
+  refreshToken?: string;
+}
+
+export interface SessionInfo {
+  sessionId: Id;
+  userId: Id;
+}
+
+export interface SessionStore {
+  create(userId: Id, clientType: ClientType): Promise<IssuedTokens>;
+  authenticate(token: string, kind: CredentialKind): Promise<SessionInfo | null>;
+  refresh(refreshToken: string): Promise<(IssuedTokens & SessionInfo) | null>;
+  revoke(sessionId: Id): Promise<void>;
+  revokeUser(userId: Id): Promise<void>;
+}
+
+export interface InviteRecord {
+  id: Id;
+  email: string;
+  expiresAt: number;
+}
+
+export interface InviteStore {
+  save(tokenHash: string, invite: InviteRecord): Promise<void>;
+  /** Read-only validity check before running expensive password hashing. */
+  peek(tokenHash: string, nowMs: number): Promise<InviteRecord | null>;
+  /**
+   * Atomically consumes a single-use invite and runs the registration callback.
+   * Throws DomainError('INVALID_INPUT') if the invite is absent or expired.
+   */
+  consumeAndRun<T>(tokenHash: string, nowMs: number, run: (invite: InviteRecord) => Promise<T>): Promise<T>;
+}
+
+/** In-memory invite store; check-and-delete runs synchronously before any await. */
+export class InMemoryInviteStore implements InviteStore {
+  readonly #invites = new Map<string, InviteRecord>();
+
+  async save(tokenHash: string, invite: InviteRecord): Promise<void> {
+    this.#invites.set(tokenHash, invite);
+  }
+
+  async peek(tokenHash: string, nowMs: number): Promise<InviteRecord | null> {
+    const invite = this.#invites.get(tokenHash);
+    return invite && invite.expiresAt > nowMs ? invite : null;
+  }
+
+  async consumeAndRun<T>(tokenHash: string, nowMs: number, run: (invite: InviteRecord) => Promise<T>): Promise<T> {
+    const invite = this.#invites.get(tokenHash);
+    this.#invites.delete(tokenHash);
+    if (!invite || invite.expiresAt <= nowMs) throw new DomainError('INVALID_INPUT');
+    try {
+      return await run(invite);
+    } catch (error) {
+      const dup = error instanceof DomainError && error.code === 'DUPLICATE_EMAIL';
+      if (!dup && invite.expiresAt > nowMs) this.#invites.set(tokenHash, invite);
+      throw error;
+    }
+  }
+}

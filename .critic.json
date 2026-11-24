@@ -9,10 +9,10 @@
     },
     {
       "name": "api-route-boundary",
-      "regex": "\\bInMemoryVaultStore\\b|([\"'`])[^\"'`\\n]*(?:in-memory-vault-store|crypto)[^\"'`\\n]*\\1",
+      "regex": "\\b(?:InMemory|Postgres)VaultStore\\b|([\"'`])(?:pg|[^\"'`\\n]*(?:in-memory-vault-store|postgres-|/db/|crypto)[^\"'`\\n]*)\\1",
       "include": ["apps/api/src/routes/**"],
       "exclude": [],
-      "message": "Routes must go through services; no direct store or crypto imports."
+      "message": "Routes must go through services; no direct store, database or crypto imports."
     },
     {
       "name": "web-fetch-confinement",

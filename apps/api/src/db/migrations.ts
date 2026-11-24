@@ -1,0 +1,160 @@
+export interface Migration {
+  readonly version: string;
+  readonly sql: string;
+}
+
+export const migrations: readonly Migration[] = Object.freeze([
+  {
+    version: '001_init',
+    sql: `
+      CREATE TABLE IF NOT EXISTS users (
+        id TEXT PRIMARY KEY,
+        email TEXT NOT NULL,
+        name TEXT NOT NULL,
+        password_hash TEXT NOT NULL,
+        system_role TEXT NOT NULL CHECK (system_role IN ('super_admin', 'admin', 'user')),
+        status TEXT NOT NULL CHECK (status IN ('invited', 'active', 'disabled'))
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS users_email_lower_uq ON users (lower(email));
+
+      CREATE TABLE IF NOT EXISTS workspaces (
+        id TEXT PRIMARY KEY,
+        kind TEXT NOT NULL CHECK (kind IN ('personal', 'company', 'client')),
+        name TEXT NOT NULL,
+        owner_user_id TEXT REFERENCES users(id)
+      );
+
+      CREATE TABLE IF NOT EXISTS projects (
+        id TEXT PRIMARY KEY,
+        workspace_id TEXT NOT NULL REFERENCES workspaces(id),
+        name TEXT NOT NULL,
+        created_by TEXT NOT NULL REFERENCES users(id),
+        is_personal BOOLEAN NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS projects_workspace_idx ON projects (workspace_id);
+
+      CREATE TABLE IF NOT EXISTS categories (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL REFERENCES projects(id),
+        name TEXT NOT NULL,
+        slug TEXT NOT NULL,
+        UNIQUE (project_id, slug)
+      );
+
+      CREATE TABLE IF NOT EXISTS secrets (
+        id TEXT PRIMARY KEY,
+        project_id TEXT NOT NULL REFERENCES projects(id),
+        category_id TEXT REFERENCES categories(id),
+        title TEXT NOT NULL,
+        url TEXT,
+        domain TEXT,
+        username TEXT,
+        ciphertext BYTEA NOT NULL,
+        iv BYTEA NOT NULL,
+        auth_tag BYTEA NOT NULL,
+        wrapped_dek BYTEA NOT NULL,
+        dek_iv BYTEA NOT NULL,
+        dek_auth_tag BYTEA NOT NULL,
+        kek_version INTEGER NOT NULL CHECK (kek_version > 0),
+        created_by TEXT NOT NULL REFERENCES users(id),
+        updated_by TEXT NOT NULL REFERENCES users(id),
+        version INTEGER NOT NULL CHECK (version > 0),
+        envelope_revision INTEGER NOT NULL CHECK (envelope_revision > 0)
+      );
+      CREATE INDEX IF NOT EXISTS secrets_project_id_idx ON secrets (project_id);
+      CREATE INDEX IF NOT EXISTS secrets_domain_lower_idx ON secrets (lower(domain)) WHERE domain IS NOT NULL;
+
+      CREATE TABLE IF NOT EXISTS groups (
+        id TEXT PRIMARY KEY,
+        name TEXT NOT NULL
+      );
+      CREATE UNIQUE INDEX IF NOT EXISTS groups_name_lower_uq ON groups (lower(name));
+
+      CREATE TABLE IF NOT EXISTS group_members (
+        group_id TEXT NOT NULL REFERENCES groups(id) ON DELETE CASCADE,
+        user_id TEXT NOT NULL REFERENCES users(id),
+        PRIMARY KEY (group_id, user_id)
+      );
+
+      CREATE TABLE IF NOT EXISTS project_members (
+        project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+        user_id TEXT NOT NULL REFERENCES users(id),
+        role TEXT NOT NULL CHECK (role IN ('project_admin', 'lead', 'dev', 'qa', 'viewer', 'custom')),
+        PRIMARY KEY (project_id, user_id)
+      );
+
+      CREATE TABLE IF NOT EXISTS access_grants (
+        id TEXT PRIMARY KEY,
+        target_type TEXT NOT NULL CHECK (target_type IN ('project', 'category', 'secret')),
+        target_id TEXT NOT NULL,
+        principal_type TEXT NOT NULL CHECK (principal_type IN ('user', 'group', 'project_role')),
+        principal_id TEXT NOT NULL,
+        level TEXT NOT NULL CHECK (level IN ('see', 'read', 'write', 'share')),
+        granted_by TEXT NOT NULL REFERENCES users(id),
+        created_at TIMESTAMPTZ NOT NULL,
+        revoked_at TIMESTAMPTZ
+      );
+      CREATE INDEX IF NOT EXISTS access_grants_active_target_idx
+        ON access_grants (target_type, target_id) WHERE revoked_at IS NULL;
+
+      CREATE TABLE IF NOT EXISTS audit_logs (
+        seq BIGSERIAL PRIMARY KEY,
+        id TEXT NOT NULL UNIQUE,
+        occurred_at TIMESTAMPTZ NOT NULL,
+        actor_id TEXT,
+        action TEXT NOT NULL,
+        target_type TEXT NOT NULL,
+        target_id TEXT NOT NULL,
+        meta JSONB NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS audit_logs_occurred_seq_idx ON audit_logs (occurred_at DESC, seq DESC);
+
+      CREATE OR REPLACE FUNCTION passwshare_audit_append_only() RETURNS trigger AS $$
+      BEGIN
+        RAISE EXCEPTION 'audit_logs is append-only';
+      END;
+      $$ LANGUAGE plpgsql;
+
+      DROP TRIGGER IF EXISTS audit_logs_no_mutate ON audit_logs;
+      CREATE TRIGGER audit_logs_no_mutate
+        BEFORE UPDATE OR DELETE ON audit_logs
+        FOR EACH ROW EXECUTE FUNCTION passwshare_audit_append_only();
+
+      CREATE TABLE IF NOT EXISTS invitations (
+        token_hash TEXT PRIMARY KEY,
+        id TEXT NOT NULL UNIQUE,
+        email TEXT NOT NULL,
+        expires_at BIGINT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS invitations_expires_idx ON invitations (expires_at);
+
+      CREATE TABLE IF NOT EXISTS sessions (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL REFERENCES users(id),
+        expires_at BIGINT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS sessions_user_idx ON sessions (user_id);
+
+      CREATE TABLE IF NOT EXISTS session_tokens (
+        token_hash TEXT PRIMARY KEY,
+        session_id TEXT NOT NULL REFERENCES sessions(id) ON DELETE CASCADE,
+        kind TEXT NOT NULL CHECK (kind IN ('cookie', 'access', 'refresh')),
+        expires_at BIGINT NOT NULL,
+        retired_at BIGINT
+      );
+      CREATE INDEX IF NOT EXISTS session_tokens_session_idx ON session_tokens (session_id);
+    `,
+  },
+  {
+    version: '002_hardening',
+    sql: `
+      CREATE INDEX IF NOT EXISTS secrets_category_id_idx
+        ON secrets (category_id) WHERE category_id IS NOT NULL;
+
+      DROP TRIGGER IF EXISTS audit_logs_no_truncate ON audit_logs;
+      CREATE TRIGGER audit_logs_no_truncate
+        BEFORE TRUNCATE ON audit_logs
+        FOR EACH STATEMENT EXECUTE FUNCTION passwshare_audit_append_only();
+    `,
+  },
+]);
