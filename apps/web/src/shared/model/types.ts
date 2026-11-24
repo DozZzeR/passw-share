@@ -5,6 +5,7 @@
 export type Id = string;
 export type SystemRole = 'super_admin' | 'admin' | 'user';
 export type UserStatus = 'invited' | 'active' | 'disabled';
+export type WorkspaceKind = 'personal' | 'company' | 'client';
 export const projectRoles = ['project_admin', 'lead', 'dev', 'qa', 'viewer', 'custom'] as const;
 export type ProjectRole = (typeof projectRoles)[number];
 export const grantLevels = ['see', 'read', 'write', 'share'] as const;
@@ -20,6 +21,19 @@ export interface PublicUser {
   name: string;
   systemRole: SystemRole;
   status: UserStatus;
+}
+
+export interface Workspace {
+  id: Id;
+  kind: WorkspaceKind;
+  name: string;
+  ownerUserId?: Id;
+}
+
+export interface Group {
+  id: Id;
+  name: string;
+  memberUserIds: readonly Id[];
 }
 
 export interface Project {
@@ -107,7 +121,7 @@ export interface AuditEvent {
   occurredAt: string;
   actorId: Id | null;
   action: string;
-  targetType: 'user' | 'project' | 'secret' | 'grant';
+  targetType: 'user' | 'project' | 'secret' | 'grant' | 'workspace' | 'group';
   targetId: Id;
   meta: Readonly<Record<string, unknown>>;
 }

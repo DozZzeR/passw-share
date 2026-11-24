@@ -23,7 +23,7 @@
     },
     {
       "name": "web-fdd-isolation",
-      "regex": "([\"'`])(?:\\.\\./)+(?:features/)?(?:auth|vault|sharing|audit)(?:/[^\"'`\\n]*)?\\1",
+      "regex": "([\"'`])(?:\\./)?(?:\\.\\./)+(?:features/)?(?:auth|vault|sharing|audit)(?:/[^\"'`\\n]*)?\\1",
       "include": ["apps/web/src/features/**/*.ts", "apps/web/src/features/**/*.tsx"],
       "exclude": [],
       "message": "Features must not import each other; go through shared/** or compose in app/**."
@@ -34,6 +34,13 @@
       "include": ["apps/web/src/**/*.ts", "apps/web/src/**/*.tsx"],
       "exclude": [],
       "message": "No Web Storage: sessions and secrets live only in memory."
+    },
+    {
+      "name": "api-service-db-boundary",
+      "regex": "(?:\\bfrom\\s+|\\bimport\\s*\\(?\\s*|\\brequire\\s*\\(\\s*)([\"'`])(?:pg|(?:\\.\\./)+db/[^\"'`\\n]*)\\1",
+      "include": ["apps/api/src/services/**"],
+      "exclude": [],
+      "message": "Services must stay storage-agnostic; use store interfaces instead of pg or db adapters."
     }
   ]
 }

@@ -257,14 +257,57 @@ describe('Vault & explicit reveal', () => {
     expect(await screen.findByText('Value is too long.')).toBeInTheDocument();
   });
 
-  it('deletes with expectedVersion in the query and no request body', async () => {
+  it('deletes with expectedVersion in the query, no request body, and wipes revealed secret', async () => {
     const { api, user } = await renderVault({ 'DELETE /secrets/:id': { status: 204 } });
+    await user.click(within(await row('s2')).getByRole('button', { name: 'Reveal' }));
+    expect(await screen.findByTestId('revealed-password')).toHaveTextContent('pw-for-s2');
+
     await user.click(within(await row('s2')).getByRole('button', { name: 'Delete' }));
     await user.click(within(await row('s2')).getByRole('button', { name: 'Confirm delete' }));
 
     await waitFor(() => expect(screen.queryByTestId('secret-s2')).not.toBeInTheDocument());
+    expect(screen.queryByTestId('revealed-password')).not.toBeInTheDocument();
     const [call] = api.callsTo('DELETE', '/secrets/s2');
     expect(call?.search).toBe('?expectedVersion=1');
     expect(call?.headers['Content-Type']).toBeUndefined();
+  });
+
+  it('excludes personal and non-owned team workspaces from the project workspace picker', async () => {
+    const { api, user } = await renderVault({
+      'GET /workspaces': reply([
+        { id: 'w1', kind: 'personal', name: 'Personal', ownerUserId: 'u1' },
+        { id: 'w2', kind: 'company', name: 'Acme' },
+        { id: 'w3', kind: 'client', name: 'ReadOnlyClient' },
+      ]),
+      'POST /projects': reply({ id: 'p3', workspaceId: 'w2', name: 'Billing', createdBy: 'u1', isPersonal: false }, 201),
+    });
+    const wsSelect = await screen.findByLabelText('Workspace');
+    expect(within(wsSelect).queryByText(/personal/i)).not.toBeInTheDocument();
+    expect(within(wsSelect).queryByText(/ReadOnlyClient/)).not.toBeInTheDocument();
+
+    await user.type(screen.getByLabelText('New project name'), 'Billing');
+    await user.selectOptions(wsSelect, 'w2');
+    await user.click(screen.getByRole('button', { name: 'Create project' }));
+
+    await waitFor(() => expect(api.callsTo('POST', '/projects')[0]?.body).toEqual({ name: 'Billing', workspaceId: 'w2' }));
+  });
+
+  it('invalidates an in-flight reveal when a same-project move completes', async () => {
+    const slowReveal = deferred<MockReply>();
+    const { user } = await renderVault({
+      'POST /secrets/:id/reveal': () => slowReveal.promise,
+      'POST /secrets/:id/move': reply({ id: 's1', projectId: 'p1', categoryId: 'c1', title: 'GitHub', version: 4 }),
+    });
+    await user.click(within(await row('s1')).getByRole('button', { name: 'Reveal' }));
+    await user.click(within(await row('s1')).getByRole('button', { name: 'Move' }));
+    await user.click(within(screen.getByRole('form', { name: 'Move secret' })).getByRole('button', { name: 'Move' }));
+    await waitFor(() => expect(screen.getByTestId('secret-s1')).toHaveTextContent('v4'));
+
+    await act(async () => {
+      slowReveal.resolve(reply({ password: 'stale-after-move' }));
+      await slowReveal.promise;
+    });
+    expect(screen.queryByTestId('revealed-password')).not.toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent('stale-after-move');
   });
 });

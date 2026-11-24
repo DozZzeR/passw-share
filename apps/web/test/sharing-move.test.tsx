@@ -3,8 +3,8 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { App } from '../src/app/App';
-import { fail, mockApi, regularUser, reply, sampleGrant, sessionRoutes } from './mock-api';
-import type { Route } from './mock-api';
+import { deferred, fail, mockApi, regularUser, reply, sampleGrant, sessionRoutes } from './mock-api';
+import type { MockReply, Route } from './mock-api';
 
 async function openSharing(overrides: Record<string, Route> = {}) {
   const api = mockApi({ ...sessionRoutes(regularUser), ...overrides });
@@ -38,7 +38,34 @@ describe('Sharing & moves', () => {
     expect(revoke?.headers['Content-Type']).toBeUndefined();
   });
 
-  it('grants on a category created in this session, asserting its project', async () => {
+  it('loads persisted categories, members, and grants on project switch and handles partial 403', async () => {
+    const slowP1Cats = deferred<MockReply>();
+    const { api, user } = await openSharing({
+      'GET /projects/:id/categories': (call) => call.path.includes('/p1/')
+        ? slowP1Cats.promise
+        : reply([{ id: 'c2', projectId: 'p2', name: 'Infra', slug: 'infra' }]),
+      'GET /projects/:id/members': (call) => call.path.includes('/p2/')
+        ? fail(403, 'FORBIDDEN')
+        : reply([]),
+      'GET /grants': (call) => new URLSearchParams(call.search).get('projectId') === 'p2'
+        ? reply([{ ...sampleGrant, id: 'g9', targetId: 'p2' }])
+        : reply([]),
+    });
+
+    // Switch to p2 while p1 categories are still in flight.
+    await user.selectOptions(screen.getByLabelText('Project'), 'p2');
+    expect(await screen.findByRole('list', { name: 'Created categories' })).toHaveTextContent('c2');
+    expect(await screen.findByTestId('grant-g9')).toBeInTheDocument();
+    expect(screen.getByText(/do not have permission to view project members/i)).toBeInTheDocument();
+
+    // Resolving the stale p1 response must not overwrite p2's categories.
+    slowP1Cats.resolve(reply([{ id: 'c-stale', projectId: 'p1', name: 'Stale', slug: 'stale' }]));
+    await new Promise((resolve) => setTimeout(resolve, 15));
+    expect(screen.getByRole('list', { name: 'Created categories' })).not.toHaveTextContent('c-stale');
+    expect(api.callsTo('GET', '/grants').some((c) => c.search === '?projectId=p2')).toBe(true);
+  });
+
+  it('grants on a category created in this project, asserting its project', async () => {
     const { api, user } = await openSharing({
       'POST /projects/:id/categories': reply({ id: 'c1', projectId: 'p1', name: 'DB', slug: 'db' }, 201),
       'POST /grants': (call) => reply({ ...sampleGrant, id: 'g2', ...(call.body as object) }, 201),
@@ -61,16 +88,37 @@ describe('Sharing & moves', () => {
     });
   });
 
-  it('adds a project member', async () => {
+  it('adds and removes team project members and surfaces 409 for the last project_admin', async () => {
     const { api, user } = await openSharing({
-      'POST /projects/:id/members': reply({ projectId: 'p1', userId: 'u5', role: 'qa' }, 201),
+      'GET /projects/:id/members': (call) => call.path.includes('/p2/')
+        ? reply([{ projectId: 'p2', userId: 'u1', role: 'project_admin' }])
+        : reply([]),
+      'POST /projects/:id/members': reply({ projectId: 'p2', userId: 'u5', role: 'qa' }, 201),
+      'DELETE /projects/:id/members/:userId': (call) => call.path.endsWith('/u1')
+        ? fail(409, 'CONFLICT')
+        : { status: 204 },
     });
+
+    // Personal vault p1 hides team member controls; switch to team project p2.
+    expect(screen.getByText(/Personal vault projects do not have team members/i)).toBeInTheDocument();
+    await user.selectOptions(screen.getByLabelText('Project'), 'p2');
+    await screen.findByTestId('member-u1');
+
     await user.type(screen.getByLabelText('Member user ID'), 'u5');
     await user.selectOptions(screen.getByLabelText('Project role'), 'qa');
     await user.click(screen.getByRole('button', { name: 'Add member' }));
+    expect(await screen.findByTestId('member-u5')).toHaveTextContent('u5 — qa');
+    expect(api.callsTo('POST', '/projects/p2/members')[0]?.body).toEqual({ userId: 'u5', role: 'qa' });
 
-    expect(await screen.findByRole('list', { name: 'Added members' })).toHaveTextContent('u5 — qa');
-    expect(api.callsTo('POST', '/projects/p1/members')[0]?.body).toEqual({ userId: 'u5', role: 'qa' });
+    // Remove u5 -> 204 removes from list
+    await user.click(within(screen.getByTestId('member-u5')).getByRole('button', { name: 'Remove' }));
+    await waitFor(() => expect(screen.queryByTestId('member-u5')).not.toBeInTheDocument());
+    expect(api.callsTo('DELETE', '/projects/p2/members/u5')).toHaveLength(1);
+
+    // Removing sole project_admin u1 -> 409 error banner, member stays
+    await user.click(within(screen.getByTestId('member-u1')).getByRole('button', { name: 'Remove' }));
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+    expect(screen.getByTestId('member-u1')).toBeInTheDocument();
   });
 
   it('shows a forbidden error when the server refuses a grant', async () => {

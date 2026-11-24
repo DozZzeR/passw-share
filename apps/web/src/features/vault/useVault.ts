@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { projectApi, secretApi } from '../../shared/api/endpoints';
+import { projectApi, secretApi, workspaceApi } from '../../shared/api/endpoints';
 import type {
-  CreateSecretInput, Id, MoveSecretInput, Project, SecretSummary, UpdateSecretInput,
+  CreateSecretInput, Id, MoveSecretInput, Project, SecretSummary, UpdateSecretInput, Workspace,
 } from '../../shared/model/types';
 
 /**
@@ -9,6 +9,7 @@ import type {
  * arrives after a project switch (or unmount) is dropped, so a stale list never replaces the current one.
  */
 export function useVault() {
+  const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
   const [projectId, setProjectId] = useState<Id | null>(null);
   const [secrets, setSecrets] = useState<SecretSummary[]>([]);
@@ -18,13 +19,14 @@ export function useVault() {
   const generation = useRef(0);
 
   const loadProjects = useCallback(async () => {
-    try {
-      const list = await projectApi.list();
-      setProjects(list);
-      setProjectId((current) => current ?? list[0]?.id ?? null);
-    } catch (caught) {
-      setError(caught);
+    const [projRes, wsRes] = await Promise.allSettled([projectApi.list(), workspaceApi.list()]);
+    if (projRes.status === 'fulfilled') {
+      setProjects(projRes.value);
+      setProjectId((current) => current ?? projRes.value[0]?.id ?? null);
+    } else {
+      setError(projRes.reason);
     }
+    if (wsRes.status === 'fulfilled') setWorkspaces(wsRes.value);
   }, []);
 
   const loadSecrets = useCallback(async (id: Id | null, domainFilter: string) => {
@@ -68,8 +70,8 @@ export function useVault() {
     setSecrets((list) => list.map((item) => (item.id === updated.id ? updated : item)));
   }, []);
 
-  const createProject = useCallback(async (name: string) => {
-    const project = await projectApi.create(name);
+  const createProject = useCallback(async (name: string, workspaceId?: Id) => {
+    const project = await projectApi.create(name, workspaceId);
     setProjects((list) => [...list, project]);
     setProjectId(project.id);
   }, []);
@@ -95,7 +97,7 @@ export function useVault() {
   }, [projectId, replace]);
 
   return {
-    projects, projectId, secrets, loading, error, domain,
+    workspaces, projects, projectId, secrets, loading, error, domain,
     selectProject, setDomain, reload, setError,
     createProject, createSecret, updateSecret, deleteSecret, moveSecret,
   };

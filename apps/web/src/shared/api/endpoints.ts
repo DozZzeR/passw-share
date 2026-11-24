@@ -1,6 +1,7 @@
 import type {
-  AccessGrant, AuditEvent, Category, CreateSecretInput, GrantRequest, Id, Invitation, MoveSecretInput, Project,
-  ProjectMember, ProjectRole, PublicUser, SecretPayload, SecretSummary, UpdateSecretInput, UserStatus,
+  AccessGrant, AuditEvent, Category, CreateSecretInput, GrantRequest, Group, Id, Invitation, MoveSecretInput, Project,
+  ProjectMember, ProjectRole, PublicUser, SecretPayload, SecretSummary, TargetType, UpdateSecretInput, UserStatus,
+  Workspace, WorkspaceKind,
 } from '../model/types';
 import { apiRequest } from './client';
 
@@ -18,19 +19,41 @@ export const authApi = {
 
 export const adminApi = {
   invite: (email: string) => apiRequest<Invitation>('/auth/invitations', { method: 'POST', body: { email } }),
+  listUsers: (signal?: AbortSignal) => apiRequest<PublicUser[]>('/admin/users', { signal }),
   setUserStatus: (userId: Id, status: Extract<UserStatus, 'active' | 'disabled'>) =>
     apiRequest<PublicUser>(`/admin/users/${seg(userId)}/status`, { method: 'PATCH', body: { status } }),
   auditLogs: (limit = 200) => apiRequest<AuditEvent[]>('/audit-logs', { query: { limit } }),
 };
 
+export const workspaceApi = {
+  list: (signal?: AbortSignal) => apiRequest<Workspace[]>('/workspaces', { signal }),
+  create: (name: string, kind: Exclude<WorkspaceKind, 'personal'>) =>
+    apiRequest<Workspace>('/workspaces', { method: 'POST', body: { name, kind } }),
+};
+
 export const projectApi = {
   list: () => apiRequest<Project[]>('/projects'),
   create: (name: string, workspaceId?: Id) =>
-    apiRequest<Project>('/projects', { method: 'POST', body: { name, workspaceId } }),
+    apiRequest<Project>('/projects', { method: 'POST', body: workspaceId ? { name, workspaceId } : { name } }),
+  listCategories: (projectId: Id, signal?: AbortSignal) =>
+    apiRequest<Category[]>(`/projects/${seg(projectId)}/categories`, { signal }),
   createCategory: (projectId: Id, name: string, slug?: string) =>
     apiRequest<Category>(`/projects/${seg(projectId)}/categories`, { method: 'POST', body: { name, slug } }),
+  listMembers: (projectId: Id, signal?: AbortSignal) =>
+    apiRequest<ProjectMember[]>(`/projects/${seg(projectId)}/members`, { signal }),
   addMember: (projectId: Id, userId: Id, role: ProjectRole) =>
     apiRequest<ProjectMember>(`/projects/${seg(projectId)}/members`, { method: 'POST', body: { userId, role } }),
+  removeMember: (projectId: Id, userId: Id) =>
+    apiRequest<void>(`/projects/${seg(projectId)}/members/${seg(userId)}`, { method: 'DELETE' }),
+};
+
+export const groupApi = {
+  list: (signal?: AbortSignal) => apiRequest<Group[]>('/groups', { signal }),
+  create: (name: string) => apiRequest<Group>('/groups', { method: 'POST', body: { name } }),
+  addMember: (groupId: Id, userId: Id) =>
+    apiRequest<Group>(`/groups/${seg(groupId)}/members`, { method: 'POST', body: { userId } }),
+  removeMember: (groupId: Id, userId: Id) =>
+    apiRequest<Group>(`/groups/${seg(groupId)}/members/${seg(userId)}`, { method: 'DELETE' }),
 };
 
 export const secretApi = {
@@ -47,6 +70,8 @@ export const secretApi = {
 };
 
 export const grantApi = {
+  list: (filter: { projectId?: Id; targetType?: TargetType; targetId?: Id }, signal?: AbortSignal) =>
+    apiRequest<AccessGrant[]>('/grants', { query: filter, signal }),
   create: (input: GrantRequest) => apiRequest<AccessGrant>('/grants', { method: 'POST', body: input }),
   revoke: (id: Id) => apiRequest<{ revoked: boolean }>(`/grants/${seg(id)}`, { method: 'DELETE' }),
 };

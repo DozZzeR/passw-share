@@ -9,10 +9,10 @@ interface GrantListProps {
   onRevoke: (id: Id) => Promise<void>;
 }
 
-/** Grants issued in this session (the API has no grant listing endpoint). */
+/** Grants loaded from GET /grants for the selected project (only visible when actor has share). */
 export function GrantList({ grants, onRevoke }: GrantListProps) {
   const { run, pending, error } = useAsyncAction();
-  if (grants.length === 0) return <p>No grants issued in this session.</p>;
+  if (grants.length === 0) return <p>No grants for this project.</p>;
   return (
     <section aria-label="Issued grants">
       <ErrorBanner error={error} />

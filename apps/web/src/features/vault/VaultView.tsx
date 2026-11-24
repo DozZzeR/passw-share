@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 import { secretApi } from '../../shared/api/endpoints';
-import type { SecretSummary } from '../../shared/model/types';
+import type { PublicUser, SecretSummary } from '../../shared/model/types';
 import { Button } from '../../shared/ui/Button';
 import { ErrorBanner } from '../../shared/ui/ErrorBanner';
 import { Field } from '../../shared/ui/Field';
@@ -19,7 +19,7 @@ type Dialog =
   | { kind: 'move'; secret: SecretSummary }
   | null;
 
-export function VaultView() {
+export function VaultView({ user }: { user?: PublicUser } = {}) {
   const vault = useVault();
   const reveal = useReveal(vault.projectId);
   const [dialog, setDialog] = useState<Dialog>(null);
@@ -38,12 +38,18 @@ export function VaultView() {
   };
 
   const remove = (secret: SecretSummary) => {
-    vault.deleteSecret(secret).catch((error: unknown) => vault.setError(error));
+    vault.deleteSecret(secret)
+      .then(() => {
+        reveal.hideIf(secret.id);
+      })
+      .catch((error: unknown) => vault.setError(error));
   };
 
   return (
     <div className="pws-vault">
       <ProjectList
+        user={user}
+        workspaces={vault.workspaces}
         projects={vault.projects} selectedId={vault.projectId}
         onSelect={(id) => {
           close();
@@ -90,7 +96,11 @@ export function VaultView() {
           <Modal title="Move secret" onClose={close}>
             <MoveSecretForm
               secret={dialog.secret} projects={vault.projects}
-              onMove={vault.moveSecret} onDone={close} onReload={reload}
+              onMove={async (id, input) => {
+                await vault.moveSecret(id, input);
+                reveal.hideIf(id);
+              }}
+              onDone={close} onReload={reload}
             />
           </Modal>
         ) : null}

@@ -9,10 +9,11 @@ import { Field } from '../../shared/ui/Field';
 
 interface CategoryFormProps {
   categories: readonly Category[];
+  forbidden?: boolean;
   onCreate: (name: string, slug?: string) => Promise<void>;
 }
 
-export function CategoryForm({ categories, onCreate }: CategoryFormProps) {
+export function CategoryForm({ categories, forbidden = false, onCreate }: CategoryFormProps) {
   const [name, setName] = useState('');
   const [slug, setSlug] = useState('');
   const { run, pending, error } = useAsyncAction();
@@ -34,7 +35,9 @@ export function CategoryForm({ categories, onCreate }: CategoryFormProps) {
       <Field label="Category name" required value={name} onValueChange={setName} error={fields.name} />
       <Field label="Slug (optional)" value={slug} onValueChange={setSlug} error={fields.slug} />
       <Button type="submit" disabled={pending}>Create category</Button>
-      {categories.length > 0 ? (
+      {forbidden ? (
+        <p className="pws-hint">You do not have permission to view categories in this project.</p>
+      ) : categories.length > 0 ? (
         <ul aria-label="Created categories">
           {categories.map((category) => (
             <li key={category.id}>{category.name} <code>{category.id}</code></li>

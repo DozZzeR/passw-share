@@ -4,11 +4,19 @@ import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { App } from '../src/app/App';
 import { AdminPanel } from '../src/features/audit';
+import type { PublicUser } from '../src/shared/model/types';
 import { adminUser, auditEvents, mockApi, regularUser, reply, sessionRoutes } from './mock-api';
 import type { MockCall } from './mock-api';
 
 const adminPaths = ['/audit-logs', '/auth/invitations', '/admin/'];
 const isAdminCall = (call: MockCall) => adminPaths.some((path) => call.path.startsWith(path));
+
+const invitedUser: PublicUser = {
+  id: 'u3', email: 'inv@example.test', name: 'Ivy Invited', systemRole: 'user', status: 'invited',
+};
+const otherAdmin: PublicUser = {
+  id: 'a2', email: 'boss@example.test', name: 'Bob Super', systemRole: 'super_admin', status: 'active',
+};
 
 describe('RBAC / admin isolation', () => {
   it('hides the admin tab from a regular user and sends no admin requests', async () => {
@@ -36,10 +44,17 @@ describe('RBAC / admin isolation', () => {
     expect(api.calls).toEqual([]);
   });
 
-  it('lets an admin read the audit log and issue a one-time invitation', async () => {
+  it('lets an admin read/filter the audit log and issue a one-time invitation', async () => {
     const api = mockApi({
       ...sessionRoutes(adminUser),
-      'GET /audit-logs': reply(auditEvents),
+      'GET /admin/users': reply([adminUser, regularUser]),
+      'GET /audit-logs': reply([
+        ...auditEvents,
+        {
+          id: 'e2', occurredAt: '2026-11-22T09:05:00.000Z', actorId: 'a1', action: 'group.created',
+          targetType: 'group', targetId: 'grp1', meta: {},
+        },
+      ]),
       'POST /auth/invitations': reply({ inviteToken: 'inv_once_abcdef0123456789', expiresAt: '2026-11-25T00:00:00.000Z' }, 201),
     });
     const user = userEvent.setup();
@@ -48,7 +63,12 @@ describe('RBAC / admin isolation', () => {
 
     const log = await screen.findByRole('region', { name: 'Audit log' });
     expect(await within(log).findByText('secret.revealed')).toBeInTheDocument();
+    expect(within(log).getByText(/Filtering latest 200 loaded events/i)).toBeInTheDocument();
     expect(api.callsTo('GET', '/audit-logs')[0]?.search).toBe('?limit=200');
+
+    await user.type(within(log).getByLabelText('Filter by action'), 'group');
+    expect(within(log).queryByText('secret.revealed')).not.toBeInTheDocument();
+    expect(within(log).getByText('group.created')).toBeInTheDocument();
 
     await user.type(screen.getByLabelText('Invitee email'), 'new@example.test');
     await user.click(screen.getByRole('button', { name: 'Create invitation' }));
@@ -59,19 +79,62 @@ describe('RBAC / admin isolation', () => {
     expect(screen.queryByText('inv_once_abcdef0123456789')).not.toBeInTheDocument();
   });
 
-  it('lets an admin change a user status', async () => {
+  it('lists directory users with role/self guards, explicit invited actions, and lets admin manage workspaces & groups', async () => {
     const api = mockApi({
       ...sessionRoutes(adminUser),
+      'GET /admin/users': reply([adminUser, otherAdmin, regularUser, invitedUser]),
       'GET /audit-logs': reply([]),
-      'PATCH /admin/users/:id/status': reply({ ...regularUser, status: 'disabled' }),
+      'PATCH /admin/users/:id/status': (call) => {
+        const targetId = call.path.split('/')[3] ?? '';
+        const base = targetId === 'u3' ? invitedUser : regularUser;
+        return reply({ ...base, status: (call.body as { status: PublicUser['status'] }).status });
+      },
+      'POST /workspaces': reply({ id: 'w9', kind: 'client', name: 'Globex' }, 201),
+      'POST /groups': reply({ id: 'grp2', name: 'Security', memberUserIds: [] }, 201),
+      'POST /groups/:id/members': reply({ id: 'grp1', name: 'DevOps', memberUserIds: ['u1', 'u2'] }),
+      'DELETE /groups/:id/members/:userId': reply({ id: 'grp1', name: 'DevOps', memberUserIds: ['u2'] }),
     });
     const user = userEvent.setup();
     render(<App />);
     await user.click(await screen.findByRole('tab', { name: 'Admin' }));
-    await user.type(await screen.findByLabelText('User ID'), 'u1');
-    await user.click(screen.getByRole('button', { name: 'Update status' }));
 
+    // Self (a1) and higher/peer admin (a2) buttons are disabled for regular admin,
+    // and manual User ID submission is blocked by the same guard without calling PATCH.
+    expect(within(await screen.findByTestId('admin-user-a1')).getByRole('button', { name: 'Disable' })).toBeDisabled();
+    expect(within(screen.getByTestId('admin-user-a2')).getByRole('button', { name: 'Disable' })).toBeDisabled();
+    await user.type(screen.getByLabelText('User ID'), 'a2');
+    await user.click(screen.getByRole('button', { name: 'Update status' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/cannot change/i);
+    expect(api.callsTo('PATCH', '/admin/users')).toHaveLength(0);
+
+    // Invited user u3 has explicit Activate and Disable buttons.
+    const invitedRow = screen.getByTestId('admin-user-u3');
+    expect(within(invitedRow).getByRole('button', { name: 'Activate' })).toBeEnabled();
+    expect(within(invitedRow).getByRole('button', { name: 'Disable' })).toBeEnabled();
+
+    await user.click(within(screen.getByTestId('admin-user-u1')).getByRole('button', { name: 'Disable' }));
     expect(await screen.findByText('dev@example.test is now disabled.')).toBeInTheDocument();
     await waitFor(() => expect(api.callsTo('PATCH', '/admin/users/u1/status')[0]?.body).toEqual({ status: 'disabled' }));
+
+    // Create workspace
+    await user.type(screen.getByLabelText('Workspace name'), 'Globex');
+    await user.selectOptions(screen.getByLabelText('Workspace kind'), 'client');
+    await user.click(screen.getByRole('button', { name: 'Create workspace' }));
+    expect(await screen.findByTestId('workspace-w9')).toHaveTextContent('Globex');
+    expect(api.callsTo('POST', '/workspaces')[0]?.body).toEqual({ name: 'Globex', kind: 'client' });
+
+    // Create group & add/remove member (DELETE returns updated Group)
+    await user.type(screen.getByLabelText('Group name'), 'Security');
+    await user.click(screen.getByRole('button', { name: 'Create group' }));
+    expect(await screen.findByTestId('group-grp2')).toHaveTextContent('Security');
+
+    const devops = screen.getByTestId('group-grp1');
+    await user.type(within(devops).getByLabelText('Add user ID to DevOps'), 'u2');
+    await user.click(within(devops).getByRole('button', { name: 'Add to group' }));
+    expect(await within(devops).findByText('u2')).toBeInTheDocument();
+
+    await user.click(within(devops).getAllByRole('button', { name: 'Remove' })[0]!);
+    await waitFor(() => expect(within(devops).queryByText('u1')).not.toBeInTheDocument());
+    expect(api.callsTo('DELETE', '/groups/grp1/members/u1')).toHaveLength(1);
   });
 });

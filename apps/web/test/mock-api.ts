@@ -1,6 +1,6 @@
 import { vi } from 'vitest';
 import type {
-  AccessGrant, AuditEvent, Project, PublicUser, SecretSummary,
+  AccessGrant, AuditEvent, Group, Project, PublicUser, SecretSummary, Workspace,
 } from '../src/shared/model/types';
 
 /** Network-boundary mock: the only thing these tests fake is the global `fetch`. */
@@ -92,6 +92,15 @@ export const adminUser: PublicUser = {
   id: 'a1', email: 'admin@example.test', name: 'Ada Admin', systemRole: 'admin', status: 'active',
 };
 
+export const workspaces: Workspace[] = [
+  { id: 'w1', kind: 'personal', name: 'Personal', ownerUserId: 'u1' },
+  { id: 'w2', kind: 'company', name: 'Acme', },
+];
+
+export const groups: Group[] = [
+  { id: 'grp1', name: 'DevOps', memberUserIds: ['u1'] },
+];
+
 export const projects: Project[] = [
   { id: 'p1', workspaceId: 'w1', name: 'Personal', createdBy: 'u1', isPersonal: true },
   { id: 'p2', workspaceId: 'w2', name: 'Team Apollo', createdBy: 'u1', isPersonal: false },
@@ -121,7 +130,12 @@ export const auditEvents: AuditEvent[] = [
 export function sessionRoutes(user: PublicUser): Record<string, Route> {
   return {
     'GET /me': reply(user),
+    'GET /workspaces': reply(workspaces),
+    'GET /groups': reply(groups),
     'GET /projects': reply(projects),
+    'GET /projects/:id/categories': reply([]),
+    'GET /projects/:id/members': reply([]),
+    'GET /grants': reply([]),
     'GET /secrets': (call) => reply(secretsByProject[new URLSearchParams(call.search).get('projectId') ?? ''] ?? []),
     'POST /secrets/:id/reveal': (call) => reply({ password: `pw-for-${call.path.split('/')[2]}`, notes: 'n' }),
     'POST /auth/logout': { status: 204 },

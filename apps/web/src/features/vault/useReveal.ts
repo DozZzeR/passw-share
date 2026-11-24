@@ -19,6 +19,7 @@ export function useReveal(scope: string | null) {
   const [pendingId, setPendingId] = useState<Id | null>(null);
   const [failure, setFailure] = useState<{ secretId: Id; error: unknown } | null>(null);
   const ticket = useRef(0);
+  const activeId = useRef<Id | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const clearTimer = useCallback(() => {
@@ -28,10 +29,16 @@ export function useReveal(scope: string | null) {
 
   const hide = useCallback(() => {
     ticket.current += 1;
+    activeId.current = null;
     clearTimer();
     setRevealed(null);
     setPendingId(null);
   }, [clearTimer]);
+
+  /** Invalidates both an already-revealed payload and any in-flight reveal for `secretId`. */
+  const hideIf = useCallback((secretId: Id) => {
+    if (activeId.current === secretId) hide();
+  }, [hide]);
 
   useEffect(() => () => {
     hide();
@@ -41,6 +48,7 @@ export function useReveal(scope: string | null) {
   const reveal = useCallback(async (secretId: Id) => {
     hide();
     const mine = ticket.current;
+    activeId.current = secretId;
     setFailure(null);
     setPendingId(secretId);
     try {
@@ -49,13 +57,16 @@ export function useReveal(scope: string | null) {
       setRevealed({ secretId, payload });
       timer.current = setTimeout(hide, AUTO_HIDE_MS);
     } catch (error) {
-      if (mine === ticket.current) setFailure({ secretId, error });
+      if (mine === ticket.current) {
+        activeId.current = null;
+        setFailure({ secretId, error });
+      }
     } finally {
       if (mine === ticket.current) setPendingId(null);
     }
   }, [hide]);
 
-  return { revealed, pendingId, failure, reveal, hide };
+  return { revealed, pendingId, failure, reveal, hide, hideIf };
 }
 
 export type RevealModel = ReturnType<typeof useReveal>;

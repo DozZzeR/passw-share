@@ -2,7 +2,7 @@ import { useState } from 'react';
 import type { FormEvent } from 'react';
 import { describeError } from '../../shared/model/errors';
 import { grantLevels, principalTypes, targetTypes } from '../../shared/model/types';
-import type { Category, GrantLevel, GrantRequest, Id, PrincipalType, TargetType } from '../../shared/model/types';
+import type { Category, GrantLevel, GrantRequest, Group, Id, PrincipalType, TargetType } from '../../shared/model/types';
 import { useAsyncAction } from '../../shared/model/useAsyncAction';
 import { Button } from '../../shared/ui/Button';
 import { ErrorBanner } from '../../shared/ui/ErrorBanner';
@@ -11,6 +11,7 @@ import { Field, SelectField } from '../../shared/ui/Field';
 interface GrantFormProps {
   projectId: Id;
   categories: readonly Category[];
+  groups: readonly Group[];
   onGrant: (request: GrantRequest) => Promise<void>;
 }
 
@@ -22,7 +23,7 @@ const principalHints: Record<PrincipalType, string> = {
 
 const options = <T extends string>(values: readonly T[]) => values.map((value) => ({ value, label: value }));
 
-export function GrantForm({ projectId, categories, onGrant }: GrantFormProps) {
+export function GrantForm({ projectId, categories, groups, onGrant }: GrantFormProps) {
   const [targetType, setTargetType] = useState<TargetType>('project');
   const [targetInput, setTargetInput] = useState('');
   const [principalType, setPrincipalType] = useState<PrincipalType>('user');
@@ -54,9 +55,9 @@ export function GrantForm({ projectId, categories, onGrant }: GrantFormProps) {
       <Field
         label={targetType === 'project' ? 'Target ID (defaults to selected project)' : `Target ${targetType} ID`}
         value={targetInput} onValueChange={setTargetInput} error={fields.targetId}
-        list={targetType === 'category' ? 'pws-session-categories' : undefined}
+        list={targetType === 'category' ? 'pws-project-categories' : undefined}
       />
-      <datalist id="pws-session-categories">
+      <datalist id="pws-project-categories">
         {categories.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}
       </datalist>
       <SelectField
@@ -65,7 +66,11 @@ export function GrantForm({ projectId, categories, onGrant }: GrantFormProps) {
       <Field
         label={principalHints[principalType]} required value={principalId} onValueChange={setPrincipalId}
         error={fields.principalId}
+        list={principalType === 'group' ? 'pws-groups-list' : undefined}
       />
+      <datalist id="pws-groups-list">
+        {groups.map((group) => <option key={group.id} value={group.id}>{group.name}</option>)}
+      </datalist>
       <SelectField label="Level" value={level} onValueChange={setLevel} options={options(grantLevels)} />
       <Button type="submit" variant="primary" disabled={pending || targetId === ''}>Grant</Button>
     </form>

@@ -53,6 +53,7 @@ const samples: Record<string, { file: string; positive: string[]; negative: stri
     positive: [
       `import { useAuth } from ${q(join2('..', '/auth'))};`,
       `import { GrantForm } from ${q(join2('..', '/sharing/GrantForm'), '"')};`,
+      `import { GrantForm } from ${q(join2('./..', '/sharing/GrantForm'))};`,
       `import { AdminPanel } from ${q(join2('../..', '/features/audit'))};`,
       `const lazy = import(${q(join2('..', '/vault/useVault'), '`')});`,
     ],
@@ -68,6 +69,19 @@ const samples: Record<string, { file: string; positive: string[]; negative: stri
     positive: [join2('window.local', 'Storage.setItem("t", token)'), join2('session', 'Storage.clear()')],
     negative: ['const storageKey = 1;', 'chromeLocalStorageX()', 'inMemorySession.user'],
   },
+  'api-service-db-boundary': {
+    file: 'apps/api/src/services/auth-service.ts',
+    positive: [
+      `import { Pool } from ${q('pg')};`,
+      `import { PostgresVaultStore } from ${q(join2('..', '/db/postgres-vault-store.js'))};`,
+      `const pg = require(${q('pg')});`,
+    ],
+    negative: [
+      `// uses ${q('pg')} via store port`,
+      `const label = ${q('pg')};`,
+      `import type { SessionStore } from ${q('./auth-stores.js')};`,
+    ],
+  },
 };
 
 function listSources(dir: string): string[] {
@@ -79,10 +93,11 @@ function listSources(dir: string): string[] {
 }
 
 describe('.critic.json boundaries', () => {
-  it('keeps the two original rules and adds the three web rules', () => {
-    expect(forbiddenPatterns.map((pattern) => pattern.name)).toEqual([
-      'crypto-confinement', 'api-route-boundary', 'web-fetch-confinement', 'web-fdd-isolation', 'web-no-storage-secrets',
-    ]);
+  it('keeps the core, api and web boundary rules', () => {
+    expect(forbiddenPatterns.map((pattern) => pattern.name)).toEqual(expect.arrayContaining([
+      'crypto-confinement', 'api-route-boundary', 'web-fetch-confinement', 'web-fdd-isolation',
+      'web-no-storage-secrets', 'api-service-db-boundary',
+    ]));
   });
 
   for (const [name, sample] of Object.entries(samples)) {

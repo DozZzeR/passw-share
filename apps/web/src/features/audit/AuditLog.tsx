@@ -3,6 +3,7 @@ import { adminApi } from '../../shared/api/endpoints';
 import type { AuditEvent } from '../../shared/model/types';
 import { Button } from '../../shared/ui/Button';
 import { ErrorBanner } from '../../shared/ui/ErrorBanner';
+import { Field } from '../../shared/ui/Field';
 
 const LIMIT = 200;
 
@@ -15,6 +16,7 @@ function formatMeta(meta: AuditEvent['meta']): string {
 
 export function AuditLog() {
   const [events, setEvents] = useState<AuditEvent[]>([]);
+  const [actionFilter, setActionFilter] = useState('');
   const [error, setError] = useState<unknown>(null);
   const [loading, setLoading] = useState(true);
   const [ticket, setTicket] = useState(0);
@@ -41,10 +43,15 @@ export function AuditLog() {
     };
   }, [ticket]);
 
+  const query = actionFilter.trim().toLowerCase();
+  const visible = query ? events.filter((event) => event.action.toLowerCase().includes(query)) : events;
+
   return (
     <section aria-label="Audit log">
       <h3>Audit log</h3>
       <Button onClick={refresh} disabled={loading}>Refresh</Button>
+      <Field label="Filter by action" value={actionFilter} onValueChange={setActionFilter} />
+      <p className="pws-hint">Filtering latest {LIMIT} loaded events.</p>
       <ErrorBanner error={error} />
       {loading ? <p role="status">Loading audit events…</p> : null}
       <table>
@@ -52,7 +59,7 @@ export function AuditLog() {
           <tr><th>When</th><th>Action</th><th>Actor</th><th>Target</th><th>Details</th></tr>
         </thead>
         <tbody>
-          {events.map((event) => (
+          {visible.map((event) => (
             <tr key={event.id}>
               <td>{event.occurredAt}</td>
               <td>{event.action}</td>

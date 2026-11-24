@@ -10,14 +10,26 @@ import { Field, SelectField } from '../../shared/ui/Field';
 
 interface MemberFormProps {
   members: readonly ProjectMember[];
+  isPersonal?: boolean;
+  forbidden?: boolean;
   onAdd: (userId: Id, role: ProjectRole) => Promise<void>;
+  onRemove: (userId: Id) => Promise<void>;
 }
 
-export function MemberForm({ members, onAdd }: MemberFormProps) {
+export function MemberForm({ members, isPersonal = false, forbidden = false, onAdd, onRemove }: MemberFormProps) {
   const [userId, setUserId] = useState('');
   const [role, setRole] = useState<ProjectRole>('dev');
   const { run, pending, error } = useAsyncAction();
   const fields = describeError(error).fieldErrors;
+
+  if (isPersonal) {
+    return (
+      <section aria-label="Members">
+        <h3>Members</h3>
+        <p className="pws-hint">Personal vault projects do not have team members.</p>
+      </section>
+    );
+  }
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
@@ -37,10 +49,17 @@ export function MemberForm({ members, onAdd }: MemberFormProps) {
         options={projectRoles.map((value) => ({ value, label: value }))}
       />
       <Button type="submit" disabled={pending}>Add member</Button>
-      {members.length > 0 ? (
+      {forbidden ? (
+        <p className="pws-hint">You do not have permission to view project members.</p>
+      ) : members.length > 0 ? (
         <ul aria-label="Added members">
           {members.map((member) => (
-            <li key={`${member.projectId}:${member.userId}`}>{member.userId} — {member.role}</li>
+            <li key={`${member.projectId}:${member.userId}`} data-testid={`member-${member.userId}`}>
+              {member.userId} — {member.role}{' '}
+              <Button variant="danger" disabled={pending} onClick={() => void run(() => onRemove(member.userId))}>
+                Remove
+              </Button>
+            </li>
           ))}
         </ul>
       ) : null}

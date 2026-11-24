@@ -35,7 +35,7 @@ function Workspace({ user, onLogout }: { user: PublicUser; onLogout: () => void 
         ))}
       </nav>
       <main>
-        {active === 'vault' ? <VaultView /> : null}
+        {active === 'vault' ? <VaultView user={user} /> : null}
         {active === 'sharing' ? <SharingView /> : null}
         {active === 'admin' && admin ? <AdminPanel user={user} /> : null}
       </main>

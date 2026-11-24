@@ -1,8 +1,10 @@
 import { isAdmin } from '../../shared/model/types';
 import type { PublicUser } from '../../shared/model/types';
 import { AuditLog } from './AuditLog';
+import { GroupsSection } from './GroupsSection';
 import { InviteForm } from './InviteForm';
 import { UserStatusForm } from './UserStatusForm';
+import { WorkspacesSection } from './WorkspacesSection';
 
 /**
  * Admin-only components. `App` mounts this only for admins; the guard here is defence in depth so
@@ -13,7 +15,9 @@ export function AdminPanel({ user }: { user: PublicUser }) {
   return (
     <section aria-label="Administration" className="pws-admin">
       <InviteForm />
-      <UserStatusForm />
+      <UserStatusForm currentUser={user} />
+      <WorkspacesSection />
+      <GroupsSection />
       <AuditLog />
     </section>
   );

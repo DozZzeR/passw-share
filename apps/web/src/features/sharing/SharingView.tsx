@@ -18,13 +18,32 @@ export function SharingView() {
       ) : (
         <p>No projects available.</p>
       )}
+      {sharing.loading ? <p role="status">Loading project access…</p> : null}
       {sharing.projectId ? (
         <>
-          <CategoryForm categories={sharing.categories} onCreate={sharing.createCategory} />
-          <MemberForm members={sharing.members} onAdd={sharing.addMember} />
+          <CategoryForm
+            key={`cat-${sharing.projectId}`}
+            categories={sharing.categories}
+            forbidden={sharing.categoriesForbidden}
+            onCreate={sharing.createCategory}
+          />
+          <MemberForm
+            key={`mem-${sharing.projectId}`}
+            members={sharing.members}
+            isPersonal={sharing.selectedProject?.isPersonal}
+            forbidden={sharing.membersForbidden}
+            onAdd={sharing.addMember}
+            onRemove={sharing.removeMember}
+          />
         </>
       ) : null}
-      <GrantForm projectId={sharing.projectId} categories={sharing.categories} onGrant={sharing.createGrant} />
+      <GrantForm
+        key={sharing.projectId}
+        projectId={sharing.projectId}
+        categories={sharing.categories}
+        groups={sharing.groups}
+        onGrant={sharing.createGrant}
+      />
       <GrantList grants={sharing.grants} onRevoke={sharing.revokeGrant} />
     </section>
   );
