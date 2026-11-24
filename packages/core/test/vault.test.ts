@@ -1,0 +1,360 @@
+import { describe, expect, it, vi } from 'vitest';
+import {
+  InMemoryVaultStore, KeyRing, VaultService, createVaultCrypto, evaluateCategoryAccess,
+  evaluateProjectAccess, evaluateSecretAccess, makeAuditEvent,
+} from '../src/index.js';
+import type {
+  AccessGrant, AuditEvent, GrantRequest, Id, Secret, SecretPayload, User, VaultChange,
+} from '../src/index.js';
+
+const marker = 'do-not-disclose!-a4';
+const payload: SecretPayload = { password: marker, fields: { token: marker }, notes: marker };
+const crypto = createVaultCrypto(new KeyRing({ 1: Buffer.alloc(32, 1) }, 1));
+const forbidden = { code: 'FORBIDDEN' };
+const conflict = { code: 'VERSION_CONFLICT' };
+
+function user(id: Id, systemRole: User['systemRole'] = 'user', status: User['status'] = 'active'): User {
+  return { id, name: id, email: id + '@example.test', passwordHash: marker, systemRole, status };
+}
+
+function grantSeed(id: Id, request: GrantRequest, grantedBy = 'owner'): AccessGrant {
+  return { ...request, id, grantedBy, createdAt: '2026-01-01T00:00:00.000Z' };
+}
+
+function world() {
+  const users = [
+    user('owner'), user('reader'), user('writer'), user('delegate'),
+    user('root', 'super_admin'), user('disabled', 'super_admin', 'disabled'),
+  ];
+  return {
+    users,
+    workspaces: [
+      { id: 'personal', kind: 'personal', name: 'Personal', ownerUserId: 'owner' },
+      { id: 'shared', kind: 'company', name: 'Shared' },
+    ] as const,
+    projects: [
+      { id: 'private', workspaceId: 'personal', name: 'Private', createdBy: 'owner', isPersonal: true },
+      ...['alpha', 'beta'].map((id) => ({
+        id, workspaceId: 'shared', name: id, createdBy: 'owner', isPersonal: false,
+      })),
+    ],
+    categories: [
+      { id: 'old', projectId: 'alpha', name: 'Old', slug: 'old' },
+      { id: 'next', projectId: 'alpha', name: 'Next', slug: 'next' },
+      { id: 'destination', projectId: 'beta', name: 'Destination', slug: 'destination' },
+    ],
+    groups: [{ id: 'staff', name: 'Staff', memberUserIds: ['reader', 'disabled'] }],
+    projectMembers: [
+      { userId: 'owner', projectId: 'alpha', role: 'project_admin' },
+      { userId: 'owner', projectId: 'beta', role: 'project_admin' },
+      { userId: 'reader', projectId: 'alpha', role: 'dev' },
+      { userId: 'reader', projectId: 'beta', role: 'qa' },
+      { userId: 'delegate', projectId: 'private', role: 'project_admin' },
+    ] as const,
+  };
+}
+
+function setup(store = new InMemoryVaultStore(world())) {
+  const decryptSecret = vi.fn(crypto.decryptSecret);
+  const vault = new VaultService(store, { ...crypto, decryptSecret });
+  const create = (projectId = 'alpha', categoryId?: Id) => vault.createSecret('owner', {
+    projectId, categoryId, payload, title: 'Example', url: marker, username: marker, domain: 'example.test',
+  });
+  const shareSecret = (
+    targetId: Id, principalId: Id, level: GrantRequest['level'] = 'read', actor = 'owner',
+  ) => vault.grantAccess(actor, { targetType: 'secret', targetId, principalType: 'user', principalId, level });
+  return { store, vault, create, shareSecret, decryptSecret };
+}
+
+describe('vault access and lifecycle', () => {
+  it('registers one personal workspace and project per normalized email, atomically', async () => {
+    const { store, vault } = setup();
+    const registrations = await Promise.allSettled([' Alice@Example.test ', 'alice@example.test']
+      .map((email) => vault.registerUser({ name: 'Alice', email, passwordHash: marker })));
+    const successful = registrations.filter((item) => item.status === 'fulfilled');
+    expect(successful).toHaveLength(1);
+    expect(registrations.find((item) => item.status === 'rejected')).toMatchObject({
+      reason: { code: 'DUPLICATE_EMAIL' },
+    });
+    const [registration] = successful;
+    if (!registration) throw new Error('Missing registration');
+    const { userId, projectId, workspaceId } = registration.value;
+    const snapshot = await store.read();
+    expect(snapshot.users.get(userId)).toMatchObject({ email: 'alice@example.test', systemRole: 'user' });
+    expect(snapshot.workspaces.get(workspaceId)).toMatchObject({ kind: 'personal', ownerUserId: userId });
+    expect(snapshot.projects.get(projectId)).toMatchObject({ workspaceId, isPersonal: true });
+    expect(evaluateProjectAccess(snapshot, userId, projectId)).toBe('share');
+    const shared = await vault.createProject(userId, { name: 'New' });
+    expect(evaluateProjectAccess(await store.read(), userId, shared.id)).toBe('share');
+    await expect(vault.createProject('disabled', { name: 'Denied' })).rejects.toMatchObject(forbidden);
+    await expect(vault.createProject(userId, { name: 'Denied', workspaceId: 'personal' }))
+      .rejects.toMatchObject(forbidden);
+    expect(store.readAudit().map(({ action }) => action)).toEqual(['user.registered', 'project.created']);
+    expect(JSON.stringify(store.readAudit())).not.toContain(marker);
+  });
+
+  it('isolates personal secrets and filters listing per secret, even for a super admin', async () => {
+    const seed = world();
+    const initial = setup();
+    const shared = await initial.create('private');
+    const undisclosed = await initial.create('private');
+    const persisted = [...(await initial.store.read()).secrets.values()];
+    const grants = [
+      grantSeed('legacy-project', {
+        targetType: 'project', targetId: 'private', principalType: 'user', principalId: 'root', level: 'share',
+      }),
+      grantSeed('legacy-group', {
+        targetType: 'secret', targetId: undisclosed.id, principalType: 'group', principalId: 'staff', level: 'share',
+      }),
+      grantSeed('legacy-wrong-grantor', {
+        targetType: 'secret', targetId: undisclosed.id, principalType: 'user', principalId: 'root', level: 'share',
+      }, 'delegate'),
+    ];
+    const { store, vault, shareSecret, decryptSecret } = setup(
+      new InMemoryVaultStore({ ...seed, secrets: persisted, grants }),
+    );
+    expect(await vault.listSecrets('root', 'private')).toEqual([]);
+    expect(await vault.listSecrets('delegate', 'private')).toEqual([]);
+    expect(await vault.listSecrets('reader', 'private')).toEqual([]);
+    await expect(vault.revealSecret('root', shared.id)).rejects.toMatchObject(forbidden);
+    expect(decryptSecret).not.toHaveBeenCalled();
+
+    const direct = await shareSecret(shared.id, 'root', 'share');
+    expect(evaluateProjectAccess(await store.read(), 'root', 'private')).toBe('none');
+    expect(await vault.listSecrets('root', 'private')).toEqual([shared]);
+    expect(await vault.revealSecret('root', shared.id)).toEqual(payload);
+    await expect(shareSecret(shared.id, 'reader', 'see', 'root')).rejects.toMatchObject(forbidden);
+    await expect(vault.revokeAccess('root', direct.id)).rejects.toMatchObject(forbidden);
+    await expect(shareSecret(shared.id, 'disabled')).rejects.toMatchObject(forbidden);
+    expect(await vault.revokeAccess('owner', direct.id)).toBe(true);
+    await expect(vault.revealSecret('root', shared.id)).rejects.toMatchObject(forbidden);
+    expect(decryptSecret).toHaveBeenCalledTimes(1);
+    expect(await vault.listSecrets('owner', 'private')).toHaveLength(2);
+  });
+
+  it('unions all scopes and principals, falls back immediately, and enforces operation thresholds', async () => {
+    const { store, vault, create, shareSecret } = setup();
+    const secret = await create('alpha', 'old');
+    const project = await vault.grantAccess('owner', {
+      targetType: 'project', targetId: 'alpha', principalType: 'user', principalId: 'reader', level: 'see',
+    });
+    const category = await vault.grantAccess('owner', {
+      targetType: 'category', targetId: 'old', principalType: 'group', principalId: 'staff', level: 'read',
+    });
+    const role = await vault.grantAccess('owner', {
+      targetType: 'secret', targetId: secret.id, principalType: 'project_role', principalId: 'alpha:dev', level: 'write',
+    });
+    const access = async () => evaluateSecretAccess(await store.read(), 'reader', secret.id);
+    expect(await access()).toBe('write');
+    expect(evaluateCategoryAccess(await store.read(), 'reader', 'old')).toBe('read');
+    expect(evaluateProjectAccess(await store.read(), 'reader', 'alpha')).toBe('see');
+    expect(await vault.listSecrets('disabled')).toEqual([]);
+    expect(evaluateProjectAccess(await store.read(), 'root', 'beta')).toBe('share');
+    await expect(shareSecret(secret.id, 'writer', 'share', 'reader')).rejects.toMatchObject(forbidden);
+    await expect(vault.revokeAccess('reader', role.id)).rejects.toMatchObject(forbidden);
+    const updated = await vault.updateSecret('reader', secret.id, { expectedVersion: 1, title: 'Updated', payload });
+    expect(updated.version).toBe(2);
+    await expect(vault.deleteSecret('reader', secret.id, 1)).rejects.toMatchObject(conflict);
+    expect(await vault.revokeAccess('owner', role.id)).toBe(true);
+    expect(await access()).toBe('read');
+    expect(await vault.revealSecret('reader', secret.id)).toEqual(payload);
+    await expect(vault.deleteSecret('reader', secret.id, 2)).rejects.toMatchObject(forbidden);
+    await vault.revokeAccess('owner', category.id);
+    expect(await access()).toBe('see');
+    expect(await vault.listSecrets('reader', 'alpha')).toEqual([updated]);
+    await expect(vault.revealSecret('reader', secret.id)).rejects.toMatchObject(forbidden);
+    await vault.revokeAccess('owner', project.id);
+    expect(await access()).toBe('none');
+  });
+
+  it('rejects foreign categories and project roles when granting and evaluating legacy data', async () => {
+    const { store, vault, create } = setup();
+    const secret = await create('alpha', 'old');
+    await expect(vault.grantAccess('owner', {
+      targetType: 'category', targetId: 'destination', projectId: 'alpha',
+      principalType: 'user', principalId: 'reader', level: 'share',
+    })).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    await expect(vault.grantAccess('owner', {
+      targetType: 'secret', targetId: secret.id, principalType: 'project_role', principalId: 'beta:qa', level: 'share',
+    })).rejects.toMatchObject(forbidden);
+
+    const record = (await store.read()).secrets.get(secret.id);
+    if (!record) throw new Error('Missing secret');
+    const malformed = new InMemoryVaultStore({
+      ...world(),
+      secrets: [{ ...record, categoryId: 'destination' }, { ...record, id: 'orphan', categoryId: 'deleted' }],
+      grants: [
+        grantSeed('foreign-category', {
+          targetType: 'category', targetId: 'destination', principalType: 'user', principalId: 'reader', level: 'share',
+        }),
+        grantSeed('deleted-category', {
+          targetType: 'category', targetId: 'deleted', principalType: 'user', principalId: 'reader', level: 'share',
+        }),
+        grantSeed('foreign-role', {
+          targetType: 'secret', targetId: secret.id, principalType: 'project_role', principalId: 'beta:qa', level: 'share',
+        }),
+      ],
+    });
+    expect(evaluateSecretAccess(await malformed.read(), 'reader', secret.id)).toBe('none');
+    expect(evaluateSecretAccess(await malformed.read(), 'reader', 'orphan')).toBe('none');
+  });
+
+  it('requires source scope write for category changes and switches inherited access', async () => {
+    const { store, vault, create, shareSecret } = setup();
+    const secret = await create('alpha', 'old');
+    const direct = await shareSecret(secret.id, 'writer', 'write');
+    for (const [targetId, principalId, level] of [
+      ['old', 'reader', 'read'], ['next', 'writer', 'write'], ['next', 'delegate', 'see'],
+    ] as const) {
+      await vault.grantAccess('owner', { targetType: 'category', targetId, principalType: 'user', principalId, level });
+    }
+    await expect(vault.moveSecret('writer', secret.id, {
+      expectedVersion: 1, projectId: 'alpha', categoryId: 'next',
+    })).rejects.toMatchObject(forbidden);
+    await expect(vault.moveSecret('owner', secret.id, {
+      expectedVersion: 1, projectId: 'alpha', categoryId: 'destination',
+    })).rejects.toMatchObject(forbidden);
+    const moved = await vault.moveSecret('owner', secret.id, {
+      expectedVersion: 1, projectId: 'alpha', categoryId: 'next',
+    });
+    expect(moved).toMatchObject({ categoryId: 'next', version: 2 });
+    expect(evaluateSecretAccess(await store.read(), 'reader', secret.id)).toBe('none');
+    expect(evaluateSecretAccess(await store.read(), 'delegate', secret.id)).toBe('see');
+    expect((await store.read()).grants.get(direct.id)?.revokedAt).toBeNull();
+    expect(store.readAudit().at(-1)).toMatchObject({
+      action: 'secret.moved', meta: {
+        fromProjectId: 'alpha', toProjectId: 'alpha', fromCategoryId: 'old', toCategoryId: 'next', version: 2,
+      },
+    });
+  });
+
+  it('revokes on a cross-project move by default and rejects unauthorized preservation atomically', async () => {
+    const { store, vault, create, shareSecret } = setup();
+    const secret = await create('private');
+    const direct = await shareSecret(secret.id, 'reader', 'share');
+    await vault.grantAccess('owner', {
+      targetType: 'project', targetId: 'beta', principalType: 'user', principalId: 'writer', level: 'write',
+    });
+    await shareSecret(secret.id, 'writer', 'write');
+    const audit = store.readAudit();
+    await expect(vault.moveSecret('writer', secret.id, {
+      expectedVersion: 1, projectId: 'beta', preserveSecretGrants: true,
+    })).rejects.toMatchObject(forbidden);
+    expect(store.readAudit()).toEqual(audit);
+    expect(await vault.revealSecret('reader', secret.id)).toEqual(payload);
+    const moved = await vault.moveSecret('writer', secret.id, { expectedVersion: 1, projectId: 'beta' });
+    expect(moved).toMatchObject({ projectId: 'beta', categoryId: undefined, version: 2 });
+    await expect(vault.revealSecret('reader', secret.id)).rejects.toMatchObject(forbidden);
+    expect((await store.read()).grants.get(direct.id)?.revokedAt).toEqual(expect.any(String));
+    expect(store.readAudit().filter(({ action }) => action === 'grant.revoked')).toHaveLength(2);
+    expect(await vault.revealSecret('writer', secret.id)).toEqual(payload);
+  });
+
+  it('preserves only compatible grants and audits incompatible and deleted grants', async () => {
+    const { store, vault, create, shareSecret } = setup();
+    const secret = await create('alpha', 'old');
+    const direct = await shareSecret(secret.id, 'delegate', 'share');
+    const role = await vault.grantAccess('owner', {
+      targetType: 'secret', targetId: secret.id, principalType: 'project_role', principalId: 'alpha:dev', level: 'share',
+    });
+    await vault.moveSecret('owner', secret.id, {
+      expectedVersion: 1, projectId: 'beta', preserveSecretGrants: true,
+    });
+    const moved = await store.read();
+    expect(moved.secrets.get(secret.id)?.categoryId).toBeUndefined();
+    expect(moved.grants.get(direct.id)?.revokedAt).toBeNull();
+    expect(moved.grants.get(role.id)?.revokedAt).toEqual(expect.any(String));
+    expect(evaluateSecretAccess(moved, 'delegate', secret.id)).toBe('share');
+    expect(evaluateSecretAccess(moved, 'reader', secret.id)).toBe('none');
+    await vault.deleteSecret('delegate', secret.id, 2);
+    const removed = await store.read();
+    expect(removed.secrets.has(secret.id)).toBe(false);
+    expect(removed.grants.get(direct.id)?.revokedAt).toEqual(expect.any(String));
+    expect(store.readAudit().filter(({ action }) => action === 'grant.revoked').map(({ meta }) => meta)).toEqual([
+      { targetType: 'secret', targetId: secret.id, level: 'share', reason: 'moved' },
+      { targetType: 'secret', targetId: secret.id, level: 'share', reason: 'deleted' },
+    ]);
+  });
+});
+
+describe('safe projection and audit', () => {
+  const input = {
+    id: 'event-1', occurredAt: '2026-01-01T00:00:00.000Z', actorId: 'actor', targetId: 'secret',
+    action: 'secret.revealed' as const,
+  };
+
+  it('allowlists fields, ignores nested data, and rejects wrongly typed approved values without echoing them', () => {
+    const safe = { projectId: 'project', categoryId: null, version: 1 };
+    const audit = makeAuditEvent({
+      ...input,
+      meta: { ...safe, nested: { password: marker }, dek: Buffer.from(marker), sessionToken: marker },
+    });
+    expect(audit).toStrictEqual({ ...input, targetType: 'secret', meta: safe });
+    for (const invalid of [
+      { ...safe, projectId: { password: marker } },
+      { ...safe, categoryId: marker },
+      { ...safe, version: Buffer.from(marker) },
+      { ...safe, version: Number.NaN },
+    ]) {
+      expect(() => makeAuditEvent({ ...input, meta: invalid })).toThrow('INVALID_AUDIT');
+    }
+  });
+
+  it('projects exact summaries and detaches returned values, including Buffer and audit snapshots', async () => {
+    const { store, vault, create, shareSecret } = setup();
+    const summary = await create('alpha', 'old');
+    expect(summary).toStrictEqual({
+      id: summary.id, projectId: 'alpha', categoryId: 'old', title: 'Example', domain: 'example.test',
+      username: marker, version: 1,
+    });
+    const grant = await shareSecret(summary.id, 'reader');
+    grant.revokedAt = 'tampered';
+    const listed = await vault.listSecrets('reader');
+    expect(listed).toStrictEqual([summary]);
+    listed[0]!.title = 'tampered';
+    const snap = await store.read();
+    const secret = snap.secrets.get(summary.id) as Secret;
+    secret.envelope.ciphertext.fill(0);
+    secret.title = 'tampered';
+    const revealed = await vault.revealSecret('reader', summary.id);
+    revealed.password = 'tampered';
+    expect(await vault.revealSecret('reader', summary.id)).toEqual(payload);
+    expect(await vault.listSecrets('reader')).toStrictEqual([summary]);
+    const journal = store.readAudit() as AuditEvent[];
+    const first = journal[0];
+    if (first?.action !== 'secret.created') throw new Error('Missing creation event');
+    expect(first.meta).toEqual({ projectId: 'alpha', categoryId: 'old', version: 1 });
+    Object.assign(first.meta, { projectId: 'tampered' });
+    journal.pop();
+    expect(store.readAudit()[0]?.meta).toEqual({ projectId: 'alpha', categoryId: 'old', version: 1 });
+    expect(store.readAudit()).toHaveLength(4);
+    expect(JSON.stringify(store.readAudit())).not.toMatch(/do-not-disclose|password|wrappedDek|sessionToken/);
+  });
+
+  it('rolls back a move, grant revocations, and the audit when event validation fails during commit', async () => {
+    class FailingStore extends InMemoryVaultStore {
+      fail = false;
+
+      override async commit(change: VaultChange): Promise<void> {
+        if (!this.fail) return super.commit(change);
+        const [first] = change.audit;
+        if (!first) throw new Error('Expected audit event');
+        return super.commit({ ...change, audit: [...change.audit, { ...first, occurredAt: marker }] });
+      }
+    }
+    const store = new FailingStore(world());
+    const { vault, create, shareSecret } = setup(store);
+    const secret = await create();
+    const share = await shareSecret(secret.id, 'reader');
+    const before = store.readAudit();
+    store.fail = true;
+    await expect(vault.moveSecret('owner', secret.id, { expectedVersion: 1, projectId: 'beta' }))
+      .rejects.toMatchObject({ code: 'STORAGE_FAILURE', message: 'STORAGE_FAILURE' });
+    expect(store.readAudit()).toEqual(before);
+    const state = await store.read();
+    expect(state.secrets.get(secret.id)).toMatchObject({ projectId: 'alpha', version: 1 });
+    expect(state.grants.get(share.id)?.revokedAt).toBeNull();
+    store.fail = false;
+    expect(await vault.revealSecret('reader', secret.id)).toEqual(payload);
+  });
+});

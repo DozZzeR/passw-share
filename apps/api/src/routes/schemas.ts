@@ -1,0 +1,62 @@
+import { projectRoles } from '@passw-share/core';
+import { z } from 'zod';
+
+const id = z.string().min(1).max(128);
+const text = z.string().trim().min(1).max(200);
+const optionalText = z.string().max(2048).optional();
+const version = z.number().int().positive();
+const email = z.string().trim().toLowerCase().email().max(254);
+const password = z.string().min(12).max(1024);
+const grantLevel = z.enum(['see', 'read', 'write', 'share']);
+const projectRole = z.enum(projectRoles);
+
+export const idParams = z.object({ id }).strict();
+
+export const inviteBody = z.object({ email }).strict();
+export const registerBody = z.object({ inviteToken: z.string().min(16).max(256), name: text, password }).strict();
+export const loginBody = z.object({
+  email,
+  password: z.string().min(1).max(1024),
+  clientType: z.enum(['web', 'extension']).default('web'),
+}).strict();
+export const refreshBody = z.object({ refreshToken: z.string().min(16).max(256) }).strict();
+export const statusBody = z.object({ status: z.enum(['active', 'disabled']) }).strict();
+
+export const createProjectBody = z.object({ name: text, workspaceId: id.optional() }).strict();
+export const createCategoryBody = z.object({ name: text, slug: z.string().max(64).optional() }).strict();
+export const addMemberBody = z.object({ userId: id, role: projectRole }).strict();
+
+const payload = z.object({
+  password: z.string().max(10_000),
+  notes: z.string().max(10_000).optional(),
+  fields: z.record(z.string().max(256), z.string().max(10_000)).optional(),
+}).strict();
+
+const metadata = {
+  title: text,
+  url: optionalText,
+  domain: z.string().max(253).optional(),
+  username: z.string().max(512).optional(),
+};
+
+export const listSecretsQuery = z.object({ projectId: id.optional(), domain: z.string().max(253).optional() }).strict();
+export const createSecretBody = z.object({ ...metadata, projectId: id, categoryId: id.optional(), payload }).strict();
+export const updateSecretBody = z.object({ ...metadata, expectedVersion: version, payload }).strict();
+export const deleteSecretQuery = z.object({ expectedVersion: z.coerce.number().int().positive() }).strict();
+export const moveSecretBody = z.object({
+  expectedVersion: version,
+  targetProjectId: id,
+  targetCategoryId: id.optional(),
+  preserveSecretGrants: z.boolean().optional(),
+}).strict();
+
+export const grantBody = z.object({
+  targetType: z.enum(['project', 'category', 'secret']),
+  targetId: id,
+  projectId: id.optional(),
+  principalType: z.enum(['user', 'group', 'project_role']),
+  principalId: id,
+  level: grantLevel,
+}).strict();
+
+export const auditQuery = z.object({ limit: z.coerce.number().int().min(1).max(1000).default(200) }).strict();

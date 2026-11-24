@@ -1,0 +1,100 @@
+import { useState } from 'react';
+import type { FormEvent } from 'react';
+import { secretApi } from '../../shared/api/endpoints';
+import type { SecretSummary } from '../../shared/model/types';
+import { Button } from '../../shared/ui/Button';
+import { ErrorBanner } from '../../shared/ui/ErrorBanner';
+import { Field } from '../../shared/ui/Field';
+import { Modal } from '../../shared/ui/Modal';
+import { MoveSecretForm } from './MoveSecretForm';
+import { ProjectList } from './ProjectList';
+import { SecretForm } from './SecretForm';
+import { SecretList } from './SecretList';
+import { useReveal } from './useReveal';
+import { useVault } from './useVault';
+
+type Dialog =
+  | { kind: 'create' }
+  | { kind: 'edit'; secret: SecretSummary }
+  | { kind: 'move'; secret: SecretSummary }
+  | null;
+
+export function VaultView() {
+  const vault = useVault();
+  const reveal = useReveal(vault.projectId);
+  const [dialog, setDialog] = useState<Dialog>(null);
+  const [domainInput, setDomainInput] = useState('');
+  const close = () => setDialog(null);
+  const reload = () => {
+    close();
+    reveal.hide();
+    void vault.reload();
+  };
+
+  const applyFilter = (event: FormEvent) => {
+    event.preventDefault();
+    reveal.hide();
+    vault.setDomain(domainInput);
+  };
+
+  const remove = (secret: SecretSummary) => {
+    vault.deleteSecret(secret).catch((error: unknown) => vault.setError(error));
+  };
+
+  return (
+    <div className="pws-vault">
+      <ProjectList
+        projects={vault.projects} selectedId={vault.projectId}
+        onSelect={(id) => {
+          close();
+          vault.selectProject(id);
+        }}
+        onCreate={vault.createProject}
+      />
+      <section aria-label="Vault" className="pws-vault__main">
+        <ErrorBanner error={vault.error} onReload={reload} onDismiss={() => vault.setError(null)} />
+        <form aria-label="Filter by domain" onSubmit={applyFilter}>
+          <Field label="Domain filter" value={domainInput} onValueChange={setDomainInput} />
+          <Button type="submit">Apply</Button>
+        </form>
+        {vault.projectId ? (
+          <Button variant="primary" onClick={() => setDialog({ kind: 'create' })}>New secret</Button>
+        ) : null}
+        <SecretList
+          secrets={vault.secrets} loading={vault.loading} reveal={reveal}
+          onEdit={(secret) => setDialog({ kind: 'edit', secret })}
+          onMove={(secret) => setDialog({ kind: 'move', secret })}
+          onDelete={remove}
+        />
+        {dialog && vault.projectId && dialog.kind !== 'move' ? (
+          <Modal title={dialog.kind === 'edit' ? 'Edit secret' : 'New secret'} onClose={close}>
+            <SecretForm
+              key={dialog.kind === 'edit' ? dialog.secret.id : 'new'}
+              projectId={vault.projectId}
+              secret={dialog.kind === 'edit' ? dialog.secret : undefined}
+              revealedPayload={
+                dialog.kind === 'edit' && reveal.revealed?.secretId === dialog.secret.id
+                  ? reveal.revealed.payload : undefined
+              }
+              onLoadPayload={secretApi.reveal}
+              onCreate={vault.createSecret}
+              onUpdate={async (id, input) => {
+                await vault.updateSecret(id, input);
+                reveal.hide(); // the revealed payload is now outdated
+              }}
+              onDone={close} onReload={reload}
+            />
+          </Modal>
+        ) : null}
+        {dialog?.kind === 'move' ? (
+          <Modal title="Move secret" onClose={close}>
+            <MoveSecretForm
+              secret={dialog.secret} projects={vault.projects}
+              onMove={vault.moveSecret} onDone={close} onReload={reload}
+            />
+          </Modal>
+        ) : null}
+      </section>
+    </div>
+  );
+}

@@ -1,0 +1,122 @@
+/**
+ * DTOs mirroring the JSON contract of `apps/api` (packages/core/src/types.ts + apps/api/src/routes/schemas.ts).
+ * Hand-copied on purpose: the web bundle never imports server code.
+ */
+export type Id = string;
+export type SystemRole = 'super_admin' | 'admin' | 'user';
+export type UserStatus = 'invited' | 'active' | 'disabled';
+export const projectRoles = ['project_admin', 'lead', 'dev', 'qa', 'viewer', 'custom'] as const;
+export type ProjectRole = (typeof projectRoles)[number];
+export const grantLevels = ['see', 'read', 'write', 'share'] as const;
+export type GrantLevel = (typeof grantLevels)[number];
+export const targetTypes = ['project', 'category', 'secret'] as const;
+export type TargetType = (typeof targetTypes)[number];
+export const principalTypes = ['user', 'group', 'project_role'] as const;
+export type PrincipalType = (typeof principalTypes)[number];
+
+export interface PublicUser {
+  id: Id;
+  email: string;
+  name: string;
+  systemRole: SystemRole;
+  status: UserStatus;
+}
+
+export interface Project {
+  id: Id;
+  workspaceId: Id;
+  name: string;
+  createdBy: Id;
+  isPersonal: boolean;
+}
+
+export interface Category {
+  id: Id;
+  projectId: Id;
+  name: string;
+  slug: string;
+}
+
+export interface ProjectMember {
+  projectId: Id;
+  userId: Id;
+  role: ProjectRole;
+}
+
+export interface SecretSummary {
+  id: Id;
+  projectId: Id;
+  categoryId?: Id;
+  title: string;
+  domain?: string;
+  username?: string;
+  version: number;
+}
+
+export interface SecretPayload {
+  password: string;
+  notes?: string;
+  fields?: Record<string, string>;
+}
+
+export interface SecretMetadataInput {
+  title: string;
+  url?: string;
+  domain?: string;
+  username?: string;
+}
+
+/** `POST /secrets` body. */
+export interface CreateSecretInput extends SecretMetadataInput {
+  projectId: Id;
+  categoryId?: Id;
+  payload: SecretPayload;
+}
+
+/** `PATCH /secrets/:id` body: the API rejects projectId/categoryId here and always requires a payload. */
+export interface UpdateSecretInput extends SecretMetadataInput {
+  expectedVersion: number;
+  payload: SecretPayload;
+}
+
+export interface MoveSecretInput {
+  expectedVersion: number;
+  targetProjectId: Id;
+  targetCategoryId?: Id;
+  preserveSecretGrants?: boolean;
+}
+
+export interface GrantRequest {
+  targetType: TargetType;
+  targetId: Id;
+  projectId?: Id;
+  principalType: PrincipalType;
+  principalId: Id;
+  level: GrantLevel;
+}
+
+export interface AccessGrant extends Omit<GrantRequest, 'projectId'> {
+  id: Id;
+  grantedBy: Id;
+  createdAt: string;
+  revokedAt?: string | null;
+}
+
+export interface AuditEvent {
+  id: Id;
+  occurredAt: string;
+  actorId: Id | null;
+  action: string;
+  targetType: 'user' | 'project' | 'secret' | 'grant';
+  targetId: Id;
+  meta: Readonly<Record<string, unknown>>;
+}
+
+export interface Invitation {
+  inviteToken: string;
+  expiresAt: string;
+}
+
+export function isAdmin(user: Pick<PublicUser, 'systemRole'> | null | undefined): boolean {
+  return user?.systemRole === 'admin' || user?.systemRole === 'super_admin';
+}

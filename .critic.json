@@ -1,0 +1,39 @@
+{
+  "forbiddenPatterns": [
+    {
+      "name": "crypto-confinement",
+      "regex": "([\"'`])(?:node:)?crypto\\1",
+      "include": ["**/*.js", "**/*.mjs", "**/*.cjs", "**/*.ts", "**/*.mts", "**/*.cts", "**/*.jsx", "**/*.tsx"],
+      "exclude": ["packages/core/src/crypto.ts", "apps/api/src/security/auth-crypto.ts"],
+      "message": "Use the core crypto boundary (or apps/api/src/security/auth-crypto.ts for auth tokens)."
+    },
+    {
+      "name": "api-route-boundary",
+      "regex": "\\bInMemoryVaultStore\\b|([\"'`])[^\"'`\\n]*(?:in-memory-vault-store|crypto)[^\"'`\\n]*\\1",
+      "include": ["apps/api/src/routes/**"],
+      "exclude": [],
+      "message": "Routes must go through services; no direct store or crypto imports."
+    },
+    {
+      "name": "web-fetch-confinement",
+      "regex": "\\bfetch\\s*\\(",
+      "include": ["apps/web/src/**/*.ts", "apps/web/src/**/*.tsx"],
+      "exclude": ["apps/web/src/shared/api/**"],
+      "message": "Only apps/web/src/shared/api may perform network I/O (fetch)."
+    },
+    {
+      "name": "web-fdd-isolation",
+      "regex": "([\"'`])(?:\\.\\./)+(?:features/)?(?:auth|vault|sharing|audit)(?:/[^\"'`\\n]*)?\\1",
+      "include": ["apps/web/src/features/**/*.ts", "apps/web/src/features/**/*.tsx"],
+      "exclude": [],
+      "message": "Features must not import each other; go through shared/** or compose in app/**."
+    },
+    {
+      "name": "web-no-storage-secrets",
+      "regex": "\\b(?:localStorage|sessionStorage)\\b",
+      "include": ["apps/web/src/**/*.ts", "apps/web/src/**/*.tsx"],
+      "exclude": [],
+      "message": "No Web Storage: sessions and secrets live only in memory."
+    }
+  ]
+}

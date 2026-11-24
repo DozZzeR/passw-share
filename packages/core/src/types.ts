@@ -1,0 +1,193 @@
+export type Id = string;
+export type SystemRole = 'super_admin' | 'admin' | 'user';
+export type UserStatus = 'invited' | 'active' | 'disabled';
+export type WorkspaceKind = 'personal' | 'company' | 'client';
+export const projectRoles = Object.freeze(['project_admin', 'lead', 'dev', 'qa', 'viewer', 'custom'] as const);
+export type ProjectRole = (typeof projectRoles)[number];
+export const accessLevels = Object.freeze(['none', 'see', 'read', 'write', 'share'] as const);
+export type AccessLevel = (typeof accessLevels)[number];
+export type GrantLevel = Exclude<AccessLevel, 'none'>;
+export type TargetType = 'project' | 'category' | 'secret';
+export type PrincipalType = 'user' | 'group' | 'project_role';
+
+export interface User {
+  id: Id;
+  email: string;
+  name: string;
+  passwordHash: string;
+  systemRole: SystemRole;
+  status: UserStatus;
+}
+
+export interface Workspace {
+  id: Id;
+  kind: WorkspaceKind;
+  name: string;
+  ownerUserId?: Id;
+}
+
+export interface Project {
+  id: Id;
+  workspaceId: Id;
+  name: string;
+  createdBy: Id;
+  isPersonal: boolean;
+}
+
+export interface Category {
+  id: Id;
+  projectId: Id;
+  name: string;
+  slug: string;
+}
+
+export interface Group {
+  id: Id;
+  name: string;
+  memberUserIds: readonly Id[];
+}
+
+export interface ProjectMember {
+  projectId: Id;
+  userId: Id;
+  role: ProjectRole;
+}
+
+export interface SecretPayload {
+  password: string;
+  notes?: string;
+  fields?: Record<string, string>;
+}
+
+export interface EncryptedEnvelope {
+  ciphertext: Buffer;
+  iv: Buffer;
+  authTag: Buffer;
+  wrappedDek: Buffer;
+  dekIv: Buffer;
+  dekAuthTag: Buffer;
+  kekVersion: number;
+}
+
+export interface SecretMetadata {
+  title: string;
+  url?: string;
+  domain?: string;
+  username?: string;
+}
+
+export interface Secret extends SecretMetadata {
+  id: Id;
+  projectId: Id;
+  categoryId?: Id;
+  envelope: EncryptedEnvelope;
+  createdBy: Id;
+  updatedBy: Id;
+  version: number;
+  envelopeRevision: number;
+}
+
+export interface SecretSummary {
+  id: Id;
+  projectId: Id;
+  categoryId?: Id;
+  title: string;
+  domain?: string;
+  username?: string;
+  version: number;
+}
+
+export interface GrantTarget {
+  targetType: TargetType;
+  targetId: Id;
+  /** Optional assertion of the target's project, checked against stored relations. */
+  projectId?: Id;
+}
+
+export interface GrantRequest extends GrantTarget {
+  principalType: PrincipalType;
+  principalId: Id;
+  level: GrantLevel;
+}
+
+export interface AccessGrant extends Omit<GrantRequest, 'projectId'> {
+  id: Id;
+  grantedBy: Id;
+  createdAt: string;
+  revokedAt?: string | null;
+}
+
+export interface VaultSnapshot {
+  users: ReadonlyMap<Id, User>;
+  workspaces: ReadonlyMap<Id, Workspace>;
+  projects: ReadonlyMap<Id, Project>;
+  categories: ReadonlyMap<Id, Category>;
+  secrets: ReadonlyMap<Id, Secret>;
+  groups: ReadonlyMap<Id, Group>;
+  projectMembers: readonly ProjectMember[];
+  grants: ReadonlyMap<Id, AccessGrant>;
+}
+
+export type DomainErrorCode =
+  | 'FORBIDDEN'
+  | 'NOT_FOUND'
+  | 'VERSION_CONFLICT'
+  | 'DUPLICATE_EMAIL'
+  | 'CONFLICT'
+  | 'INVALID_INPUT'
+  | 'INVALID_KEY_RING'
+  | 'KEK_UNAVAILABLE'
+  | 'AUTHENTICATION_FAILED'
+  | 'INVALID_ENVELOPE'
+  | 'INVALID_PAYLOAD'
+  | 'INVALID_AUDIT'
+  | 'STORAGE_FAILURE';
+
+export class DomainError extends Error {
+  constructor(public readonly code: DomainErrorCode) {
+    super(code);
+    this.name = 'DomainError';
+  }
+}
+
+export interface AuditMeta {
+  'user.registered': { projectId: Id };
+  'project.created': { workspaceId: Id };
+  'secret.created': { projectId: Id; categoryId: Id | null; version: number };
+  'secret.updated': { projectId: Id; categoryId: Id | null; version: number };
+  'secret.revealed': { projectId: Id; categoryId: Id | null; version: number };
+  'secret.deleted': { projectId: Id; categoryId: Id | null; version: number };
+  'secret.moved': {
+    fromProjectId: Id;
+    toProjectId: Id;
+    fromCategoryId: Id | null;
+    toCategoryId: Id | null;
+    version: number;
+  };
+  'secret.dek_rotated': { fromKekVersion: number; toKekVersion: number };
+  'grant.created': { targetType: TargetType; targetId: Id; level: GrantLevel };
+  'grant.revoked': {
+    targetType: TargetType;
+    targetId: Id;
+    level: GrantLevel;
+    reason: 'manual' | 'moved' | 'deleted';
+  };
+  'auth.login': Record<string, never>;
+  'auth.login_failed': Record<string, never>;
+  'user.invited': Record<string, never>;
+}
+
+export type AuditAction = keyof AuditMeta;
+export type AuditTargetType = 'user' | 'project' | 'secret' | 'grant';
+
+export type AuditEvent = {
+  [Action in AuditAction]: {
+    id: Id;
+    occurredAt: string;
+    actorId: Id | null;
+    action: Action;
+    targetType: AuditTargetType;
+    targetId: Id;
+    meta: Readonly<AuditMeta[Action]>;
+  }
+}[AuditAction];

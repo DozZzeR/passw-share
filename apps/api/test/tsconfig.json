@@ -1,0 +1,13 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "NodeNext",
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "verbatimModuleSyntax": true,
+    "noEmit": true,
+    "types": ["node"],
+    "paths": { "@passw-share/core": ["../../../packages/core/src/index.ts"] }
+  },
+  "include": ["./*.ts", "../src/**/*.ts"]
+}

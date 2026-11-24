@@ -1,0 +1,129 @@
+import { describe, expect, it } from 'vitest';
+import { FOREIGN, ORIGIN, setup } from './helpers.js';
+
+describe('CSRF', () => {
+  it('rejects cookie mutations from foreign or missing origins and lets bearer through', async () => {
+    const { app, call, root, onboard, personalProject, createSecret } = await setup();
+    const user = await onboard(await root(), 'hana');
+    const projectId = await personalProject(user);
+    const secret = await createSecret(user, projectId);
+    const body = { projectId, title: 'Db', payload: { password: 'x' } };
+
+    for (const origin of [FOREIGN, null]) {
+      expect((await call({ method: 'POST', url: '/secrets', cookie: user.cookie, origin, payload: body })).statusCode).toBe(403);
+      expect((await call({
+        method: 'PATCH', url: `/secrets/${secret.id}`, cookie: user.cookie, origin,
+        payload: { expectedVersion: 1, title: 'Hacked', payload: { password: 'y' } },
+      })).statusCode).toBe(403);
+      expect((await call({ method: 'DELETE', url: `/secrets/${secret.id}?expectedVersion=1`, cookie: user.cookie, origin })).statusCode).toBe(403);
+    }
+    expect((await call({ method: 'GET', url: '/secrets', cookie: user.cookie, origin: FOREIGN })).statusCode).toBe(200);
+
+    expect((await call({ method: 'POST', url: '/secrets', cookie: user.cookie, origin: ORIGIN, payload: body })).statusCode).toBe(201);
+    for (const [referer, expected] of [[`${ORIGIN}/vault/page`, 201], [`${FOREIGN}/attack`, 403], ['not a url', 403]] as const) {
+      const response = await app.inject({ method: 'POST', url: '/secrets', headers: { cookie: user.cookie, referer }, payload: body });
+      expect(response.statusCode).toBe(expected);
+    }
+    expect((await call({ method: 'POST', url: '/secrets', bearer: user.bearer, origin: FOREIGN, payload: body })).statusCode).toBe(201);
+    expect((await call({ method: 'DELETE', url: `/secrets/${secret.id}?expectedVersion=1`, bearer: user.bearer, origin: FOREIGN })).statusCode).toBe(204);
+  }, 30_000);
+});
+
+describe('permission matrix', () => {
+  it('enforces see/read, the personal-vault wall and admin-only audit', async () => {
+    const { call, root, onboard, personalProject, createSecret } = await setup();
+    const admin = await root();
+    const alice = await onboard(admin, 'alice');
+    const bob = await onboard(admin, 'bob');
+    const secret = await createSecret(alice, await personalProject(alice), 'alice-top-secret');
+
+    const grant = await call({
+      method: 'POST', url: '/grants', bearer: alice.bearer,
+      payload: { targetType: 'secret', targetId: secret.id, principalType: 'user', principalId: bob.userId, level: 'see' },
+    });
+    expect(grant.statusCode).toBe(201);
+
+    const listed = await call({ method: 'GET', url: '/secrets?domain=mail.example.test', bearer: bob.bearer });
+    expect(listed.statusCode).toBe(200);
+    const [summary] = listed.json<Record<string, unknown>[]>();
+    expect(summary).toMatchObject({ id: secret.id, title: 'Mail', username: 'ops', domain: 'mail.example.test' });
+    for (const hidden of ['url', 'envelope', 'password', 'payload']) expect(summary).not.toHaveProperty(hidden);
+    expect((await call({ method: 'GET', url: '/secrets?domain=other.test', bearer: bob.bearer })).json()).toEqual([]);
+
+    expect((await call({ method: 'POST', url: `/secrets/${secret.id}/reveal`, bearer: bob.bearer })).statusCode).toBe(403);
+    expect((await call({ method: 'POST', url: `/secrets/${secret.id}/reveal`, bearer: admin.bearer })).statusCode).toBe(403);
+    const reveal = await call({ method: 'POST', url: `/secrets/${secret.id}/reveal`, bearer: alice.bearer });
+    expect(reveal.statusCode).toBe(200);
+    expect(reveal.headers['cache-control']).toBe('no-store');
+    expect(reveal.json()).toMatchObject({ password: 'alice-top-secret' });
+
+    expect((await call({ method: 'GET', url: '/audit-logs', bearer: bob.bearer })).statusCode).toBe(403);
+    const audit = await call({ method: 'GET', url: '/audit-logs', bearer: admin.bearer });
+    expect(audit.statusCode).toBe(200);
+    expect(audit.json<{ action: string }[]>().some(({ action }) => action === 'secret.revealed')).toBe(true);
+    expect(audit.body).not.toContain('alice-top-secret');
+  }, 30_000);
+
+  it('manages projects, categories, members and moves secrets out of the personal vault', async () => {
+    const { call, root, onboard, personalProject, createSecret } = await setup();
+    const admin = await root();
+    const alice = await onboard(admin, 'alina');
+    const bob = await onboard(admin, 'boris');
+    const secret = await createSecret(alice, await personalProject(alice));
+
+    const project = await call({ method: 'POST', url: '/projects', bearer: alice.bearer, payload: { name: 'Shop' } });
+    expect(project.statusCode).toBe(201);
+    const projectId = project.json<{ id: string }>().id;
+    const category = await call({ method: 'POST', url: `/projects/${projectId}/categories`, bearer: alice.bearer, payload: { name: 'Hosting' } });
+    expect(category.statusCode).toBe(201);
+    expect(category.json()).toMatchObject({ projectId, slug: 'hosting' });
+    expect((await call({ method: 'POST', url: `/projects/${projectId}/categories`, bearer: alice.bearer, payload: { name: 'hosting' } })).statusCode).toBe(409);
+    expect((await call({ method: 'POST', url: `/projects/${projectId}/categories`, bearer: bob.bearer, payload: { name: 'Mine' } })).statusCode).toBe(403);
+
+    expect((await call({ method: 'POST', url: `/projects/${projectId}/members`, bearer: alice.bearer, payload: { userId: bob.userId, role: 'dev' } })).statusCode).toBe(201);
+    expect((await call({ method: 'POST', url: `/projects/${projectId}/members`, bearer: alice.bearer, payload: { userId: bob.userId, role: 'qa' } })).statusCode).toBe(409);
+    expect((await call({ method: 'POST', url: `/projects/${projectId}/members`, bearer: alice.bearer, payload: { userId: bob.userId, role: 'boss' } })).statusCode).toBe(400);
+    expect((await call({ method: 'GET', url: '/projects', bearer: bob.bearer })).json<{ id: string }[]>().map(({ id }) => id)).toContain(projectId);
+
+    const categoryId = category.json<{ id: string }>().id;
+    const moved = await call({
+      method: 'POST', url: `/secrets/${secret.id}/move`, bearer: alice.bearer,
+      payload: { expectedVersion: 1, targetProjectId: projectId, targetCategoryId: categoryId },
+    });
+    expect(moved.statusCode).toBe(200);
+    expect(moved.json()).toMatchObject({ projectId, categoryId, version: 2 });
+
+    expect((await call({ method: 'POST', url: `/secrets/${secret.id}/reveal`, bearer: bob.bearer })).statusCode).toBe(403);
+    await call({
+      method: 'POST', url: '/grants', bearer: alice.bearer,
+      payload: { targetType: 'project', targetId: projectId, principalType: 'project_role', principalId: `${projectId}:dev`, level: 'read' },
+    });
+    expect((await call({ method: 'POST', url: `/secrets/${secret.id}/reveal`, bearer: bob.bearer })).statusCode).toBe(200);
+    expect((await call({ method: 'DELETE', url: `/secrets/${secret.id}?expectedVersion=2`, bearer: bob.bearer })).statusCode).toBe(403);
+    expect((await call({ method: 'DELETE', url: `/secrets/${secret.id}`, bearer: alice.bearer })).statusCode).toBe(400);
+    expect((await call({ method: 'DELETE', url: `/secrets/${secret.id}?expectedVersion=2`, bearer: alice.bearer })).statusCode).toBe(204);
+    expect((await call({ method: 'POST', url: `/secrets/${secret.id}/reveal`, bearer: alice.bearer })).statusCode).toBe(404);
+  }, 30_000);
+});
+
+describe('rate limiting', () => {
+  it('returns 429 with Retry-After for login and reveal', async () => {
+    const { call, root, onboard, personalProject, createSecret } = await setup({
+      loginLimit: { max: 3, windowMs: 60_000 }, revealLimit: { max: 2, windowMs: 60_000 },
+    });
+    const user = await onboard(await root(), 'ivan');
+    const attempts = [];
+    for (let attempt = 0; attempt < 4; attempt += 1) {
+      attempts.push(await call({ method: 'POST', url: '/auth/login', payload: { email: 'victim@example.test', password: 'guess' } }));
+    }
+    expect(attempts.map(({ statusCode }) => statusCode)).toEqual([401, 401, 401, 429]);
+    expect(Number(attempts[3]?.headers['retry-after'])).toBeGreaterThan(0);
+
+    const secret = await createSecret(user, await personalProject(user));
+    const reveals = [];
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      reveals.push((await call({ method: 'POST', url: `/secrets/${secret.id}/reveal`, bearer: user.bearer })).statusCode);
+    }
+    expect(reveals).toEqual([200, 200, 429]);
+  }, 30_000);
+});

@@ -1,0 +1,115 @@
+import { deserialize, serialize } from 'node:v8';
+import { makeAuditEvent } from './audit.js';
+import { DomainError } from './types.js';
+import type { AuditEvent, Id, VaultSnapshot } from './types.js';
+import type { VaultChange, VaultLock, VaultStore } from './ports.js';
+
+function copy<T>(value: T): T {
+  // V8 serialization preserves Buffer and Map types while copying their contents.
+  return deserialize(serialize(value)) as T;
+}
+
+function mapRecords<T extends { id: Id }>(records: readonly T[] = []): Map<Id, T> {
+  return new Map(copy(records).map((record) => [record.id, record]));
+}
+
+export type VaultSeed = {
+  [Key in keyof VaultSnapshot]?: VaultSnapshot[Key] extends ReadonlyMap<Id, infer Record>
+    ? readonly Record[]
+    : VaultSnapshot[Key];
+};
+
+function writeRecords<T extends { id: Id }>(stored: ReadonlyMap<Id, T>, incoming?: readonly T[]) {
+  if (!incoming?.length) return stored;
+  const records = new Map(stored);
+  for (const item of copy(incoming)) records.set(item.id, item);
+  return records;
+}
+
+export class InMemoryVaultStore implements VaultStore {
+  readonly #tails = new Map<VaultLock, Promise<void>>();
+  #state: VaultSnapshot;
+  #audit: AuditEvent[] = [];
+
+  constructor(seed: VaultSeed = {}) {
+    this.#state = {
+      users: mapRecords(seed.users),
+      workspaces: mapRecords(seed.workspaces),
+      projects: mapRecords(seed.projects),
+      categories: mapRecords(seed.categories),
+      secrets: mapRecords(seed.secrets),
+      groups: mapRecords(seed.groups),
+      projectMembers: copy(seed.projectMembers ?? []),
+      grants: mapRecords(seed.grants),
+    };
+  }
+
+  async read(): Promise<VaultSnapshot> {
+    return copy(this.#state);
+  }
+
+  readAudit(): readonly AuditEvent[] {
+    return copy(this.#audit);
+  }
+
+  async withLocks<T>(keys: readonly VaultLock[], operation: () => Promise<T>): Promise<T> {
+    const releases: (() => void)[] = [];
+    try {
+      for (const key of [...new Set(keys)].sort()) {
+        const previous = this.#tails.get(key);
+        let release!: () => void;
+        const tail = new Promise<void>((resolve) => { release = resolve; });
+        this.#tails.set(key, tail);
+        releases.push(() => {
+          if (this.#tails.get(key) === tail) this.#tails.delete(key);
+          release();
+        });
+        await previous;
+      }
+      return await operation();
+    } finally {
+      for (const release of releases.reverse()) release();
+    }
+  }
+
+  async commit(change: VaultChange): Promise<void> {
+    const state = this.#state;
+    let secrets = state.secrets;
+    if (change.secret) {
+      const { id, expected, value } = change.secret;
+      const current = secrets.get(id);
+      if (expected === null ? current !== undefined :
+        !current || current.version !== expected.version ||
+          current.envelopeRevision !== expected.envelopeRevision) {
+        throw new DomainError('VERSION_CONFLICT');
+      }
+      const updated = new Map(secrets);
+      if (value) {
+        if (value.id !== id) throw new DomainError('INVALID_INPUT');
+        updated.set(id, copy(value));
+      } else {
+        updated.delete(id);
+      }
+      secrets = updated;
+    }
+
+    const audit = change.audit.map(makeAuditEvent);
+    const next: VaultSnapshot = {
+      ...state,
+      users: writeRecords(state.users, change.users),
+      workspaces: writeRecords(state.workspaces, change.workspaces),
+      projects: writeRecords(state.projects, change.projects),
+      categories: writeRecords(state.categories, change.categories),
+      grants: writeRecords(state.grants, change.grants),
+      projectMembers: change.projectMembers?.length
+        ? [...state.projectMembers, ...copy(change.projectMembers)]
+        : state.projectMembers,
+      secrets,
+    };
+
+    // No await occurs between checking revisions and publishing both results.
+    const journal = [...this.#audit, ...audit];
+    this.#state = next;
+    this.#audit = journal;
+  }
+}

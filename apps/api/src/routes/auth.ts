@@ -1,0 +1,44 @@
+import type { FastifyInstance, FastifyReply } from 'fastify';
+import type { Services } from '../app.js';
+import { requireAuth } from '../http/auth-plugin.js';
+import { clearedCookie, sessionCookie } from '../http/cookies.js';
+import { inviteBody, loginBody, refreshBody, registerBody } from './schemas.js';
+
+export function authRoutes(app: FastifyInstance, { auth, config }: Services): void {
+  const clearCookie = (reply: FastifyReply) =>
+    reply.header('Set-Cookie', clearedCookie(config.cookieName, config.secureCookies));
+
+  app.post('/auth/invitations', async (request, reply) => {
+    const { user } = requireAuth(request);
+    const { email } = inviteBody.parse(request.body);
+    return reply.status(201).send(await auth.invite(user.id, email));
+  });
+
+  app.post('/auth/register', async (request, reply) => {
+    const body = registerBody.parse(request.body);
+    return reply.status(201).send(await auth.register(body));
+  });
+
+  app.post('/auth/login', async (request, reply) => {
+    const body = loginBody.parse(request.body);
+    const { cookieToken, accessToken, refreshToken, user } = await auth.login(body, request.ip);
+    if (cookieToken) {
+      void reply.header('Set-Cookie', sessionCookie(config.cookieName, cookieToken, {
+        maxAgeSeconds: Math.floor(config.sessionTtlMs / 1000), secure: config.secureCookies,
+      }));
+    }
+    return body.clientType === 'extension' ? { user, accessToken, refreshToken } : { user };
+  });
+
+  app.post('/auth/refresh', async (request) => {
+    const { refreshToken } = refreshBody.parse(request.body);
+    const tokens = await auth.refresh(refreshToken);
+    return { accessToken: tokens.accessToken, refreshToken: tokens.refreshToken };
+  });
+
+  app.post('/auth/logout', async (request, reply) => {
+    const session = requireAuth(request);
+    auth.logout(session.sessionId);
+    return clearCookie(reply).status(204).send();
+  });
+}

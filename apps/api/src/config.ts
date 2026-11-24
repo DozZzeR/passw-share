@@ -1,0 +1,33 @@
+export interface RateLimit {
+  max: number;
+  windowMs: number;
+}
+
+export interface ApiConfig {
+  /** Origins allowed to send cookie-authenticated mutations (CSRF defence). */
+  allowedOrigins: readonly string[];
+  cookieName: string;
+  secureCookies: boolean;
+  sessionTtlMs: number;
+  accessTokenTtlMs: number;
+  refreshTokenTtlMs: number;
+  inviteTtlMs: number;
+  loginLimit: RateLimit;
+  revealLimit: RateLimit;
+}
+
+export const defaultConfig: ApiConfig = Object.freeze({
+  allowedOrigins: ['http://localhost:5173'],
+  cookieName: 'pws_session',
+  secureCookies: true,
+  sessionTtlMs: 12 * 60 * 60 * 1000,
+  accessTokenTtlMs: 15 * 60 * 1000,
+  refreshTokenTtlMs: 7 * 24 * 60 * 60 * 1000,
+  inviteTtlMs: 72 * 60 * 60 * 1000,
+  loginLimit: { max: 10, windowMs: 15 * 60 * 1000 },
+  revealLimit: { max: 60, windowMs: 60 * 1000 },
+});
+
+export function resolveConfig(overrides: Partial<ApiConfig> = {}): ApiConfig {
+  return { ...defaultConfig, ...overrides };
+}

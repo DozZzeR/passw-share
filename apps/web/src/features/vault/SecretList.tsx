@@ -1,0 +1,88 @@
+import { useState } from 'react';
+import type { SecretSummary } from '../../shared/model/types';
+import { Badge } from '../../shared/ui/Badge';
+import { Button } from '../../shared/ui/Button';
+import { ErrorBanner } from '../../shared/ui/ErrorBanner';
+import { useClipboard } from './useClipboard';
+import type { RevealModel } from './useReveal';
+
+export interface SecretActions {
+  onEdit: (secret: SecretSummary) => void;
+  onMove: (secret: SecretSummary) => void;
+  onDelete: (secret: SecretSummary) => void;
+}
+
+interface SecretListProps extends SecretActions {
+  secrets: readonly SecretSummary[];
+  loading: boolean;
+  reveal: RevealModel;
+}
+
+/** Metadata only. Passwords appear solely after an explicit Reveal on one row. */
+export function SecretList({ secrets, loading, reveal, ...actions }: SecretListProps) {
+  const { copy } = useClipboard();
+  if (loading) return <p role="status">Loading secrets…</p>;
+  if (secrets.length === 0) return <p>No secrets in this project yet.</p>;
+  return (
+    <ul className="pws-secrets" aria-label="Secrets">
+      {secrets.map((secret) => (
+        <SecretRow key={secret.id} secret={secret} reveal={reveal} copy={copy} {...actions} />
+      ))}
+    </ul>
+  );
+}
+
+interface SecretRowProps extends SecretActions {
+  secret: SecretSummary;
+  reveal: RevealModel;
+  copy: (value: string) => Promise<void>;
+}
+
+function SecretRow({ secret, reveal, copy, onEdit, onMove, onDelete }: SecretRowProps) {
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
+  const shown = reveal.revealed?.secretId === secret.id ? reveal.revealed.payload : null;
+  const failure = reveal.failure?.secretId === secret.id ? reveal.failure.error : null;
+
+  const copyPassword = (password: string) => {
+    copy(password).then(() => setCopyState('copied'), () => setCopyState('failed'));
+  };
+
+  return (
+    <li data-testid={`secret-${secret.id}`} className="pws-secret">
+      <div className="pws-secret__meta">
+        <strong>{secret.title}</strong>
+        {secret.domain ? <span className="pws-secret__domain">{secret.domain}</span> : null}
+        {secret.username ? <span className="pws-secret__username">{secret.username}</span> : null}
+        <Badge>v{secret.version}</Badge>
+      </div>
+      <div className="pws-secret__actions">
+        {shown ? (
+          <>
+            <code data-testid="revealed-password">{shown.password}</code>
+            <Button onClick={() => copyPassword(shown.password)}>Copy</Button>
+            <Button onClick={reveal.hide}>Hide</Button>
+          </>
+        ) : (
+          <Button disabled={reveal.pendingId === secret.id} onClick={() => void reveal.reveal(secret.id)}>
+            Reveal
+          </Button>
+        )}
+        <Button onClick={() => onEdit(secret)}>Edit</Button>
+        <Button onClick={() => onMove(secret)}>Move</Button>
+        {confirmDelete ? (
+          <>
+            <Button variant="danger" onClick={() => onDelete(secret)}>Confirm delete</Button>
+            <Button onClick={() => setConfirmDelete(false)}>Cancel</Button>
+          </>
+        ) : (
+          <Button variant="danger" onClick={() => setConfirmDelete(true)}>Delete</Button>
+        )}
+      </div>
+      {shown?.notes ? <p className="pws-secret__notes">{shown.notes}</p> : null}
+      {copyState === 'copied' ? <small role="status">Copied. The clipboard is cleared in 45 s.</small> : null}
+      {copyState === 'failed' ? <small role="status">Copy failed: clipboard unavailable.</small> : null}
+      <ErrorBanner error={failure} />
+    </li>
+  );
+}
