@@ -1,0 +1,73 @@
+# PasswShare Operations, Backups & KEK Rotation Runbook
+
+## 1. Deployment (Production HTTPS)
+
+1. Copy `docker/.env.example` to `docker/.env` (never commit `docker/.env`, `chmod 600 docker/.env`).
+2. Generate strong secrets (`openssl rand -hex 32`) for `POSTGRES_PASSWORD` (hex avoids URI-reserved characters) and `KEK_V1`.
+3. Set `PASSWSHARE_SITE_ADDRESS=vault.yourdomain.com`, `ALLOWED_ORIGINS=https://vault.yourdomain.com`, `SECURE_COOKIES=true`.
+4. For the first boot on an empty database, set a unique `BOOTSTRAP_ADMIN_EMAIL`, `BOOTSTRAP_ADMIN_NAME`, and a unique 12+ character `BOOTSTRAP_ADMIN_PASSWORD` in `docker/.env`.
+5. Start the stack:
+   ```bash
+   docker compose -f docker/docker-compose.yml --env-file docker/.env up -d --build
+   ```
+6. After verifying login with the bootstrapped `super_admin`, clear all `BOOTSTRAP_ADMIN_*` variables in `docker/.env` and recreate the `api` container.
+
+### Local HTTP Preview (No TLS)
+```bash
+docker compose -f docker/docker-compose.yml -f docker/docker-compose.local.yml --env-file docker/.env up -d --build
+```
+Open `http://localhost:8080`.
+
+---
+
+## 2. Backup Strategy (Strict Separation of DB and KEK)
+
+**Rule:** Never store PostgreSQL dumps and Master KEKs in the same backup bucket or location.
+- **Database backup (atomic dump, automated daily):**
+  ```bash
+  DUMP="passwshare-$(date +%F).dump"
+  docker compose -f docker/docker-compose.yml --env-file docker/.env exec -T postgres \
+    sh -c 'pg_dump -U "$POSTGRES_USER" -Fc "$POSTGRES_DB"' > "${DUMP}.tmp" \
+    && mv "${DUMP}.tmp" "${DUMP}" \
+    || rm -f "${DUMP}.tmp"
+  ```
+- **KEK backup (offline / KMS / hardware vault):**
+  Store every `KEK_V<n>` (both active and historical versions needed for retained DB dumps) in an offline encrypted vault or secret manager separate from the DB host and backup storage.
+- **Restore test:** Periodically restore into an isolated schema/container with the matching `KEK_V<n>` and confirm `POST /secrets/:id/reveal` succeeds.
+
+---
+
+## 3. KEK Rotation (`rewrap-all-deks`)
+
+API instances load `KEK_V*` at startup. Caddy is configured with `health_uri /health` and `lb_try_duration 5s`, so you can roll out either with a brief single-instance restart or with **zero downtime** via overlapping replicas.
+
+### Zero-Downtime Rolling Procedure (Overlapping Replicas)
+1. **Generate `KEK_V2`** (`openssl rand -hex 32`) and save it in your offline KEK vault first.
+2. **Stage readers (`KEK_V1` + `KEK_V2`, `KEK_ACTIVE_VERSION=1`):**
+   Add `KEK_V2` to `docker/.env` keeping `KEK_ACTIVE_VERSION=1`. Start a new `api` replica alongside the current one (`--scale api=2 --no-recreate`), wait until the new replica passes `/health`, then stop and remove the old V1-only replica (`--scale api=1`). Now all running readers can decrypt both V1 and V2.
+3. **Switch writers (`KEK_ACTIVE_VERSION=2`):**
+   Set `KEK_ACTIVE_VERSION=2` in `docker/.env` (keeping both `KEK_V1` and `KEK_V2`). Repeat the overlap rollout (`--scale api=2` → verify `/health` → drain/stop the `active=1` replica) so **every** writer now encrypts new/updated secrets under V2.
+4. **Rewrap all existing DEKs:**
+   ```bash
+   docker compose -f docker/docker-compose.yml --env-file docker/.env exec -T api \
+     node apps/api/dist/cli/rewrap-all-deks.js --actor-email admin@example.com
+   ```
+   - The CLI runs **without** schema migrations by default (pass `--migrate` only if explicitly desired).
+   - Inspect the JSON output:
+     - `failureCount` MUST be `0`. (If partial failures occurred, fix the cause and re-run with both `KEK_V1` and `KEK_V2`; already-rotated secrets are cleanly skipped.)
+     - `referencedKekVersions` MUST NOT contain `1` (`[2]` on a populated DB, or `[]` on an empty DB).
+5. **Retire `KEK_V1` from live runtime:**
+   Clear `KEK_V1=` in `docker/.env` and roll the `api` container (single-node: `up -d --no-deps api`; zero-downtime: `--scale api=2` → verify `/health` → stop old replica).
+   **Important:** Keep `KEK_V1` in your offline backup vault for as long as you retain older PostgreSQL dumps that still reference `kekVersion=1`.
+
+---
+
+## 4. Security Hardening Checklist
+
+- [ ] `docker/.env` is chmod `600`, owned by the deploy user, and excluded from git.
+- [ ] `postgres` and `api` expose **zero** ports to the host; only Caddy binds `80`/`443`.
+- [ ] `SECURE_COOKIES=true` and `ALLOWED_ORIGINS` matches the exact HTTPS origin (`https://...`).
+- [ ] `TRUST_PROXY=1` is used only behind Caddy on the isolated `proxy` network (never with directly exposed API ports).
+- [ ] `api` runs as non-root `node` with `read_only: true` filesystem and `no-new-privileges:true`.
+- [ ] `audit_logs` has PostgreSQL triggers blocking `UPDATE`, `DELETE`, and `TRUNCATE`.
+- [ ] All `BOOTSTRAP_ADMIN_*` variables cleared from `docker/.env` after initial admin onboarding.

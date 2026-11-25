@@ -1,0 +1,79 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-passwshare}
+      POSTGRES_USER: ${POSTGRES_USER:-passwshare}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in docker/.env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    networks:
+      - backend
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-passwshare} -d ${POSTGRES_DB:-passwshare}"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  api:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.api
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    environment:
+      HOST: "0.0.0.0"
+      PORT: "3000"
+      DATABASE_URL: postgresql://${POSTGRES_USER:-passwshare}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-passwshare}
+      RUN_MIGRATIONS: ${RUN_MIGRATIONS:-true}
+      # Only Caddy shares the proxy network with api; 1 hop trusts Caddy's forwarded client IP.
+      TRUST_PROXY: ${TRUST_PROXY:-1}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:?Set ALLOWED_ORIGINS in docker/.env}
+      SECURE_COOKIES: ${SECURE_COOKIES:-true}
+      KEK_ACTIVE_VERSION: ${KEK_ACTIVE_VERSION:-1}
+      KEK_V1: ${KEK_V1:-}
+      KEK_V2: ${KEK_V2:-}
+      KEK_V3: ${KEK_V3:-}
+      BOOTSTRAP_ADMIN_EMAIL: ${BOOTSTRAP_ADMIN_EMAIL:-}
+      BOOTSTRAP_ADMIN_NAME: ${BOOTSTRAP_ADMIN_NAME:-}
+      BOOTSTRAP_ADMIN_PASSWORD: ${BOOTSTRAP_ADMIN_PASSWORD:-}
+    networks:
+      - backend
+      - proxy
+
+  web:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.web
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    environment:
+      PASSWSHARE_SITE_ADDRESS: ${PASSWSHARE_SITE_ADDRESS:?Set domain or :80 in docker/.env}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      - proxy
+
+networks:
+  backend:
+    internal: true
+  proxy:
+
+volumes:
+  pgdata:
+  caddy_data:
+  caddy_config:

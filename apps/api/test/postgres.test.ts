@@ -1,5 +1,6 @@
 import { Pool } from 'pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { runRewrapAllDeks } from '../src/cli/rewrap-all-deks.js';
 import { runMigrations } from '../src/db/migrate.js';
 import { startServer } from '../src/server.js';
 import type { RunningServer } from '../src/server.js';
@@ -233,4 +234,65 @@ describe.skipIf(!PG_TEST_URL)('PostgreSQL integration, persistence & concurrency
       await server.close();
     }
   }, 45_000);
+
+  it('rotates all DEKs from KEK V1 to V2 via runRewrapAllDeks and decrypts with V2 only', async () => {
+    const kekV1 = '11'.repeat(32);
+    const kekV2 = '22'.repeat(32);
+    const env = envFor();
+    let secretId: string;
+
+    // 1. Encrypt under KEK V1
+    const v1Server = await startServer({ env: { ...env, KEK_V1: kekV1, KEK_ACTIVE_VERSION: '1' }, logger: false });
+    try {
+      const login = await v1Server.app.inject({
+        method: 'POST', url: '/auth/login',
+        payload: { email: env.BOOTSTRAP_ADMIN_EMAIL, password: env.BOOTSTRAP_ADMIN_PASSWORD, clientType: 'extension' },
+      });
+      const bearer = login.json<{ accessToken: string }>().accessToken;
+      const project = (await v1Server.app.inject({
+        method: 'POST', url: '/projects', headers: { authorization: `Bearer ${bearer}` }, payload: { name: 'Rot' },
+      })).json<{ id: string }>();
+      const created = await v1Server.app.inject({
+        method: 'POST', url: '/secrets', headers: { authorization: `Bearer ${bearer}` },
+        payload: { projectId: project.id, title: 'API Key', payload: { password: 'rotate-me-v1-to-v2' } },
+      });
+      expect(created.statusCode).toBe(201);
+      secretId = created.json<{ id: string }>().id;
+    } finally {
+      await v1Server.close();
+    }
+
+    // 2. Run CLI rotation with V1 + V2 (active=2), without running migrations
+    const summary = await runRewrapAllDeks({
+      env: { ...env, KEK_V1: kekV1, KEK_V2: kekV2, KEK_ACTIVE_VERSION: '2' },
+      actorEmail: env.BOOTSTRAP_ADMIN_EMAIL,
+    });
+    expect(summary).toEqual({
+      activeKekVersion: 2,
+      rotatedCount: 1,
+      skippedCount: 0,
+      failureCount: 0,
+      failures: [],
+      referencedKekVersions: [2],
+    });
+
+    // 3. Boot API with ONLY KEK_V2 (KEK_V1 retired) and verify secret decrypts cleanly
+    const v2OnlyEnv: Record<string, string | undefined> = { ...env, KEK_V2: kekV2, KEK_ACTIVE_VERSION: '2' };
+    delete v2OnlyEnv.KEK_V1;
+    const v2Server = await startServer({ env: v2OnlyEnv, logger: false });
+    try {
+      const login = await v2Server.app.inject({
+        method: 'POST', url: '/auth/login',
+        payload: { email: env.BOOTSTRAP_ADMIN_EMAIL, password: env.BOOTSTRAP_ADMIN_PASSWORD, clientType: 'extension' },
+      });
+      const bearer = login.json<{ accessToken: string }>().accessToken;
+      const revealed = await v2Server.app.inject({
+        method: 'POST', url: `/secrets/${secretId}/reveal`, headers: { authorization: `Bearer ${bearer}` },
+      });
+      expect(revealed.statusCode).toBe(200);
+      expect(revealed.json<{ password: string }>().password).toBe('rotate-me-v1-to-v2');
+    } finally {
+      await v2Server.close();
+    }
+  }, 30_000);
 });

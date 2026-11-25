@@ -14,7 +14,8 @@
     "build": "tsc -b && tsc -p apps/web/test && vite build apps/web",
     "test": "vitest run packages/core/test apps/api/test apps/web/test",
     "lint": "eslint . --max-warnings=0",
-    "start:api": "node apps/api/dist/server.js"
+    "start:api": "node apps/api/dist/server.js",
+    "rewrap-deks": "node apps/api/dist/cli/rewrap-all-deks.js"
   },
   "devDependencies": {
     "@eslint/js": "^9.20.0",

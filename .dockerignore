@@ -1,0 +1,13 @@
+node_modules
+**/node_modules
+dist
+**/dist
+.git
+*.tsbuildinfo
+**/*.tsbuildinfo
+*.log
+**/*.log
+.env
+.env.*
+docker/.env
+docker/.env.*

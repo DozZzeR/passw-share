@@ -32,12 +32,14 @@ Self-hosted team password and secrets sharing service (TypeScript monorepo).
 npm run build
 npm test
 npm run lint
+npm run start:api
+npm run rewrap-deks -- --actor-email admin@example.com
 ```
+
+## Docker & Operations
+
+See [docker/OPERATIONS.md](./docker/OPERATIONS.md) for production HTTPS deployment (`docker/docker-compose.yml`), local HTTP preview (`docker/docker-compose.local.yml`), separate DB/KEK backups, and zero-downtime KEK rotation.
 
 ## Roadmap (Remaining for v1 MVP)
 
-1. `apps/api/src/db`: PostgreSQL migrations, `PostgresVaultStore`, persistent sessions/invitations.
-2. `apps/api`: runnable `server.ts` entrypoint (`.env`, KEK loading, healthcheck, `super_admin` bootstrap) + missing endpoints (`/workspaces`, `/groups`, list endpoints for categories/members/grants/users).
-3. `apps/web`: wire Sharing & Admin screens to persistent list endpoints + E2E browser tests.
-4. `apps/extension`: Chrome Manifest V3 extension (Background Service Worker, closed Shadow DOM Content Script, Popup/Side Panel).
-5. `docker/`: `docker-compose.yml` (PostgreSQL + API + Web + Caddy auto-HTTPS), KEK rotation CLI (`rewrap-all-deks`), backup & security runbook.
+1. `apps/extension`: Chrome Manifest V3 extension (Background Service Worker, closed Shadow DOM Content Script, Popup/Side Panel).

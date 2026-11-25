@@ -8,17 +8,44 @@ export interface BootstrapAdminConfig {
   password: string;
 }
 
+export type TrustProxySetting = boolean | number | string;
+export type FastifyTrustProxy = boolean | string | ((address: string, hop: number) => boolean);
+
+/**
+ * Converts TRUST_PROXY into a Fastify trustProxy value.
+ * `proxy-addr` numbers hops starting at 0 (0 = immediate peer), so N trusted hops is `hop < N`.
+ */
+export function toFastifyTrustProxy(setting: TrustProxySetting): FastifyTrustProxy {
+  return typeof setting === 'number' ? (_address, hop) => hop < setting : setting;
+}
+
 export interface ServerEnv {
   host: string;
   port: number;
   databaseUrl: string;
   runMigrations: boolean;
+  trustProxy: TrustProxySetting;
   keyRing: KeyRing;
   apiConfig: Partial<ApiConfig>;
   bootstrapAdmin?: BootstrapAdminConfig;
 }
 
-const boolFlag = z.enum(['true', 'false']).transform((value) => value === 'true');
+const blankToUndefined = (value: unknown) =>
+  typeof value === 'string' && value.trim() === '' ? undefined : value;
+
+const boolFlag = z.preprocess(
+  blankToUndefined,
+  z.enum(['true', 'false']).transform((value) => value === 'true').optional(),
+);
+
+const trustProxySchema = z.string().trim().default('false').transform((value, ctx): TrustProxySetting => {
+  if (value === 'false' || value === '') return false;
+  if (value === 'true') return true;
+  if (/^[1-9][0-9]*$/.test(value)) return Number.parseInt(value, 10);
+  if (/^[0-9a-fA-F.:/,a-z,\s-]+$/.test(value)) return value;
+  ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'invalid TRUST_PROXY setting' });
+  return z.NEVER;
+});
 
 const baseEnvSchema = z.object({
   DATABASE_URL: z.string().trim().min(1).refine((url) => /^postgres(?:ql)?:\/\//.test(url), {
@@ -27,12 +54,16 @@ const baseEnvSchema = z.object({
   HOST: z.string().trim().min(1).default('0.0.0.0'),
   PORT: z.coerce.number().int().min(0).max(65535).default(3000),
   KEK_ACTIVE_VERSION: z.coerce.number().int().positive(),
-  ALLOWED_ORIGINS: z.string().optional(),
-  SECURE_COOKIES: boolFlag.optional(),
-  RUN_MIGRATIONS: boolFlag.default('true'),
-  BOOTSTRAP_ADMIN_EMAIL: z.string().trim().email().optional(),
-  BOOTSTRAP_ADMIN_NAME: z.string().trim().min(1).max(200).optional(),
-  BOOTSTRAP_ADMIN_PASSWORD: z.string().min(12).max(1024).optional(),
+  ALLOWED_ORIGINS: z.preprocess(blankToUndefined, z.string().optional()),
+  SECURE_COOKIES: boolFlag,
+  RUN_MIGRATIONS: z.preprocess(
+    blankToUndefined,
+    z.enum(['true', 'false']).default('true').transform((value) => value === 'true'),
+  ),
+  TRUST_PROXY: trustProxySchema,
+  BOOTSTRAP_ADMIN_EMAIL: z.preprocess(blankToUndefined, z.string().trim().email().optional()),
+  BOOTSTRAP_ADMIN_NAME: z.preprocess(blankToUndefined, z.string().trim().min(1).max(200).optional()),
+  BOOTSTRAP_ADMIN_PASSWORD: z.preprocess(blankToUndefined, z.string().min(12).max(1024).optional()),
 });
 
 const base64Pattern = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
@@ -96,6 +127,7 @@ export function parseServerEnv(env: Readonly<Record<string, string | undefined>>
     port: parsed.PORT,
     databaseUrl: parsed.DATABASE_URL,
     runMigrations: parsed.RUN_MIGRATIONS,
+    trustProxy: parsed.TRUST_PROXY,
     keyRing,
     apiConfig,
     ...(bootstrapAdmin ? { bootstrapAdmin } : {}),

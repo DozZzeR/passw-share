@@ -1,0 +1,13 @@
+# Local HTTP override for development and smoke testing (no public DNS/TLS required):
+#   docker compose -f docker/docker-compose.yml -f docker/docker-compose.local.yml --env-file docker/.env up -d --build
+services:
+  api:
+    environment:
+      ALLOWED_ORIGINS: http://localhost:${LOCAL_PORT:-8080}
+      SECURE_COOKIES: "false"
+
+  web:
+    environment:
+      PASSWSHARE_SITE_ADDRESS: ":80"
+    ports: !override
+      - "127.0.0.1:${LOCAL_PORT:-8080}:80"

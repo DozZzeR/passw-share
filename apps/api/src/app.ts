@@ -31,6 +31,7 @@ export interface AppDeps {
   config?: Partial<ApiConfig>;
   now?: () => number;
   logger?: FastifyServerOptions['logger'];
+  trustProxy?: FastifyServerOptions['trustProxy'];
 }
 
 /** Everything a route may use. Routes never see the store or any crypto module. */
@@ -59,7 +60,11 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     audit: new AuditService(vault, deps.store),
   };
 
-  const app = Fastify({ logger: deps.logger ?? false, bodyLimit: 64 * 1024 });
+  const app = Fastify({
+    logger: deps.logger ?? false,
+    bodyLimit: 64 * 1024,
+    trustProxy: deps.trustProxy ?? false,
+  });
   registerErrorHandler(app);
   registerAuth(app, services.auth, config);
   registerCsrf(app, config);

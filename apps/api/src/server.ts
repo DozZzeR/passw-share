@@ -7,7 +7,7 @@ import { resolveConfig } from './config.js';
 import { runMigrations } from './db/migrate.js';
 import { PostgresInviteStore, PostgresSessionStore } from './db/postgres-auth-stores.js';
 import { PostgresVaultStore } from './db/postgres-vault-store.js';
-import { parseServerEnv } from './env.js';
+import { parseServerEnv, toFastifyTrustProxy } from './env.js';
 import { hashPassword } from './security/auth-crypto.js';
 
 export interface RunningServer {
@@ -55,6 +55,7 @@ export async function startServer(options: StartServerOptions = {}): Promise<Run
       store, crypto, sessions, invites, config: settings.apiConfig,
       healthCheck: () => store.ping(),
       logger: options.logger ?? true,
+      trustProxy: toFastifyTrustProxy(settings.trustProxy),
     });
     const address = await app.listen({ host: settings.host, port: settings.port });
 
