@@ -1,0 +1,27 @@
+{
+  "manifest_version": 3,
+  "name": "PasswShare",
+  "version": "0.1.0",
+  "description": "Self-hosted team password and secrets sharing extension.",
+  "permissions": ["storage", "activeTab", "alarms", "offscreen", "clipboardWrite", "clipboardRead"],
+  "optional_host_permissions": [
+    "https://*/*",
+    "http://localhost/*",
+    "http://127.0.0.1/*"
+  ],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "content_scripts": [
+    {
+      "matches": ["https://*/*", "http://localhost/*", "http://127.0.0.1/*"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ],
+  "action": {
+    "default_title": "PasswShare",
+    "default_popup": "popup.html"
+  }
+}

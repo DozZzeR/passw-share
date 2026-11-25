@@ -24,6 +24,16 @@ export default defineConfig({
           setupFiles: ['apps/web/test/setup.ts'],
         },
       },
+      {
+        extends: true,
+        plugins: [react()],
+        test: {
+          name: 'extension',
+          include: ['apps/extension/test/**/*.test.ts', 'apps/extension/test/**/*.test.tsx'],
+          environment: 'jsdom',
+          setupFiles: ['apps/extension/test/setup.ts'],
+        },
+      },
     ],
   },
 });

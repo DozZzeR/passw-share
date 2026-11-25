@@ -1,0 +1,16 @@
+body { margin: 0; font-family: system-ui, -apple-system, sans-serif; width: 340px; color: #0f172a; background: #f8fafc; }
+.pws-popup { padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+.pws-header { display: flex; justify-content: space-between; align-items: center; gap: 8px; border-bottom: 1px solid #e2e8f0; padding-bottom: 8px; }
+.pws-header h1 { margin: 0; font-size: 15px; }
+.pws-form, .pws-controls, .pws-vault { display: flex; flex-direction: column; gap: 8px; }
+.pws-field { display: flex; flex-direction: column; gap: 3px; font-size: 12px; }
+.pws-field input, .pws-field select { padding: 6px 8px; border: 1px solid #cbd5e1; border-radius: 4px; font-size: 13px; background: #fff; }
+.pws-row { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.pws-btn { padding: 5px 10px; border: 1px solid #cbd5e1; border-radius: 4px; background: #fff; cursor: pointer; font-size: 12px; }
+.pws-btn--primary { background: #0f172a; color: #f8fafc; border-color: #0f172a; }
+.pws-alert { margin: 0; padding: 6px 8px; border-radius: 4px; background: #fee2e2; color: #991b1b; font-size: 12px; }
+.pws-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.pws-item { padding: 8px; background: #fff; border: 1px solid #e2e8f0; border-radius: 6px; display: flex; flex-direction: column; gap: 6px; }
+.pws-meta, .pws-hint { font-size: 12px; color: #475569; margin: 0; }
+.pws-revealed { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.pws-revealed code { padding: 2px 6px; background: #f1f5f9; border-radius: 4px; font-size: 12px; }

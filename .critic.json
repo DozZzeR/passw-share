@@ -41,6 +41,34 @@
       "include": ["apps/api/src/services/**"],
       "exclude": [],
       "message": "Services must stay storage-agnostic; use store interfaces instead of pg or db adapters."
+    },
+    {
+      "name": "ext-fetch-confinement",
+      "regex": "\\bfetch\\s*\\(",
+      "include": ["apps/extension/src/**/*.ts", "apps/extension/src/**/*.tsx"],
+      "exclude": ["apps/extension/src/background/api-client.ts"],
+      "message": "Only apps/extension/src/background/api-client.ts may perform network I/O (fetch)."
+    },
+    {
+      "name": "ext-no-web-storage",
+      "regex": "\\b(?:localStorage|sessionStorage)\\b",
+      "include": ["apps/extension/src/**/*.ts", "apps/extension/src/**/*.tsx"],
+      "exclude": [],
+      "message": "Extension must never use localStorage or sessionStorage; use chrome.storage.session."
+    },
+    {
+      "name": "ext-closed-shadow-only",
+      "regex": "attachShadow\\s*\\(\\s*\\{[^}]*mode\\s*:\\s*[\"'`]open[\"'`]",
+      "include": ["apps/extension/src/**/*.ts", "apps/extension/src/**/*.tsx"],
+      "exclude": [],
+      "message": "Content script UI must use closed Shadow DOM only."
+    },
+    {
+      "name": "ext-no-local-secrets",
+      "regex": "chrome\\.storage\\.local\\b",
+      "include": ["apps/extension/src/**/*.ts", "apps/extension/src/**/*.tsx"],
+      "exclude": ["apps/extension/src/background/settings-store.ts", "apps/extension/src/background/index.ts"],
+      "message": "chrome.storage.local is restricted to non-secret server URL settings."
     }
   ]
 }

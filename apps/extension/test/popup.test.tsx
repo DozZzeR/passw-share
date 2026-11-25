@@ -1,0 +1,163 @@
+// @vitest-environment jsdom
+import { act, render, screen, waitFor, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it, vi } from 'vitest';
+import { PopupApp } from '../src/popup/PopupApp.js';
+import { PopupError } from '../src/popup/messenger.js';
+import type { ActiveTabInfo, PopupTransport } from '../src/popup/messenger.js';
+import { AUTO_HIDE_MS } from '../src/shared/types.js';
+import type { ExtRequest, PublicUser } from '../src/shared/types.js';
+
+const userProfile: PublicUser = {
+  id: 'u1', email: 'dana@example.test', name: 'Dana', systemRole: 'user', status: 'active',
+};
+
+function makeTransport(
+  handler: (message: ExtRequest) => Promise<unknown>,
+  activeTab: ActiveTabInfo = { url: 'https://github.com/login?token=sensitive#frag', hostname: 'github.com' },
+) {
+  const sent: ExtRequest[] = [];
+  const transport: PopupTransport = {
+    async send<T>(message: ExtRequest) {
+      sent.push(message);
+      return (await handler(message)) as T;
+    },
+    getActiveTab: async () => activeTab,
+    requestHostPermission: async () => true,
+  };
+  return { transport, sent };
+}
+
+describe('Extension Popup UI', () => {
+  it('validates HTTPS server URL locally before signing in', async () => {
+    const { transport, sent } = makeTransport(async (msg) => {
+      switch (msg.type) {
+        case 'GET_STATUS': return { apiBaseUrl: null, user: null };
+        case 'SET_API_BASE_URL': return { apiBaseUrl: msg.url };
+        case 'LOGIN': return { user: userProfile };
+        case 'LIST_PROJECTS': return [{ id: 'p1', workspaceId: 'w1', name: 'Personal', createdBy: 'u1', isPersonal: true }];
+        case 'LIST_CATEGORIES': return [];
+        case 'LIST_SECRETS': return [];
+        default: return null;
+      }
+    });
+
+    const user = userEvent.setup();
+    render(<PopupApp transport={transport} />);
+
+    // Non-HTTPS non-localhost URL is rejected locally without calling background.
+    await user.type(await screen.findByLabelText('Server API URL'), 'http://insecure.test/api');
+    await user.type(screen.getByLabelText('Email'), 'dana@example.test');
+    await user.type(screen.getByLabelText('Password'), 'secret-pw-123');
+    await user.click(screen.getByRole('button', { name: 'Sign in' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/HTTPS/i);
+    expect(sent.some((m) => m.type === 'LOGIN')).toBe(false);
+
+    // Valid HTTPS URL signs in cleanly.
+    const urlInput = screen.getByLabelText('Server API URL');
+    await user.clear(urlInput);
+    await user.type(urlInput, 'https://vault.test/api');
+    await user.click(screen.getByRole('button', { name: 'Sign in' }));
+    expect(await screen.findByText('dana@example.test')).toBeInTheDocument();
+  }, 15_000);
+
+  it('filters by category, reveals explicitly with 30s auto-hide, and schedules background 45s clear', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const writeText = vi.fn(async () => undefined);
+
+    const { transport, sent } = makeTransport(async (msg) => {
+      switch (msg.type) {
+        case 'GET_STATUS': return { apiBaseUrl: 'https://vault.test/api', user: userProfile };
+        case 'LIST_PROJECTS': return [{ id: 'p1', workspaceId: 'w1', name: 'Personal', createdBy: 'u1', isPersonal: true }];
+        case 'LIST_CATEGORIES': return [{ id: 'c1', projectId: 'p1', name: 'Git', slug: 'git' }];
+        case 'LIST_SECRETS': return [
+          { id: 's1', projectId: 'p1', categoryId: 'c1', title: 'GitHub', domain: 'github.com', username: 'dana', version: 1 },
+          { id: 's2', projectId: 'p1', title: 'Other', domain: 'other.test', username: 'x', version: 1 },
+        ];
+        case 'REVEAL_SECRET': return { password: 'ext-secret-password' };
+        case 'SCHEDULE_CLIPBOARD_CLEAR': return null;
+        default: return null;
+      }
+    });
+
+    const user = userEvent.setup();
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
+    render(<PopupApp transport={transport} />);
+
+    const row = await screen.findByTestId('ext-secret-s1');
+    expect(row).toHaveTextContent('GitHub');
+    expect(screen.queryByTestId('ext-revealed-password')).not.toBeInTheDocument();
+    expect(sent.some((m) => m.type === 'REVEAL_SECRET')).toBe(false);
+
+    // Category filter hides non-matching items when search is cleared.
+    await user.clear(screen.getByLabelText('Search'));
+    expect(screen.getByTestId('ext-secret-s2')).toBeInTheDocument();
+    await user.selectOptions(screen.getByLabelText('Category'), 'c1');
+    expect(screen.queryByTestId('ext-secret-s2')).not.toBeInTheDocument();
+
+    // Explicit Reveal + Copy schedules background 45s clear + auto-hides after 30s.
+    await user.click(within(row).getByRole('button', { name: 'Reveal' }));
+    expect(await screen.findByTestId('ext-revealed-password')).toHaveTextContent('ext-secret-password');
+    await user.click(within(row).getByRole('button', { name: 'Copy' }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith('ext-secret-password'));
+    expect(sent).toContainEqual({
+      type: 'SCHEDULE_CLIPBOARD_CLEAR',
+      expectedValue: 'ext-secret-password',
+      delayMs: 45_000,
+    });
+
+    act(() => {
+      vi.advanceTimersByTime(AUTO_HIDE_MS);
+    });
+    expect(screen.queryByTestId('ext-revealed-password')).not.toBeInTheDocument();
+  }, 15_000);
+
+  it('preserves Quick Save inputs when the chosen project returns 403 so the user can pick another project', async () => {
+    const { transport } = makeTransport(async (msg) => {
+      switch (msg.type) {
+        case 'GET_STATUS': return { apiBaseUrl: 'https://vault.example.com/api', user: userProfile };
+        case 'LIST_PROJECTS': return [
+          { id: 'p-ro', workspaceId: 'w2', name: 'ReadOnly', createdBy: 'admin', isPersonal: false },
+          { id: 'p-me', workspaceId: 'w1', name: 'Personal', createdBy: 'u1', isPersonal: true },
+        ];
+        case 'LIST_CATEGORIES': return [];
+        case 'LIST_SECRETS': return [];
+        case 'CREATE_SECRET':
+          if (msg.input.projectId === 'p-ro') throw new PopupError('FORBIDDEN', 403);
+          return { id: 's-new', projectId: msg.input.projectId, title: msg.input.title, domain: msg.input.domain, version: 1 };
+        default: return null;
+      }
+    });
+
+    const user = userEvent.setup();
+    render(<PopupApp transport={transport} />);
+    await user.click(await screen.findByRole('button', { name: 'Quick save' }));
+
+    // Auto-prefilled URL must contain only origin (never path/query/fragment tokens).
+    expect(screen.getByLabelText('URL')).toHaveValue('https://github.com');
+
+    // Manual URL with embedded credentials is rejected locally without wiping typed fields.
+    await user.selectOptions(screen.getByLabelText('Project'), 'p-ro');
+    await user.type(screen.getByLabelText('Username'), 'ops');
+    await user.type(screen.getByLabelText('Password'), 'new-secret-pw');
+    const urlField = screen.getByLabelText('URL');
+    await user.clear(urlField);
+    await user.type(urlField, 'https://bad:cred@github.com');
+    await user.click(screen.getByRole('button', { name: 'Save secret' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/without embedded credentials/i);
+    expect(screen.getByLabelText('Password')).toHaveValue('new-secret-pw');
+
+    await user.clear(urlField);
+    await user.type(urlField, 'https://github.com');
+    await user.click(screen.getByRole('button', { name: 'Save secret' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(/do not have permission/i);
+    // Typed inputs remain intact after 403 so user only switches project and saves.
+    expect(screen.getByLabelText('Username')).toHaveValue('ops');
+    expect(screen.getByLabelText('Password')).toHaveValue('new-secret-pw');
+
+    await user.selectOptions(screen.getByLabelText('Project'), 'p-me');
+    await user.click(screen.getByRole('button', { name: 'Save secret' }));
+    expect(await screen.findByTestId('ext-secret-s-new')).toBeInTheDocument();
+  }, 15_000);
+});

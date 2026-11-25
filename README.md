@@ -17,6 +17,10 @@ Self-hosted team password and secrets sharing service (TypeScript monorepo).
 - `apps/web` (`@passwshare/web`) — React 19 + Vite Feature-Driven Design (FDD) Web Admin:
   - `src/shared/`: single `fetch` client (`credentials: 'include'`, global `401` reset), DTO types, UI primitives.
   - `src/features/{auth,vault,sharing,audit}/`: isolated feature slices (no cross-feature imports, no `localStorage`/`sessionStorage`, explicit Reveal with auto-hide).
+- `apps/extension` (`@passwshare/extension`) — Chrome Manifest V3 extension (load unpacked from `apps/extension/dist`):
+  - `src/background/`: sole `fetch` boundary, `chrome.storage.session` token storage, single-flight refresh mutex, strict sender/domain verification, offscreen clipboard auto-clear (45s).
+  - `src/content/`: closed Shadow DOM overlay, zero autofill on page load, form target re-verification before fill.
+  - `src/popup/`: React 19 popup with HTTPS server setup, project/category/domain search, explicit Reveal, and Quick Save.
 
 ## Architecture Guardrails (`.critic.json`)
 
@@ -25,6 +29,10 @@ Self-hosted team password and secrets sharing service (TypeScript monorepo).
 - `web-fetch-confinement`: `fetch(...)` allowed only in `apps/web/src/shared/api/**`.
 - `web-fdd-isolation`: no cross-feature imports between `apps/web/src/features/*`.
 - `web-no-storage-secrets`: no `localStorage` or `sessionStorage` in `apps/web/src/**`.
+- `ext-fetch-confinement`: `fetch(...)` allowed only in `apps/extension/src/background/api-client.ts`.
+- `ext-no-web-storage`: no `localStorage` or `sessionStorage` in `apps/extension/src/**`.
+- `ext-closed-shadow-only`: no `attachShadow({ mode: 'open' })` in `apps/extension/src/**`.
+- `ext-no-local-secrets`: `chrome.storage.local` allowed only in `apps/extension/src/background/settings-store.ts` (`apiBaseUrl` only).
 
 ## Commands
 
@@ -40,6 +48,6 @@ npm run rewrap-deks -- --actor-email admin@example.com
 
 See [docker/OPERATIONS.md](./docker/OPERATIONS.md) for production HTTPS deployment (`docker/docker-compose.yml`), local HTTP preview (`docker/docker-compose.local.yml`), separate DB/KEK backups, and zero-downtime KEK rotation.
 
-## Roadmap (Remaining for v1 MVP)
+## Chrome Extension (Manifest V3)
 
-1. `apps/extension`: Chrome Manifest V3 extension (Background Service Worker, closed Shadow DOM Content Script, Popup/Side Panel).
+Run `npm run build`, then load `apps/extension/dist` via `chrome://extensions` → **Load unpacked**.

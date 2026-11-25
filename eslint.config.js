@@ -28,7 +28,16 @@ const critic = {
 
 // Each package (and its test folder) has a tsconfig, so the project service needs no default project.
 const typedSources = {
-  files: ['packages/core/**/*.ts', 'apps/api/**/*.ts', 'apps/web/**/*.ts', 'apps/web/**/*.tsx'],
+  files: [
+    'packages/core/**/*.ts',
+    'apps/api/**/*.ts',
+    'apps/web/**/*.ts',
+    'apps/web/**/*.tsx',
+    'apps/extension/src/**/*.ts',
+    'apps/extension/src/**/*.tsx',
+    'apps/extension/test/**/*.ts',
+    'apps/extension/test/**/*.tsx',
+  ],
   languageOptions: {
     parserOptions: { tsconfigRootDir: import.meta.dirname, projectService: true },
   },
@@ -37,7 +46,7 @@ const typedSources = {
 
 // Browser code: DOM globals plus the Rules of Hooks.
 const webSources = {
-  files: ['apps/web/**/*.ts', 'apps/web/**/*.tsx'],
+  files: ['apps/web/**/*.ts', 'apps/web/**/*.tsx', 'apps/extension/src/**/*.ts', 'apps/extension/src/**/*.tsx'],
   languageOptions: { globals: globals.browser },
   plugins: { 'react-hooks': reactHooks },
   rules: reactHooks.configs.recommended.rules,
