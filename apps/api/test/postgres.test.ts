@@ -51,7 +51,7 @@ describe.skipIf(!PG_TEST_URL)('PostgreSQL integration, persistence & concurrency
     // Runs strictly inside the ephemeral test schema; never touches public or audit_logs.
     await pool.query(`
       TRUNCATE TABLE
-        connect_codes, session_tokens, sessions, invitations, access_grants, project_members,
+        agent_keys, agent_accounts, connect_codes, session_tokens, sessions, invitations, access_grants, project_members,
         group_members, groups, secrets, categories, projects, workspaces, users
       CASCADE
     `);

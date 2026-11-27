@@ -7,6 +7,7 @@ import type { ApiConfig } from './config.js';
 import { registerAuth } from './http/auth-plugin.js';
 import { registerCsrf } from './http/csrf.js';
 import { registerErrorHandler } from './http/error-handler.js';
+import { agentRoutes } from './routes/agents.js';
 import { auditRoutes } from './routes/audit.js';
 import { authRoutes } from './routes/auth.js';
 import { grantRoutes } from './routes/grants.js';
@@ -15,6 +16,8 @@ import { projectRoutes } from './routes/projects.js';
 import { secretRoutes } from './routes/secrets.js';
 import { userRoutes } from './routes/users.js';
 import { workspaceRoutes } from './routes/workspaces.js';
+import { AgentService } from './services/agent-service.js';
+import type { AgentStore } from './services/agent-stores.js';
 import { AuditService } from './services/audit-service.js';
 import type { AuditReader } from './services/audit-service.js';
 import { AuthService } from './services/auth-service.js';
@@ -28,6 +31,7 @@ export interface AppDeps {
   sessions?: SessionStore;
   invites?: InviteStore;
   connectCodes?: ConnectCodeStore;
+  agents?: AgentStore;
   healthCheck?: () => Promise<void>;
   config?: Partial<ApiConfig>;
   now?: () => number;
@@ -40,11 +44,13 @@ export interface Services {
   config: ApiConfig;
   vault: VaultService;
   auth: AuthService;
+  agents: AgentService;
   audit: AuditService;
   limiter: RateLimiter;
 }
 
 export type { ApiConfig } from './config.js';
+export type { AgentStore } from './services/agent-stores.js';
 export type { AuditReader } from './services/audit-service.js';
 export type { ConnectCodeStore, InviteStore, SessionStore } from './services/auth-stores.js';
 
@@ -55,9 +61,16 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   const vault = new VaultService(deps.store, deps.crypto);
   const limiter = new RateLimiter(now);
   const sessions = deps.sessions ?? new SessionService(config, now);
+  const agents = new AgentService(vault, now, deps.agents, async (projectId) => {
+    const snapshot = await deps.store.read();
+    return snapshot.projects.get(projectId)?.isPersonal === true;
+  });
+  const auth = new AuthService(vault, sessions, limiter, config, now, deps.invites, deps.connectCodes, {
+    isAgentUser: (userId) => agents.isAgentUser(userId),
+    onUserDisabled: (userId) => agents.revokeAllKeysForUser(userId),
+  });
   const services: Services = {
-    config, vault, limiter,
-    auth: new AuthService(vault, sessions, limiter, config, now, deps.invites, deps.connectCodes),
+    config, vault, limiter, auth, agents,
     audit: new AuditService(vault, deps.store),
   };
 
@@ -67,7 +80,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     trustProxy: deps.trustProxy ?? false,
   });
   registerErrorHandler(app);
-  registerAuth(app, services.auth, config);
+  registerAuth(app, services.auth, services.agents, config);
   registerCsrf(app, config);
   app.addHook('onSend', async (_request, reply, payload) => {
     void reply.header('Cache-Control', 'no-store');
@@ -84,6 +97,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   });
 
   authRoutes(app, services);
+  agentRoutes(app, services);
   userRoutes(app, services);
   workspaceRoutes(app, services);
   projectRoutes(app, services);

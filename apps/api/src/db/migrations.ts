@@ -170,4 +170,29 @@ export const migrations: readonly Migration[] = Object.freeze([
       CREATE INDEX IF NOT EXISTS connect_codes_user_idx ON connect_codes (user_id);
     `,
   },
+  {
+    version: '004_agents',
+    sql: `
+      CREATE TABLE IF NOT EXISTS agent_accounts (
+        id TEXT PRIMARY KEY,
+        user_id TEXT NOT NULL UNIQUE REFERENCES users(id) ON DELETE CASCADE,
+        name TEXT NOT NULL,
+        description TEXT NOT NULL DEFAULT '',
+        created_by TEXT NOT NULL REFERENCES users(id),
+        created_at BIGINT NOT NULL
+      );
+
+      CREATE TABLE IF NOT EXISTS agent_keys (
+        key_hash TEXT PRIMARY KEY,
+        id TEXT NOT NULL UNIQUE,
+        agent_id TEXT NOT NULL REFERENCES agent_accounts(id) ON DELETE CASCADE,
+        label TEXT NOT NULL,
+        prefix TEXT NOT NULL,
+        expires_at BIGINT NOT NULL,
+        created_at BIGINT NOT NULL,
+        revoked_at BIGINT
+      );
+      CREATE INDEX IF NOT EXISTS agent_keys_agent_idx ON agent_keys (agent_id);
+    `,
+  },
 ]);

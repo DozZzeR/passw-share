@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyReply } from 'fastify';
 import type { Services } from '../app.js';
-import { requireAuth } from '../http/auth-plugin.js';
+import { requireHumanAuth } from '../http/auth-plugin.js';
 import { clearedCookie, sessionCookie } from '../http/cookies.js';
 import { connectCodeExchangeBody, inviteBody, loginBody, refreshBody, registerBody } from './schemas.js';
 
@@ -9,7 +9,7 @@ export function authRoutes(app: FastifyInstance, { auth, config }: Services): vo
     reply.header('Set-Cookie', clearedCookie(config.cookieName, config.secureCookies));
 
   app.post('/auth/invitations', async (request, reply) => {
-    const { user } = requireAuth(request);
+    const { user } = requireHumanAuth(request);
     const { email } = inviteBody.parse(request.body);
     return reply.status(201).send(await auth.invite(user.id, email));
   });
@@ -37,13 +37,13 @@ export function authRoutes(app: FastifyInstance, { auth, config }: Services): vo
   });
 
   app.post('/auth/logout', async (request, reply) => {
-    const session = requireAuth(request);
+    const session = requireHumanAuth(request);
     await auth.logout(session.sessionId);
     return clearCookie(reply).status(204).send();
   });
 
   app.post('/auth/connect-codes', async (request, reply) => {
-    const session = requireAuth(request);
+    const session = requireHumanAuth(request);
     return reply.status(201).send(await auth.createConnectCode(session.userId));
   });
 

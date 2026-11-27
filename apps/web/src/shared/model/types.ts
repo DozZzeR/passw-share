@@ -28,6 +28,31 @@ export interface ConnectCode {
   expiresAt: string;
 }
 
+export interface PublicAgent {
+  id: Id;
+  userId: Id;
+  name: string;
+  description: string;
+  status: UserStatus;
+  createdBy: Id;
+  createdAt: string;
+}
+
+export interface PublicAgentKey {
+  id: Id;
+  agentId: Id;
+  label: string;
+  prefix: string;
+  expiresAt: string;
+  createdAt: string;
+  revokedAt: string | null;
+}
+
+export interface IssuedAgentKey {
+  key: string;
+  record: PublicAgentKey;
+}
+
 export interface Workspace {
   id: Id;
   kind: WorkspaceKind;

@@ -132,6 +132,7 @@ export function sessionRoutes(user: PublicUser): Record<string, Route> {
     'GET /me': reply(user),
     'GET /workspaces': reply(workspaces),
     'GET /groups': reply(groups),
+    'GET /admin/agents': reply([]),
     'GET /projects': reply(projects),
     'GET /projects/:id/categories': reply([]),
     'GET /projects/:id/members': reply([]),

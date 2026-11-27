@@ -1,10 +1,15 @@
+import { DomainError } from '@passw-share/core';
 import type { FastifyInstance } from 'fastify';
 import type { Services } from '../app.js';
 import { requireAuth } from '../http/auth-plugin.js';
 import { addMemberBody, createCategoryBody, createProjectBody, idParams, memberParams } from './schemas.js';
 
-export function projectRoutes(app: FastifyInstance, { vault }: Services): void {
-  app.get('/projects', async (request) => vault.listProjects(requireAuth(request).user.id));
+export function projectRoutes(app: FastifyInstance, { vault, agents }: Services): void {
+  app.get('/projects', async (request) => {
+    const auth = requireAuth(request);
+    const projects = await vault.listProjects(auth.user.id);
+    return auth.via === 'agent_key' ? projects.filter((p) => !p.isPersonal) : projects;
+  });
 
   app.post('/projects', async (request, reply) => {
     const { user } = requireAuth(request);
@@ -13,9 +18,12 @@ export function projectRoutes(app: FastifyInstance, { vault }: Services): void {
   });
 
   app.get('/projects/:id/categories', async (request) => {
-    const { user } = requireAuth(request);
+    const auth = requireAuth(request);
     const { id } = idParams.parse(request.params);
-    return vault.listCategories(user.id, id);
+    if (auth.via === 'agent_key' && await agents.isPersonalProject(id)) {
+      throw new DomainError('FORBIDDEN');
+    }
+    return vault.listCategories(auth.user.id, id);
   });
 
   app.post('/projects/:id/categories', async (request, reply) => {
@@ -35,6 +43,7 @@ export function projectRoutes(app: FastifyInstance, { vault }: Services): void {
     const { user } = requireAuth(request);
     const { id } = idParams.parse(request.params);
     const body = addMemberBody.parse(request.body);
+    if (await agents.isAgentUser(body.userId)) throw new DomainError('FORBIDDEN');
     return reply.status(201).send(await vault.addProjectMember(user.id, id, body));
   });
 

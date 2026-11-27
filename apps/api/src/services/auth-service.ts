@@ -2,6 +2,7 @@ import { DomainError } from '@passw-share/core';
 import type { Id, ManagedUserStatus, User, VaultService } from '@passw-share/core';
 import type { ApiConfig } from '../config.js';
 import { decoyPasswordHash, hashPassword, hashToken, newId, newToken, verifyPassword } from '../security/auth-crypto.js';
+import { AGENT_EMAIL_DOMAIN } from './agent-service.js';
 import { InMemoryConnectCodeStore, InMemoryInviteStore } from './auth-stores.js';
 import type {
   ClientType, ConnectCodeRecord, ConnectCodeStore, CredentialKind, InviteRecord, InviteStore, IssuedTokens,
@@ -37,6 +38,8 @@ export class AuthService {
   readonly #invites: InviteStore;
   readonly #connectCodes: ConnectCodeStore;
   readonly #revocationEpochs = new Map<Id, number>();
+  readonly #isAgentUser: (userId: Id) => Promise<boolean>;
+  readonly #onUserDisabled: (userId: Id) => Promise<void>;
 
   constructor(
     private readonly vault: VaultService,
@@ -46,9 +49,15 @@ export class AuthService {
     private readonly now: () => number = Date.now,
     invites?: InviteStore,
     connectCodes?: ConnectCodeStore,
+    hooks?: {
+      isAgentUser?: (userId: Id) => Promise<boolean>;
+      onUserDisabled?: (userId: Id) => Promise<void>;
+    },
   ) {
     this.#invites = invites ?? new InMemoryInviteStore();
     this.#connectCodes = connectCodes ?? new InMemoryConnectCodeStore();
+    this.#isAgentUser = hooks?.isAgentUser ?? (async () => false);
+    this.#onUserDisabled = hooks?.onUserDisabled ?? (async () => undefined);
   }
 
   async invite(actorId: Id, email: string): Promise<{ inviteToken: string; expiresAt: string }> {
@@ -80,7 +89,8 @@ export class AuthService {
     this.limiter.consume(`login:${clientIp}:${email}`, this.config.loginLimit);
     const user = await this.vault.getUserByEmail(email);
     const valid = await verifyPassword(input.password, user?.passwordHash ?? await decoyPasswordHash());
-    if (!user || !valid || user.status !== 'active') {
+    const agentAccount = email.endsWith(AGENT_EMAIL_DOMAIN) || (user ? await this.#isAgentUser(user.id) : false);
+    if (!user || !valid || user.status !== 'active' || agentAccount) {
       await this.vault.recordAuditEvent({ actorId: null, action: 'auth.login_failed', targetId: user?.id ?? 'unknown' });
       unauthenticated();
     }
@@ -189,9 +199,12 @@ export class AuthService {
   }
 
   async setUserStatus(actorId: Id, userId: Id, status: ManagedUserStatus): Promise<PublicUser> {
+    if (status !== 'active') {
+      this.#revocationEpochs.set(userId, (this.#revocationEpochs.get(userId) ?? 0) + 1);
+      await this.#onUserDisabled(userId);
+    }
     const updated = await this.vault.setUserStatus(actorId, userId, status);
     if (updated.status !== 'active') {
-      this.#revocationEpochs.set(userId, (this.#revocationEpochs.get(userId) ?? 0) + 1);
       await this.#connectCodes.revokeUser(userId);
       await this.sessions.revokeUser(userId);
     }

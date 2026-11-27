@@ -71,3 +71,15 @@ export const listGrantsQuery = z.object({
 }).strict();
 
 export const auditQuery = z.object({ limit: z.coerce.number().int().min(1).max(1000).default(200) }).strict();
+
+export const createAgentBody = z.object({
+  name: text,
+  description: z.string().trim().max(500).optional(),
+}).strict();
+
+export const createAgentKeyBody = z.object({
+  label: text,
+  ttlDays: z.number().int().min(1).max(365).optional(),
+}).strict();
+
+export const agentKeyParams = z.object({ id, keyId: id }).strict();

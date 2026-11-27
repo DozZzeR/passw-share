@@ -30,6 +30,7 @@ const critic = {
 const typedSources = {
   files: [
     'packages/core/**/*.ts',
+    'packages/mcp/**/*.ts',
     'apps/api/**/*.ts',
     'apps/web/**/*.ts',
     'apps/web/**/*.tsx',

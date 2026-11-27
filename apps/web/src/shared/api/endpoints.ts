@@ -1,7 +1,7 @@
 import type {
   AccessGrant, AuditEvent, Category, ConnectCode, CreateSecretInput, GrantRequest, Group, Id, Invitation,
-  MoveSecretInput, Project, ProjectMember, ProjectRole, PublicUser, SecretPayload, SecretSummary, TargetType,
-  UpdateSecretInput, UserStatus, Workspace, WorkspaceKind,
+  IssuedAgentKey, MoveSecretInput, Project, ProjectMember, ProjectRole, PublicAgent, PublicAgentKey, PublicUser,
+  SecretPayload, SecretSummary, TargetType, UpdateSecretInput, UserStatus, Workspace, WorkspaceKind,
 } from '../model/types';
 import { apiRequest } from './client';
 
@@ -24,6 +24,23 @@ export const adminApi = {
   setUserStatus: (userId: Id, status: Extract<UserStatus, 'active' | 'disabled'>) =>
     apiRequest<PublicUser>(`/admin/users/${seg(userId)}/status`, { method: 'PATCH', body: { status } }),
   auditLogs: (limit = 200) => apiRequest<AuditEvent[]>('/audit-logs', { query: { limit } }),
+};
+
+export const agentApi = {
+  list: (signal?: AbortSignal) => apiRequest<PublicAgent[]>('/admin/agents', { signal }),
+  create: (name: string, description?: string) =>
+    apiRequest<PublicAgent>('/admin/agents', { method: 'POST', body: description ? { name, description } : { name } }),
+  setStatus: (agentId: Id, status: Extract<UserStatus, 'active' | 'disabled'>) =>
+    apiRequest<PublicAgent>(`/admin/agents/${seg(agentId)}/status`, { method: 'PATCH', body: { status } }),
+  listKeys: (agentId: Id, signal?: AbortSignal) =>
+    apiRequest<PublicAgentKey[]>(`/admin/agents/${seg(agentId)}/keys`, { signal }),
+  createKey: (agentId: Id, label: string, ttlDays?: number) =>
+    apiRequest<IssuedAgentKey>(`/admin/agents/${seg(agentId)}/keys`, {
+      method: 'POST',
+      body: ttlDays !== undefined ? { label, ttlDays } : { label },
+    }),
+  revokeKey: (agentId: Id, keyId: Id) =>
+    apiRequest<{ revoked: boolean }>(`/admin/agents/${seg(agentId)}/keys/${seg(keyId)}`, { method: 'DELETE' }),
 };
 
 export const workspaceApi = {

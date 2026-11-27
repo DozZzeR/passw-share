@@ -1,5 +1,6 @@
 import { isAdmin } from '../../shared/model/types';
 import type { PublicUser } from '../../shared/model/types';
+import { AgentsSection } from './AgentsSection';
 import { AuditLog } from './AuditLog';
 import { GroupsSection } from './GroupsSection';
 import { InviteForm } from './InviteForm';
@@ -18,6 +19,7 @@ export function AdminPanel({ user }: { user: PublicUser }) {
       <UserStatusForm currentUser={user} />
       <WorkspacesSection />
       <GroupsSection />
+      <AgentsSection />
       <AuditLog />
     </section>
   );

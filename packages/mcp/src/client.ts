@@ -1,0 +1,105 @@
+export interface McpProject {
+  id: string;
+  workspaceId: string;
+  name: string;
+  isPersonal: boolean;
+}
+
+export interface McpSecretSummary {
+  id: string;
+  projectId: string;
+  categoryId?: string;
+  title: string;
+  domain?: string;
+  username?: string;
+  version: number;
+}
+
+export interface McpSecretPayload {
+  password: string;
+  notes?: string;
+  fields?: Record<string, string>;
+}
+
+const localHosts = new Set(['localhost', '127.0.0.1']);
+
+/**
+ * Validates the PasswShare API URL for the MCP server.
+ * Requires HTTPS in production; plain HTTP is permitted strictly for localhost / 127.0.0.1.
+ */
+export function validateMcpApiUrl(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) throw new Error('PASSWSHARE_API_URL is required');
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    throw new Error('PASSWSHARE_API_URL must be a valid URL');
+  }
+  if (parsed.username || parsed.password) {
+    throw new Error('PASSWSHARE_API_URL must not contain embedded credentials');
+  }
+  const isHttps = parsed.protocol === 'https:';
+  const isLocalHttp = parsed.protocol === 'http:' && localHosts.has(parsed.hostname.toLowerCase());
+  if (!isHttps && !isLocalHttp) {
+    throw new Error('PASSWSHARE_API_URL must use HTTPS (or http://localhost for local development)');
+  }
+  const pathname = parsed.pathname.replace(/\/+$/, '');
+  return `${parsed.origin}${pathname}`;
+}
+
+export function validateAgentKey(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith('pws_ag_') || trimmed.length < 24 || trimmed.length > 256) {
+    throw new Error('PASSWSHARE_AGENT_KEY must be a valid pws_ag_... agent API key');
+  }
+  return trimmed;
+}
+
+export class PasswShareAgentClient {
+  readonly #baseUrl: string;
+  readonly #apiKey: string;
+
+  constructor(apiBaseUrl: string, agentKey: string) {
+    this.#baseUrl = validateMcpApiUrl(apiBaseUrl);
+    this.#apiKey = validateAgentKey(agentKey);
+  }
+
+  listProjects(): Promise<McpProject[]> {
+    return this.#request<McpProject[]>('/projects');
+  }
+
+  listSecrets(filter: { projectId?: string; domain?: string } = {}): Promise<McpSecretSummary[]> {
+    const params = new URLSearchParams();
+    if (filter.projectId) params.set('projectId', filter.projectId);
+    if (filter.domain) params.set('domain', filter.domain);
+    const qs = params.toString();
+    return this.#request<McpSecretSummary[]>(`/secrets${qs ? `?${qs}` : ''}`);
+  }
+
+  revealSecret(secretId: string): Promise<McpSecretPayload> {
+    if (!secretId.trim()) throw new Error('secretId is required');
+    return this.#request<McpSecretPayload>(`/secrets/${encodeURIComponent(secretId.trim())}/reveal`, { method: 'POST' });
+  }
+
+  async #request<T>(path: string, init: { method?: 'GET' | 'POST' } = {}): Promise<T> {
+    const response = await fetch(`${this.#baseUrl}${path}`, {
+      method: init.method ?? 'GET',
+      credentials: 'omit',
+      redirect: 'error',
+      headers: {
+        Accept: 'application/json',
+        Authorization: `Bearer ${this.#apiKey}`,
+      },
+    });
+    const type = response.headers.get('content-type') ?? '';
+    const data = type.toLowerCase().includes('application/json') ? await response.json() as unknown : undefined;
+    if (!response.ok) {
+      const code = typeof data === 'object' && data !== null && typeof (data as Record<string, unknown>).error === 'string'
+        ? String((data as Record<string, unknown>).error)
+        : `HTTP_${response.status}`;
+      throw new Error(`PasswShare API error (${response.status}): ${code}`);
+    }
+    return data as T;
+  }
+}

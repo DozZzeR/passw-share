@@ -12,7 +12,7 @@
   },
   "scripts": {
     "build": "tsc -b && tsc -p apps/web/test && tsc -p apps/extension/test && vite build apps/web && node apps/extension/scripts/build.mjs",
-    "test": "vitest run packages/core/test apps/api/test apps/web/test apps/extension/test",
+    "test": "vitest run packages/core/test packages/mcp/test apps/api/test apps/web/test apps/extension/test",
     "lint": "eslint . --max-warnings=0",
     "start:api": "node apps/api/dist/server.js",
     "rewrap-deks": "node apps/api/dist/cli/rewrap-all-deks.js"
