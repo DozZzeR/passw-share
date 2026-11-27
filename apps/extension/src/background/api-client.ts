@@ -1,9 +1,12 @@
 import type {
-  Category, CreateSecretInput, Id, Project, PublicUser, SecretPayload, SecretSummary,
+  Category, CreateSecretInput, Id, ProfileStatus, Project, PublicUser, SecretPayload, SecretSummary,
+  SessionStatus, UnlockMode,
 } from '../shared/types.js';
 import { validateApiBaseUrl } from '../shared/url.js';
 import type { SessionStore, StoredSession } from './session-store.js';
 import type { SettingsStore } from './settings-store.js';
+import { createVaultLockManager } from './vault-lock.js';
+import type { VaultLockManager } from './vault-lock.js';
 
 export class ExtensionApiError extends Error {
   constructor(
@@ -20,6 +23,13 @@ interface RequestOptions {
   method?: 'GET' | 'POST';
   body?: unknown;
   query?: Record<string, string | undefined>;
+  profileId?: Id;
+}
+
+interface RefreshEntry {
+  apiBaseUrl: string;
+  generation: number;
+  promise: Promise<StoredSession | null>;
 }
 
 const errorCodePattern = /^[A-Z][A-Z_]{1,63}$/;
@@ -37,6 +47,22 @@ async function readJson(response: Response): Promise<unknown> {
   } catch {
     return undefined;
   }
+}
+
+function looksMissingApiPrefix(apiBaseUrl: string): boolean {
+  try {
+    const pathname = new URL(apiBaseUrl).pathname.replace(/\/+$/, '');
+    return !/\/api(?:\/|$)/i.test(pathname);
+  } catch {
+    return false;
+  }
+}
+
+function toAuthEndpointError(apiBaseUrl: string, response: Response, data: unknown): ExtensionApiError {
+  if ((response.status === 404 || data === undefined) && looksMissingApiPrefix(apiBaseUrl)) {
+    return new ExtensionApiError('API_PATH_HINT', response.status);
+  }
+  return toError(response, data);
 }
 
 function toError(response: Response, data: unknown): ExtensionApiError {
@@ -89,87 +115,193 @@ function parseAuthPayload(data: unknown, status: number): { user: PublicUser; ac
 
 /**
  * The ONLY module in `apps/extension/src` allowed to call `fetch(...)`.
- * Binds sessions to `(apiBaseUrl, generation)` and coordinates single-flight + late-401 refresh
- * rotation so parallel requests never trigger backend refresh-replay revocation.
+ * Isolates sessions, generations, and single-flight refresh mutexes strictly per server profile
+ * so tokens from one server can never be sent to another.
  */
 export class BackgroundApiClient {
-  #generation = 0;
-  #refreshing: { apiBaseUrl: string; generation: number; promise: Promise<StoredSession | null> } | null = null;
+  readonly #generations = new Map<Id, number>();
+  readonly #refreshing = new Map<Id, RefreshEntry>();
+  readonly #lock: VaultLockManager;
+  #selectionGeneration = 0;
+  #unlocking: Promise<SessionStatus> | null = null;
   #writeChain: Promise<void> = Promise.resolve();
 
   constructor(
     private readonly settings: SettingsStore,
     private readonly sessions: SessionStore,
-  ) {}
+    lock?: VaultLockManager,
+  ) {
+    this.#lock = lock ?? createVaultLockManager(settings, sessions);
+  }
 
-  /** Serializes storage state transitions so concurrent login/connect/logout/setUrl never interleave. */
+  selectionGeneration(): number {
+    return this.#selectionGeneration;
+  }
+
+  #generationOf(profileId: Id): number {
+    return this.#generations.get(profileId) ?? 0;
+  }
+
+  #bumpGeneration(profileId: Id): number {
+    const next = this.#generationOf(profileId) + 1;
+    this.#generations.set(profileId, next);
+    return next;
+  }
+
+  /** Serializes storage state transitions so concurrent login/connect/logout/lock/refresh never interleave. */
   #serializeWrite<T>(task: () => Promise<T>): Promise<T> {
     const next = this.#writeChain.then(task, task);
     this.#writeChain = next.then(() => undefined, () => undefined);
     return next;
   }
 
-  async getStatus(): Promise<{ apiBaseUrl: string | null; user: PublicUser | null }> {
-    const apiBaseUrl = await this.settings.getApiBaseUrl();
-    const session = await this.sessions.get();
-    if (!apiBaseUrl || !session || session.apiBaseUrl !== apiBaseUrl) {
-      return { apiBaseUrl, user: null };
-    }
-    return { apiBaseUrl, user: session.user };
+  async getStatus(): Promise<SessionStatus> {
+    await this.#serializeWrite(() => this.#lock.ensureUnlocked());
+    const state = await this.settings.load();
+    const allSessions = await this.sessions.getAll();
+    const profiles: ProfileStatus[] = state.profiles.map((profile) => {
+      const s = allSessions[profile.id];
+      const activeUser = s && s.apiBaseUrl === profile.apiBaseUrl ? s.user : null;
+      return { ...profile, user: activeUser };
+    });
+    const active = profiles.find((p) => p.id === state.activeProfileId) ?? profiles[0] ?? null;
+    const locked = await this.#lock.isLocked();
+    return {
+      apiBaseUrl: active?.apiBaseUrl ?? null,
+      user: locked ? null : (active?.user ?? null),
+      profiles,
+      activeProfileId: active?.id ?? null,
+      unlockMode: state.unlockMode,
+      idleLockMinutes: state.idleLockMinutes,
+      locked,
+      hasEncryptedVault: state.encryptedVault !== null,
+    };
   }
 
-  /** Updates the API URL and invalidates any previous session so old tokens are never sent to a new host. */
-  setApiBaseUrl(rawUrl: string): Promise<string> {
+  /** Serializes idle alarm expiry check with all session/settings writes to prevent write-vs-clear races. */
+  handleIdleAlarm(alarmName: string): Promise<void> {
     return this.#serializeWrite(async () => {
-      const previous = await this.settings.getApiBaseUrl();
-      const normalized = await this.settings.setApiBaseUrl(rawUrl);
-      if (previous !== normalized) {
-        this.#generation += 1;
-        this.#refreshing = null;
-        await this.sessions.clear();
+      const before = this.#lock.generation();
+      await this.#lock.handleAlarm(alarmName);
+      if (this.#lock.generation() !== before) {
+        this.#refreshing.clear();
+        this.#selectionGeneration += 1;
+        for (const profileId of this.#generations.keys()) {
+          this.#bumpGeneration(profileId);
+        }
       }
-      return normalized;
     });
   }
 
-  async login(email: string, password: string): Promise<PublicUser> {
-    const baseUrl = await this.#requireBaseUrl();
-    const generation = await this.#serializeWrite(async () => {
-      const next = ++this.#generation;
-      this.#refreshing = null;
-      await this.sessions.clear();
-      return next;
+  /** Creates or updates a server profile URL and invalidates only that profile's session if the URL changed. */
+  setApiBaseUrl(rawUrl: string, options?: { profileId?: Id; label?: string }): Promise<string> {
+    return this.#serializeWrite(async () => {
+      const beforeState = await this.settings.load();
+      const prevUrl = options?.profileId
+        ? beforeState.profiles.find((p) => p.id === options.profileId)?.apiBaseUrl
+        : undefined;
+      const profile = await this.settings.setApiBaseUrl(rawUrl, options);
+      this.#selectionGeneration += 1;
+      if (prevUrl !== undefined && prevUrl !== profile.apiBaseUrl) {
+        this.#bumpGeneration(profile.id);
+        this.#refreshing.delete(profile.id);
+        await this.sessions.delete(profile.id);
+        await this.#lock.syncEncryptedVault(await this.sessions.getAll());
+      }
+      return profile.apiBaseUrl;
     });
+  }
 
-    const response = await this.#rawFetch(buildUrl(baseUrl, '/auth/login'), {
+  async switchProfile(profileId: Id): Promise<SessionStatus> {
+    await this.#serializeWrite(async () => {
+      await this.settings.setActiveProfile(profileId);
+      this.#selectionGeneration += 1;
+    });
+    return this.getStatus();
+  }
+
+  async removeProfile(profileId: Id): Promise<SessionStatus> {
+    const removed = await this.#serializeWrite(async () => {
+      const state = await this.settings.load();
+      const target = state.profiles.find((p) => p.id === profileId);
+      const existing = await this.sessions.get(profileId);
+      this.#bumpGeneration(profileId);
+      this.#refreshing.delete(profileId);
+      this.#selectionGeneration += 1;
+      await this.sessions.delete(profileId);
+      await this.settings.removeProfile(profileId);
+      await this.#lock.syncEncryptedVault(await this.sessions.getAll());
+      return { apiBaseUrl: target?.apiBaseUrl, session: existing };
+    });
+    if (removed.apiBaseUrl && removed.session && removed.session.apiBaseUrl === removed.apiBaseUrl) {
+      await this.#rawFetch(buildUrl(removed.apiBaseUrl, '/auth/logout'), {
+        method: 'POST',
+        headers: { Accept: 'application/json', Authorization: `Bearer ${removed.session.accessToken}` },
+      }).catch(() => undefined);
+    }
+    return this.getStatus();
+  }
+
+  async login(
+    email: string,
+    password: string,
+    options: { url?: string; label?: string; profileId?: Id } = {},
+  ): Promise<{ profileId: Id; apiBaseUrl: string; user: PublicUser }> {
+    const resolved = await this.#resolveTargetForAuth(options);
+    const startLockGen = this.#lock.generation();
+    const startProfileGen = resolved.profileId ? this.#generationOf(resolved.profileId) : 0;
+
+    const response = await this.#rawFetch(buildUrl(resolved.apiBaseUrl, '/auth/login'), {
       method: 'POST',
       headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
       body: JSON.stringify({ email, password, clientType: 'extension' }),
     });
     const data = await readJson(response);
-    if (!response.ok) throw toError(response, data);
+    if (!response.ok) throw toAuthEndpointError(resolved.apiBaseUrl, response, data);
+    if (data === undefined && looksMissingApiPrefix(resolved.apiBaseUrl)) {
+      throw new ExtensionApiError('API_PATH_HINT', response.status);
+    }
 
     const parsed = parseAuthPayload(data, response.status);
     return this.#serializeWrite(async () => {
-      if (generation !== this.#generation) throw new ExtensionApiError('SESSION_SUPERSEDED', 401);
+      if (startLockGen !== this.#lock.generation()) throw new ExtensionApiError('LOCKED', 401);
+      if (resolved.profileId && startProfileGen !== this.#generationOf(resolved.profileId)) {
+        throw new ExtensionApiError('SESSION_SUPERSEDED', 401);
+      }
+      const profile = await this.settings.setApiBaseUrl(resolved.apiBaseUrl, {
+        ...(resolved.profileId ? { profileId: resolved.profileId } : {}),
+        ...(options.label ? { label: options.label } : {}),
+      });
+      const generation = this.#bumpGeneration(profile.id);
+      this.#refreshing.delete(profile.id);
+      this.#selectionGeneration += 1;
       await this.sessions.set({
-        apiBaseUrl: baseUrl,
+        profileId: profile.id,
+        apiBaseUrl: profile.apiBaseUrl,
         generation,
         accessToken: parsed.accessToken,
         refreshToken: parsed.refreshToken,
         user: parsed.user,
       });
-      return parsed.user;
+      await this.#lock.syncEncryptedVault(await this.sessions.getAll());
+      await this.#lock.recordActivity();
+      return { profileId: profile.id, apiBaseUrl: profile.apiBaseUrl, user: parsed.user };
     });
   }
 
   /**
    * Atomically exchanges a single-use connect code against `rawUrl` without clearing
-   * an existing session if the code is invalid/expired, the payload is malformed, or network fails.
+   * any existing server profile session if the code is invalid/expired or network fails.
    */
-  async connectWithCode(rawUrl: string, code: string): Promise<{ apiBaseUrl: string; user: PublicUser }> {
-    const apiBaseUrl = validateApiBaseUrl(rawUrl);
-    const startGeneration = this.#generation;
+  async connectWithCode(
+    rawUrl: string,
+    code: string,
+    options: { label?: string; profileId?: Id } = {},
+  ): Promise<{ profileId: Id; apiBaseUrl: string; user: PublicUser }> {
+    const resolved = await this.#resolveTargetForAuth({ url: rawUrl, ...(options.profileId ? { profileId: options.profileId } : {}) });
+    const apiBaseUrl = resolved.apiBaseUrl;
+    const startLockGen = this.#lock.generation();
+    const startProfileGen = resolved.profileId ? this.#generationOf(resolved.profileId) : 0;
 
     const response = await this.#rawFetch(buildUrl(apiBaseUrl, '/auth/connect-codes/exchange'), {
       method: 'POST',
@@ -177,141 +309,329 @@ export class BackgroundApiClient {
       body: JSON.stringify({ code }),
     });
     const data = await readJson(response);
-    if (!response.ok) throw toError(response, data);
+    if (!response.ok) throw toAuthEndpointError(apiBaseUrl, response, data);
+    if (data === undefined && looksMissingApiPrefix(apiBaseUrl)) {
+      throw new ExtensionApiError('API_PATH_HINT', response.status);
+    }
 
     const parsed = parseAuthPayload(data, response.status);
     return this.#serializeWrite(async () => {
-      if (startGeneration !== this.#generation) throw new ExtensionApiError('SESSION_SUPERSEDED', 401);
-      const previousSession = await this.sessions.get();
-      const generation = this.#generation + 1;
+      if (startLockGen !== this.#lock.generation()) throw new ExtensionApiError('LOCKED', 401);
+      if (resolved.profileId && startProfileGen !== this.#generationOf(resolved.profileId)) {
+        throw new ExtensionApiError('SESSION_SUPERSEDED', 401);
+      }
+      const profile = await this.settings.setApiBaseUrl(apiBaseUrl, {
+        ...(resolved.profileId ? { profileId: resolved.profileId } : {}),
+        ...(options.label ? { label: options.label } : {}),
+      });
+      const generation = this.#bumpGeneration(profile.id);
+      this.#refreshing.delete(profile.id);
+      this.#selectionGeneration += 1;
       await this.sessions.set({
-        apiBaseUrl,
+        profileId: profile.id,
+        apiBaseUrl: profile.apiBaseUrl,
         generation,
         accessToken: parsed.accessToken,
         refreshToken: parsed.refreshToken,
         user: parsed.user,
       });
-      try {
-        await this.settings.setApiBaseUrl(apiBaseUrl);
-      } catch (error) {
-        if (previousSession) await this.sessions.set(previousSession).catch(() => undefined);
-        else await this.sessions.clear().catch(() => undefined);
-        throw error;
-      }
-      this.#generation = generation;
-      this.#refreshing = null;
-      return { apiBaseUrl, user: parsed.user };
+      await this.#lock.syncEncryptedVault(await this.sessions.getAll());
+      await this.#lock.recordActivity();
+      return { profileId: profile.id, apiBaseUrl: profile.apiBaseUrl, user: parsed.user };
     });
   }
 
-  async logout(): Promise<void> {
-    const { baseUrl, session } = await this.#serializeWrite(async () => {
-      const currentBase = await this.settings.getApiBaseUrl();
-      const currentSession = await this.sessions.get();
-      this.#generation += 1;
-      this.#refreshing = null;
-      await this.sessions.clear();
-      return { baseUrl: currentBase, session: currentSession };
+  /** Signs out strictly from the selected (or active) server profile, preserving all other profiles. */
+  async logout(profileId?: Id): Promise<void> {
+    const cleared = await this.#serializeWrite(async () => {
+      const state = await this.settings.load();
+      const targetId = profileId ?? state.activeProfileId;
+      if (!targetId) return null;
+      const profile = state.profiles.find((p) => p.id === targetId);
+      const session = await this.sessions.get(targetId);
+      this.#bumpGeneration(targetId);
+      this.#refreshing.delete(targetId);
+      this.#selectionGeneration += 1;
+      await this.sessions.delete(targetId);
+      await this.#lock.syncEncryptedVault(await this.sessions.getAll());
+      return { apiBaseUrl: profile?.apiBaseUrl, session };
     });
-    if (baseUrl && session && session.apiBaseUrl === baseUrl) {
-      await this.#rawFetch(buildUrl(baseUrl, '/auth/logout'), {
+    if (cleared?.apiBaseUrl && cleared.session && cleared.session.apiBaseUrl === cleared.apiBaseUrl) {
+      await this.#rawFetch(buildUrl(cleared.apiBaseUrl, '/auth/logout'), {
         method: 'POST',
-        headers: { Accept: 'application/json', Authorization: `Bearer ${session.accessToken}` },
+        headers: { Accept: 'application/json', Authorization: `Bearer ${cleared.session.accessToken}` },
       }).catch(() => undefined);
     }
   }
 
-  listProjects(): Promise<Project[]> {
-    return this.#authedRequest<Project[]>('/projects');
+  async setUnlockMode(mode: UnlockMode, options: { idleLockMinutes?: number; masterPassword?: string } = {}): Promise<SessionStatus> {
+    await this.#serializeWrite(async () => {
+      const allSessions = await this.sessions.getAll();
+      await this.#lock.setUnlockMode(mode, options, allSessions);
+    });
+    return this.getStatus();
   }
 
-  listCategories(projectId: Id): Promise<Category[]> {
-    return this.#authedRequest<Category[]>(`/projects/${encodeURIComponent(projectId)}/categories`);
+  unlockVault(masterPassword: string): Promise<SessionStatus> {
+    if (this.#unlocking) return this.#unlocking;
+    const run = (async (): Promise<SessionStatus> => {
+      const startLockGen = this.#lock.generation();
+      const entries = await this.#lock.unlockWithMasterPassword(masterPassword, startLockGen);
+      const startProfileGens = new Map(entries.map((e) => [e.profileId, this.#generationOf(e.profileId)]));
+      const merged = new Map(entries.map((e) => [e.profileId, e]));
+
+      for (const entry of entries) {
+        if (startLockGen !== this.#lock.generation()) throw new ExtensionApiError('LOCKED', 401);
+        try {
+          const response = await this.#rawFetch(buildUrl(entry.apiBaseUrl, '/auth/refresh'), {
+            method: 'POST',
+            headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+            body: JSON.stringify({ refreshToken: entry.refreshToken }),
+          });
+          const data = await readJson(response);
+          if (response.status === 401 || response.status === 403) {
+            // Permanently revoked on server: drop from persisted bundle.
+            merged.delete(entry.profileId);
+            await this.#serializeWrite(async () => {
+              if (startLockGen === this.#lock.generation()) {
+                await this.#lock.persistRefreshEntries([...merged.values()]);
+              }
+            });
+            continue;
+          }
+          if (!response.ok) {
+            // Transient 5xx/rate-limit: preserve the encrypted refresh token for later retry.
+            continue;
+          }
+          const tokens = typeof data === 'object' && data !== null ? (data as Record<string, unknown>) : null;
+          if (!tokens || !isNonEmptyString(tokens.accessToken) || !isNonEmptyString(tokens.refreshToken)) continue;
+
+          const nextAccess = tokens.accessToken;
+          const nextRefresh = tokens.refreshToken;
+          await this.#serializeWrite(async () => {
+            if (startLockGen !== this.#lock.generation()) return;
+            const currentSettings = await this.settings.load();
+            const profile = currentSettings.profiles.find((p) => p.id === entry.profileId);
+            if (!profile || profile.apiBaseUrl !== entry.apiBaseUrl) {
+              merged.delete(entry.profileId);
+              await this.#lock.persistRefreshEntries([...merged.values()]);
+              return;
+            }
+            if (startProfileGens.get(entry.profileId) !== this.#generationOf(entry.profileId)) {
+              return;
+            }
+            const generation = this.#bumpGeneration(entry.profileId);
+            await this.sessions.set({
+              profileId: entry.profileId,
+              apiBaseUrl: entry.apiBaseUrl,
+              generation,
+              accessToken: nextAccess,
+              refreshToken: nextRefresh,
+              user: entry.user,
+            });
+            merged.set(entry.profileId, { ...entry, refreshToken: nextRefresh });
+            await this.#lock.persistRefreshEntries([...merged.values()]);
+          });
+        } catch {
+          // Transient network failure: preserve entry in merged so it is not lost.
+        }
+      }
+
+      await this.#serializeWrite(async () => {
+        if (startLockGen !== this.#lock.generation()) return;
+        this.#selectionGeneration += 1;
+        await this.#lock.recordActivity();
+      });
+      return this.getStatus();
+    })().finally(() => {
+      if (this.#unlocking === run) this.#unlocking = null;
+    });
+    this.#unlocking = run;
+    return run;
   }
 
-  listSecrets(filter: { projectId?: Id; domain?: string }): Promise<SecretSummary[]> {
-    return this.#authedRequest<SecretSummary[]>('/secrets', { query: filter });
+  async lockNow(): Promise<SessionStatus> {
+    await this.#serializeWrite(async () => {
+      this.#refreshing.clear();
+      this.#selectionGeneration += 1;
+      for (const profileId of this.#generations.keys()) {
+        this.#bumpGeneration(profileId);
+      }
+      await this.#lock.lockNow();
+    });
+    return this.getStatus();
   }
 
-  revealSecret(secretId: Id): Promise<SecretPayload> {
-    return this.#authedRequest<SecretPayload>(`/secrets/${encodeURIComponent(secretId)}/reveal`, { method: 'POST' });
+  async resetEncryptedVault(): Promise<SessionStatus> {
+    await this.#serializeWrite(async () => {
+      this.#refreshing.clear();
+      this.#selectionGeneration += 1;
+      await this.#lock.resetEncryptedVault();
+    });
+    return this.getStatus();
   }
 
-  createSecret(input: CreateSecretInput): Promise<SecretSummary> {
-    return this.#authedRequest<SecretSummary>('/secrets', { method: 'POST', body: input });
+  async activeProfileId(): Promise<Id | null> {
+    const state = await this.settings.load();
+    return state.activeProfileId;
   }
 
-  async #requireBaseUrl(): Promise<string> {
-    const baseUrl = await this.settings.getApiBaseUrl();
-    if (!baseUrl) throw new ExtensionApiError('API_URL_NOT_CONFIGURED');
-    return baseUrl;
+  listProjects(profileId?: Id): Promise<Project[]> {
+    return this.#authedRequest<Project[]>('/projects', { ...(profileId ? { profileId } : {}) });
+  }
+
+  listCategories(projectId: Id, profileId?: Id): Promise<Category[]> {
+    return this.#authedRequest<Category[]>(`/projects/${encodeURIComponent(projectId)}/categories`, {
+      ...(profileId ? { profileId } : {}),
+    });
+  }
+
+  listSecrets(filter: { projectId?: Id; domain?: string }, profileId?: Id): Promise<SecretSummary[]> {
+    return this.#authedRequest<SecretSummary[]>('/secrets', {
+      query: filter,
+      ...(profileId ? { profileId } : {}),
+    });
+  }
+
+  revealSecret(secretId: Id, profileId?: Id): Promise<SecretPayload> {
+    return this.#authedRequest<SecretPayload>(`/secrets/${encodeURIComponent(secretId)}/reveal`, {
+      method: 'POST',
+      ...(profileId ? { profileId } : {}),
+    });
+  }
+
+  createSecret(input: CreateSecretInput, profileId?: Id): Promise<SecretSummary> {
+    return this.#authedRequest<SecretSummary>('/secrets', {
+      method: 'POST',
+      body: input,
+      ...(profileId ? { profileId } : {}),
+    });
+  }
+
+  async #resolveTargetForAuth(options: { url?: string; profileId?: Id }): Promise<{ profileId?: Id; apiBaseUrl: string }> {
+    const state = await this.settings.load();
+    if (options.url) {
+      const apiBaseUrl = validateApiBaseUrl(options.url);
+      if (options.profileId) return { profileId: options.profileId, apiBaseUrl };
+      const existingByUrl = state.profiles.find((p) => p.apiBaseUrl === apiBaseUrl);
+      return existingByUrl ? { profileId: existingByUrl.id, apiBaseUrl } : { apiBaseUrl };
+    }
+    const targetId = options.profileId ?? state.activeProfileId;
+    const found = targetId ? state.profiles.find((p) => p.id === targetId) : undefined;
+    if (!found) throw new ExtensionApiError('API_URL_NOT_CONFIGURED');
+    return { profileId: found.id, apiBaseUrl: found.apiBaseUrl };
   }
 
   async #authedRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
-    const baseUrl = await this.#requireBaseUrl();
-    const session = await this.#activeSession(baseUrl);
-    const first = await this.#sendWithToken(baseUrl, path, options, session.accessToken);
-    if (first.status !== 401) return this.#parseResponse<T>(first);
+    const unlocked = await this.#serializeWrite(() => this.#lock.ensureUnlocked());
+    if (!unlocked) {
+      throw new ExtensionApiError('LOCKED', 401);
+    }
+    const startLockGen = this.#lock.generation();
+    const state = await this.settings.load();
+    const profileId = options.profileId ?? state.activeProfileId;
+    const profile = profileId ? state.profiles.find((p) => p.id === profileId) : undefined;
+    if (!profile) throw new ExtensionApiError('API_URL_NOT_CONFIGURED');
 
-    // Handle 401: either reuse an already-rotated token from the same session (late 401)
-    // or run a single-flight refresh rotation.
-    const refreshed = await this.#refreshOrReuse(baseUrl, session);
-    if (!refreshed || refreshed.apiBaseUrl !== baseUrl || refreshed.generation !== this.#generation) {
+    const session = await this.#activeSession(profile.id, profile.apiBaseUrl);
+    const first = await this.#sendWithToken(profile.apiBaseUrl, path, options, session.accessToken);
+    if (startLockGen !== this.#lock.generation()) throw new ExtensionApiError('LOCKED', 401);
+    if (first.status !== 401) {
+      const parsed = await this.#parseResponse<T>(first);
+      if (startLockGen !== this.#lock.generation()) throw new ExtensionApiError('LOCKED', 401);
+      await this.#lock.recordActivity();
+      return parsed;
+    }
+
+    const refreshed = await this.#refreshOrReuse(profile.id, profile.apiBaseUrl, session, startLockGen);
+    if (
+      !refreshed ||
+      startLockGen !== this.#lock.generation() ||
+      refreshed.apiBaseUrl !== profile.apiBaseUrl ||
+      refreshed.generation !== this.#generationOf(profile.id)
+    ) {
       throw new ExtensionApiError('AUTHENTICATION_FAILED', 401);
     }
-    const second = await this.#sendWithToken(baseUrl, path, options, refreshed.accessToken);
-    if (second.status === 401 && refreshed.generation === this.#generation) {
-      await this.sessions.clear();
+
+    const second = await this.#sendWithToken(profile.apiBaseUrl, path, options, refreshed.accessToken);
+    if (startLockGen !== this.#lock.generation()) throw new ExtensionApiError('LOCKED', 401);
+    if (second.status === 401) {
+      await this.#serializeWrite(async () => {
+        if (refreshed.generation === this.#generationOf(profile.id)) {
+          await this.sessions.delete(profile.id);
+          await this.#lock.syncEncryptedVault(await this.sessions.getAll());
+        }
+      });
     }
-    return this.#parseResponse<T>(second);
+    const parsed = await this.#parseResponse<T>(second);
+    if (startLockGen !== this.#lock.generation()) throw new ExtensionApiError('LOCKED', 401);
+    await this.#lock.recordActivity();
+    return parsed;
   }
 
-  async #activeSession(baseUrl: string): Promise<StoredSession> {
-    const session = await this.sessions.get();
-    if (!session || session.apiBaseUrl !== baseUrl) {
+  async #activeSession(profileId: Id, apiBaseUrl: string): Promise<StoredSession> {
+    const session = await this.sessions.get(profileId);
+    if (!session || session.apiBaseUrl !== apiBaseUrl) {
       throw new ExtensionApiError('AUTHENTICATION_FAILED', 401);
     }
-    // Sync generation after service-worker wakeups from chrome.storage.session.
-    if (session.generation > this.#generation) this.#generation = session.generation;
+    if (session.generation > this.#generationOf(profileId)) {
+      this.#generations.set(profileId, session.generation);
+    }
     return session;
   }
 
-  async #refreshOrReuse(baseUrl: string, failedSession: StoredSession): Promise<StoredSession | null> {
-    if (failedSession.generation !== this.#generation || failedSession.apiBaseUrl !== baseUrl) return null;
+  async #refreshOrReuse(
+    profileId: Id,
+    apiBaseUrl: string,
+    failedSession: StoredSession,
+    startLockGen: number,
+  ): Promise<StoredSession | null> {
+    if (
+      startLockGen !== this.#lock.generation() ||
+      failedSession.generation !== this.#generationOf(profileId) ||
+      failedSession.apiBaseUrl !== apiBaseUrl
+    ) {
+      return null;
+    }
 
-    // If another request already finished rotating this exact session, reuse the newer token.
-    const latest = await this.sessions.get();
-    if (failedSession.generation !== this.#generation) return null;
+    const latest = await this.sessions.get(profileId);
+    if (startLockGen !== this.#lock.generation() || failedSession.generation !== this.#generationOf(profileId)) {
+      return null;
+    }
     if (
       latest &&
-      latest.apiBaseUrl === baseUrl &&
+      latest.apiBaseUrl === apiBaseUrl &&
       latest.generation === failedSession.generation &&
       latest.accessToken !== failedSession.accessToken
     ) {
       return latest;
     }
 
+    const activeRefresh = this.#refreshing.get(profileId);
     if (
-      this.#refreshing &&
-      this.#refreshing.apiBaseUrl === baseUrl &&
-      this.#refreshing.generation === failedSession.generation
+      activeRefresh &&
+      activeRefresh.apiBaseUrl === apiBaseUrl &&
+      activeRefresh.generation === failedSession.generation
     ) {
-      return this.#refreshing.promise;
+      return activeRefresh.promise;
     }
 
     let promise: Promise<StoredSession | null> | null = null;
     promise = (async (): Promise<StoredSession | null> => {
       try {
-        const response = await this.#rawFetch(buildUrl(baseUrl, '/auth/refresh'), {
+        const response = await this.#rawFetch(buildUrl(apiBaseUrl, '/auth/refresh'), {
           method: 'POST',
           headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
           body: JSON.stringify({ refreshToken: failedSession.refreshToken }),
         });
         const data = await readJson(response);
         return await this.#serializeWrite(async () => {
-          if (failedSession.generation !== this.#generation) return null;
+          if (startLockGen !== this.#lock.generation() || failedSession.generation !== this.#generationOf(profileId)) {
+            return null;
+          }
           if (!response.ok) {
-            await this.sessions.clear();
+            await this.sessions.delete(profileId);
+            await this.#lock.syncEncryptedVault(await this.sessions.getAll());
             return null;
           }
           const tokens = typeof data === 'object' && data !== null ? (data as Record<string, unknown>) : null;
@@ -324,16 +644,19 @@ export class BackgroundApiClient {
             refreshToken: tokens.refreshToken,
           };
           await this.sessions.set(updated);
+          await this.#lock.syncEncryptedVault(await this.sessions.getAll());
           return updated;
         });
       } catch {
         return null;
       } finally {
-        if (this.#refreshing?.promise === promise) this.#refreshing = null;
+        if (this.#refreshing.get(profileId)?.promise === promise) {
+          this.#refreshing.delete(profileId);
+        }
       }
     })();
 
-    this.#refreshing = { apiBaseUrl: baseUrl, generation: failedSession.generation, promise };
+    this.#refreshing.set(profileId, { apiBaseUrl, generation: failedSession.generation, promise });
     return promise;
   }
 

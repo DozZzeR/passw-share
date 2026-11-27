@@ -4,7 +4,8 @@ import { BackgroundApiClient } from '../src/background/api-client.js';
 import { CLIPBOARD_ALARM_NAME, createClipboardManager } from '../src/background/clipboard-manager.js';
 import { createMessageRouter } from '../src/background/router.js';
 import { createSessionStore } from '../src/background/session-store.js';
-import { createSettingsStore } from '../src/background/settings-store.js';
+import { createSettingsStore, DEFAULT_PROFILE_ID } from '../src/background/settings-store.js';
+import { createVaultLockManager, IDLE_LOCK_ALARM_NAME } from '../src/background/vault-lock.js';
 import type { ChromeStorageArea } from '../src/shared/chrome.d.ts';
 import type { PublicUser } from '../src/shared/types.js';
 import { originPermissionPattern, parseConnectString, validateApiBaseUrl } from '../src/shared/url.js';
@@ -64,10 +65,10 @@ describe('Background Service Worker isolation, refresh mutex & domain binding', 
     expect(JSON.stringify(local.dump())).not.toContain('ref-1');
     expect(JSON.stringify(session.dump())).toContain('tok-1');
 
-    // Switching API URL must wipe previous tokens so they are never sent to vault-b.
-    await client.setApiBaseUrl('https://vault-b.example.test/api');
-    expect(await client.getStatus()).toEqual({ apiBaseUrl: 'https://vault-b.example.test/api', user: null });
-    expect(session.dump()).toEqual({});
+    // Switching API URL on the same profile must wipe its tokens so they are never sent to vault-b.
+    await client.setApiBaseUrl('https://vault-b.example.test/api', { profileId: DEFAULT_PROFILE_ID });
+    expect(await client.getStatus()).toMatchObject({ apiBaseUrl: 'https://vault-b.example.test/api', user: null });
+    expect(await createSessionStore(session).getAll()).toEqual({});
   });
 
   it('uses a single-flight refresh mutex and reuses already-rotated tokens on late 401s', async () => {
@@ -149,22 +150,27 @@ describe('Background Service Worker isolation, refresh mutex & domain binding', 
     expect(await router({ type: 'LIST_PROJECTS' }, evilTabSender)).toEqual({ ok: false, error: 'FORBIDDEN' });
     expect(await router({ type: 'REVEAL_SECRET', secretId: 's1' }, evilTabSender)).toEqual({ ok: false, error: 'FORBIDDEN' });
 
-    // Content script candidates contain ONLY { id, title, username } — no password, notes, or URL
+    // Content script candidates contain ONLY opaque { id, title, username } — no password, notes, or URL
     const cands = await router({ type: 'GET_DOMAIN_CANDIDATES' }, appTabSender);
-    expect(cands).toEqual({ ok: true, data: [{ id: 's1', title: 'App Login', username: 'alice' }] });
+    expect(cands.ok).toBe(true);
+    const issued = (cands as { ok: true; data: { id: string; title: string; username?: string }[] }).data;
+    expect(issued).toHaveLength(1);
+    expect(issued[0]).toMatchObject({ title: 'App Login', username: 'alice' });
+    const fillHandle = issued[0]!.id;
 
-    // Cross-domain reveal attempt from evil tab is rejected
-    expect(await router({ type: 'REVEAL_FOR_FILL', secretId: 's1' }, evilTabSender)).toEqual({ ok: false, error: 'DOMAIN_MISMATCH' });
+    // Raw unissued secretId and cross-domain reveal attempt from evil tab are rejected
+    expect(await router({ type: 'REVEAL_FOR_FILL', secretId: 's1' }, appTabSender)).toEqual({ ok: false, error: 'PROFILE_CHANGED' });
+    expect(await router({ type: 'REVEAL_FOR_FILL', secretId: fillHandle }, evilTabSender)).toEqual({ ok: false, error: 'PROFILE_CHANGED' });
 
-    // Matching domain reveal succeeds
-    expect(await router({ type: 'REVEAL_FOR_FILL', secretId: 's1' }, appTabSender)).toEqual({
+    // Matching domain reveal with issued handle succeeds
+    expect(await router({ type: 'REVEAL_FOR_FILL', secretId: fillHandle }, appTabSender)).toEqual({
       ok: true, data: { username: 'alice', password: 'top-secret-password' },
     });
 
     // TOCTOU: if secret domain changed mid-flight, REVEAL_FOR_FILL discards password
     secretListCalls = 0;
     domainMovedMidFlight = true;
-    expect(await router({ type: 'REVEAL_FOR_FILL', secretId: 's1' }, appTabSender)).toEqual({
+    expect(await router({ type: 'REVEAL_FOR_FILL', secretId: fillHandle }, appTabSender)).toEqual({
       ok: false, error: 'DOMAIN_MISMATCH',
     });
 
@@ -172,7 +178,7 @@ describe('Background Service Worker isolation, refresh mutex & domain binding', 
     secretListCalls = 0;
     domainMovedMidFlight = false;
     versionBumpedMidFlight = true;
-    expect(await router({ type: 'REVEAL_FOR_FILL', secretId: 's1' }, appTabSender)).toEqual({
+    expect(await router({ type: 'REVEAL_FOR_FILL', secretId: fillHandle }, appTabSender)).toEqual({
       ok: false, error: 'DOMAIN_MISMATCH',
     });
   });
@@ -264,19 +270,202 @@ describe('Background Service Worker isolation, refresh mutex & domain binding', 
       type: 'CONNECT_WITH_CODE', url: 'https://vault-b.example.test/api', code: 'expired-code-123456',
     }, popupSender);
     expect(failed).toEqual({ ok: false, error: 'AUTHENTICATION_FAILED', status: 401 });
-    expect(await client.getStatus()).toEqual({ apiBaseUrl: 'https://vault-a.example.test/api', user: sampleUser });
+    expect(await client.getStatus()).toMatchObject({ apiBaseUrl: 'https://vault-a.example.test/api', user: sampleUser });
 
     const malformed = await router({
       type: 'CONNECT_WITH_CODE', url: 'https://vault-b.example.test/api', code: 'malformed-200-12345',
     }, popupSender);
     expect(malformed).toEqual({ ok: false, error: 'INTERNAL_ERROR', status: 200 });
-    expect(await client.getStatus()).toEqual({ apiBaseUrl: 'https://vault-a.example.test/api', user: sampleUser });
+    expect(await client.getStatus()).toMatchObject({ apiBaseUrl: 'https://vault-a.example.test/api', user: sampleUser });
 
-    // Successful exchange atomically switches server URL and stores new tokens in session storage.
+    // Successful exchange adds vault-b as a second profile while preserving vault-a's session.
     const ok = await router({
       type: 'CONNECT_WITH_CODE', url: 'https://vault-b.example.test/api', code: 'valid-code-12345678',
     }, popupSender);
-    expect(ok).toEqual({ ok: true, data: { apiBaseUrl: 'https://vault-b.example.test/api', user: sampleUser } });
-    expect(await client.getStatus()).toEqual({ apiBaseUrl: 'https://vault-b.example.test/api', user: sampleUser });
+    expect(ok).toMatchObject({ ok: true, data: { apiBaseUrl: 'https://vault-b.example.test/api', user: sampleUser } });
+    const status = await client.getStatus();
+    expect(status).toMatchObject({ apiBaseUrl: 'https://vault-b.example.test/api', user: sampleUser });
+    expect(status.profiles).toHaveLength(2);
+    expect(status.profiles.every((p) => p.user?.id === sampleUser.id)).toBe(true);
   });
+
+  it('isolates multiple server profiles, rejects cross-profile REVEAL_FOR_FILL, and hints when /api is missing', async () => {
+    const local = memoryStorage();
+    const session = memoryStorage();
+    const client = new BackgroundApiClient(createSettingsStore(local), createSessionStore(session));
+    const clipboard = createClipboardManager({
+      runtime: { id: RUNTIME_ID, sendMessage: vi.fn(), onMessage: { addListener: vi.fn() }, getURL: (p) => p },
+    });
+    const router = createMessageRouter(RUNTIME_ID, client, clipboard);
+
+    const corpUser: PublicUser = {
+      id: 'u-corp', email: 'alice@corp.test', name: 'Corp Alice', systemRole: 'user', status: 'active',
+    };
+    const seenAuthByHost: Record<string, string | undefined> = {};
+
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const auth = (init?.headers as Record<string, string> | undefined)?.Authorization;
+      if (
+        url === 'http://localhost:8080/auth/login' ||
+        url === 'http://localhost:8080/auth/connect-codes/exchange' ||
+        url === 'https://vault.example.test/passwshare/auth/login' ||
+        url === 'https://vault.example.test/passwshare/auth/connect-codes/exchange'
+      ) {
+        return new Response('<!doctype html><html><body>SPA</body></html>', {
+          status: 200,
+          headers: { 'content-type': 'text/html' },
+        });
+      }
+      if (url === 'https://home.test/api/auth/login') {
+        return jsonResponse({ user: sampleUser, accessToken: 'home-at', refreshToken: 'home-rt' });
+      }
+      if (url === 'https://corp.test/api/auth/login') {
+        return jsonResponse({ user: corpUser, accessToken: 'corp-at', refreshToken: 'corp-rt' });
+      }
+      if (url.startsWith('https://home.test/api/secrets')) {
+        seenAuthByHost['home.test'] = auth;
+        return jsonResponse([{ id: 's-shared', projectId: 'p1', title: 'Home GH', domain: 'github.com', username: 'home', version: 1 }]);
+      }
+      if (url.startsWith('https://corp.test/api/secrets')) {
+        seenAuthByHost['corp.test'] = auth;
+        return jsonResponse([{ id: 's-shared', projectId: 'p2', title: 'Corp GH', domain: 'github.com', username: 'corp', version: 1 }]);
+      }
+      return jsonResponse({ error: 'NOT_FOUND' }, 404);
+    }));
+
+    const popupSender = { id: RUNTIME_ID, url: 'chrome-extension://ext-runtime-1/popup.html' };
+    const tabSender = { id: RUNTIME_ID, url: 'https://github.com/login', tab: { id: 7, url: 'https://github.com/login' } };
+
+    // Missing /api prefix (root or nested subpath) returns API_PATH_HINT for both login and connectWithCode.
+    expect(await router({
+      type: 'LOGIN', url: 'http://localhost:8080', email: 'a@b.test', password: 'pw',
+    }, popupSender)).toEqual({ ok: false, error: 'API_PATH_HINT', status: 200 });
+    expect(await router({
+      type: 'CONNECT_WITH_CODE', url: 'http://localhost:8080', code: '0123456789abcdef',
+    }, popupSender)).toEqual({ ok: false, error: 'API_PATH_HINT', status: 200 });
+    expect(await router({
+      type: 'LOGIN', url: 'https://vault.example.test/passwshare', email: 'a@b.test', password: 'pw',
+    }, popupSender)).toEqual({ ok: false, error: 'API_PATH_HINT', status: 200 });
+    expect(await router({
+      type: 'CONNECT_WITH_CODE', url: 'https://vault.example.test/passwshare', code: '0123456789abcdef',
+    }, popupSender)).toEqual({ ok: false, error: 'API_PATH_HINT', status: 200 });
+
+    // Sign into two independent servers.
+    const homeLogin = await router({
+      type: 'LOGIN', url: 'https://home.test/api', label: 'Personal', email: 'alice@example.test', password: 'pw',
+    }, popupSender);
+    expect(homeLogin.ok).toBe(true);
+    const corpLogin = await router({
+      type: 'LOGIN', url: 'https://corp.test/api', label: 'Corp', email: 'alice@corp.test', password: 'pw',
+    }, popupSender);
+    expect(corpLogin.ok).toBe(true);
+
+    // Fetch candidates while Corp is active, then switch to Personal -> stale REVEAL_FOR_FILL & stale CREATE_SECRET must fail.
+    const cands = await router({ type: 'GET_DOMAIN_CANDIDATES' }, tabSender);
+    expect(cands.ok).toBe(true);
+    const corpHandle = (cands as { ok: true; data: { id: string; title: string; username?: string }[] }).data[0]!.id;
+    expect(seenAuthByHost['corp.test']).toBe('Bearer corp-at');
+
+    const status = await client.getStatus();
+    const homeProfile = status.profiles.find((p) => p.label === 'Personal')!;
+    const corpProfile = status.profiles.find((p) => p.label === 'Corp')!;
+
+    await router({ type: 'SWITCH_PROFILE', profileId: homeProfile.id }, popupSender);
+    expect(await router({ type: 'REVEAL_FOR_FILL', secretId: corpHandle }, tabSender)).toEqual({
+      ok: false, error: 'PROFILE_CHANGED',
+    });
+    expect(await router({
+      type: 'CREATE_SECRET',
+      profileId: corpProfile.id,
+      input: { projectId: 'p2', title: 'Stale', payload: { password: 'never-cross-server' } },
+    }, popupSender)).toEqual({ ok: false, error: 'PROFILE_CHANGED', status: 409 });
+
+    // Logout from Corp must leave Personal signed in.
+    await router({ type: 'LOGOUT', profileId: corpProfile.id }, popupSender);
+    const afterLogout = await client.getStatus();
+    expect(afterLogout.profiles.find((p) => p.id === homeProfile.id)?.user).toEqual(sampleUser);
+    expect(afterLogout.profiles.find((p) => p.id === corpProfile.id)?.user).toBeNull();
+  });
+
+  it('encrypts refresh tokens with master password, enforces idle lock, and migrates legacy storage keys', async () => {
+    let clock = 1_700_000_000_000;
+    const local = memoryStorage();
+    const session = memoryStorage();
+
+    // Seed legacy v1 keys to verify automatic migration into `default` profile.
+    await local.set({ passwshare_api_base_url: 'https://legacy.test/api' });
+    await session.set({
+      passwshare_session: {
+        apiBaseUrl: 'https://legacy.test/api',
+        generation: 1,
+        accessToken: 'legacy-at',
+        refreshToken: 'legacy-rt',
+        user: sampleUser,
+      },
+    });
+
+    const settingsStore = createSettingsStore(local);
+    const sessionStore = createSessionStore(session);
+    const createAlarm = vi.fn();
+    const clearAlarm = vi.fn();
+    const lock = createVaultLockManager(settingsStore, sessionStore, {
+      alarms: { create: createAlarm, clear: clearAlarm, onAlarm: { addListener: vi.fn() } },
+      now: () => clock,
+    });
+    const client = new BackgroundApiClient(settingsStore, sessionStore, lock);
+
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      if (String(input).endsWith('/auth/refresh')) {
+        return jsonResponse({ accessToken: 'rotated-at', refreshToken: 'rotated-rt' });
+      }
+      return jsonResponse({ error: 'NOT_FOUND' }, 404);
+    }));
+
+    // Migration preserves active session seamlessly.
+    const migrated = await client.getStatus();
+    expect(migrated).toMatchObject({ apiBaseUrl: 'https://legacy.test/api', user: sampleUser, activeProfileId: DEFAULT_PROFILE_ID });
+
+    // 1. Idle lock: fresh activity prevents lock; expired deadline locks via serialized handleIdleAlarm.
+    await client.setUnlockMode('idle_lock', { idleLockMinutes: 5 });
+    clock += 2 * 60_000;
+    await client.handleIdleAlarm(IDLE_LOCK_ALARM_NAME);
+    expect((await client.getStatus()).user).toEqual(sampleUser);
+
+    clock += 4 * 60_000;
+    await client.handleIdleAlarm(IDLE_LOCK_ALARM_NAME);
+    expect((await client.getStatus()).user).toBeNull();
+
+    // 2. Master password mode: local storage holds ONLY ciphertext (never plaintext tokens).
+    await sessionStore.set({
+      profileId: DEFAULT_PROFILE_ID,
+      apiBaseUrl: 'https://legacy.test/api',
+      generation: 2,
+      accessToken: 'plain-at-secret',
+      refreshToken: 'plain-rt-secret',
+      user: sampleUser,
+    });
+    await client.setUnlockMode('master_password', { masterPassword: 'my-master-password' });
+    const rawLocal = JSON.stringify(local.dump());
+    expect(rawLocal).not.toContain('plain-at-secret');
+    expect(rawLocal).not.toContain('plain-rt-secret');
+    expect(rawLocal).not.toContain('my-master-password');
+
+    // Lock wipes session storage; wrong password fails; right password refreshes & unlocks.
+    const lockedStatus = await client.lockNow();
+    expect(lockedStatus.locked).toBe(true);
+    expect(lockedStatus.user).toBeNull();
+    await expect(client.unlockVault('wrong-password')).rejects.toThrow('INVALID_MASTER_PASSWORD');
+
+    const unlocked = await client.unlockVault('my-master-password');
+    expect(unlocked.locked).toBe(false);
+    expect(unlocked.user).toEqual(sampleUser);
+    expect(JSON.stringify(local.dump())).not.toContain('rotated-rt');
+
+    // Simulate SW restart (new lock manager with null ramKey): master_password vault must require unlock again.
+    const restartedLock = createVaultLockManager(settingsStore, sessionStore, { now: () => clock });
+    const restartedClient = new BackgroundApiClient(settingsStore, sessionStore, restartedLock);
+    expect((await restartedClient.getStatus()).locked).toBe(true);
+    await expect(restartedClient.listProjects()).rejects.toMatchObject({ code: 'LOCKED' });
+  }, 15_000);
 });

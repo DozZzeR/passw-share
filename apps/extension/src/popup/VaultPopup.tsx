@@ -7,11 +7,12 @@ import { QuickSaveForm } from './QuickSaveForm.js';
 
 interface VaultPopupProps {
   transport: PopupTransport;
+  profileId?: Id;
   activeTab: ActiveTabInfo;
   onUnauthorized: () => void;
 }
 
-export function VaultPopup({ transport, activeTab, onUnauthorized }: VaultPopupProps) {
+export function VaultPopup({ transport, profileId, activeTab, onUnauthorized }: VaultPopupProps) {
   const [projects, setProjects] = useState<Project[]>([]);
   const [projectId, setProjectId] = useState<Id>('');
   const [categories, setCategories] = useState<Category[]>([]);
@@ -47,7 +48,7 @@ export function VaultPopup({ transport, activeTab, onUnauthorized }: VaultPopupP
 
   useEffect(() => {
     let active = true;
-    transport.send<Project[]>({ type: 'LIST_PROJECTS' }).then(
+    transport.send<Project[]>({ type: 'LIST_PROJECTS', ...(profileId ? { profileId } : {}) }).then(
       (list) => {
         if (!active) return;
         setProjects(list);
@@ -61,7 +62,7 @@ export function VaultPopup({ transport, activeTab, onUnauthorized }: VaultPopupP
     return () => {
       active = false;
     };
-  }, [transport, handleError]);
+  }, [transport, profileId, handleError]);
 
   useEffect(() => {
     const ticket = ++listGen.current;
@@ -72,22 +73,26 @@ export function VaultPopup({ transport, activeTab, onUnauthorized }: VaultPopupP
     if (!projectId) return;
 
     Promise.allSettled([
-      transport.send<SecretSummary[]>({ type: 'LIST_SECRETS', projectId }),
-      transport.send<Category[]>({ type: 'LIST_CATEGORIES', projectId }),
+      transport.send<SecretSummary[]>({ type: 'LIST_SECRETS', projectId, ...(profileId ? { profileId } : {}) }),
+      transport.send<Category[]>({ type: 'LIST_CATEGORIES', projectId, ...(profileId ? { profileId } : {}) }),
     ]).then(([secRes, catRes]) => {
       if (ticket !== listGen.current) return;
       if (secRes.status === 'fulfilled') setSecrets(secRes.value);
       else handleError(secRes.reason);
       if (catRes.status === 'fulfilled') setCategories(catRes.value);
     }, () => undefined);
-  }, [projectId, transport, hideReveal, handleError]);
+  }, [projectId, profileId, transport, hideReveal, handleError]);
 
   const handleReveal = async (secretId: Id) => {
     hideReveal();
     const mine = revealGen.current;
     setError(null);
     try {
-      const payload = await transport.send<SecretPayload>({ type: 'REVEAL_SECRET', secretId });
+      const payload = await transport.send<SecretPayload>({
+        type: 'REVEAL_SECRET',
+        secretId,
+        ...(profileId ? { profileId } : {}),
+      });
       if (mine !== revealGen.current) return;
       setRevealed({ secretId, password: payload.password });
       revealTimer.current = setTimeout(hideReveal, AUTO_HIDE_MS);
@@ -121,6 +126,7 @@ export function VaultPopup({ transport, activeTab, onUnauthorized }: VaultPopupP
     return (
       <QuickSaveForm
         transport={transport}
+        {...(profileId ? { profileId } : {})}
         projects={projects}
         defaultProjectId={projectId || personal?.id || ''}
         activeTab={activeTab}

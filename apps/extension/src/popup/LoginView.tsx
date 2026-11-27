@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
-import type { PublicUser } from '../shared/types.js';
+import type { Id, PublicUser } from '../shared/types.js';
 import { parseConnectString, validateApiBaseUrl } from '../shared/url.js';
 import { formatPopupError, PopupError } from './messenger.js';
 import type { PopupTransport } from './messenger.js';
@@ -8,17 +8,26 @@ import type { PopupTransport } from './messenger.js';
 interface LoginViewProps {
   transport: PopupTransport;
   initialApiBaseUrl: string | null;
+  initialLabel?: string;
+  profileId?: Id;
   onAuthenticated: (apiBaseUrl: string, user: PublicUser) => void;
+  onCancel?: () => void;
 }
 
-export function LoginView({ transport, initialApiBaseUrl, onAuthenticated }: LoginViewProps) {
+export function LoginView({
+  transport, initialApiBaseUrl, initialLabel, profileId, onAuthenticated, onCancel,
+}: LoginViewProps) {
   const [mode, setMode] = useState<'password' | 'code'>('password');
+  const [label, setLabel] = useState(initialLabel ?? '');
   const [serverUrl, setServerUrl] = useState(initialApiBaseUrl ?? '');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [connectString, setConnectString] = useState('');
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const formatCaught = (caught: unknown) =>
+    formatPopupError(caught instanceof Error && /^[A-Z_]+$/.test(caught.message) ? new PopupError(caught.message) : caught);
 
   const submitPassword = async (event: FormEvent) => {
     event.preventDefault();
@@ -31,12 +40,25 @@ export function LoginView({ transport, initialApiBaseUrl, onAuthenticated }: Log
         setError('Host permission for the configured server was declined.');
         return;
       }
-      const saved = await transport.send<{ apiBaseUrl: string }>({ type: 'SET_API_BASE_URL', url: normalized });
-      const res = await transport.send<{ user: PublicUser }>({ type: 'LOGIN', email: email.trim(), password });
+      const trimmedLabel = label.trim() || undefined;
+      const saved = await transport.send<{ apiBaseUrl: string }>({
+        type: 'SET_API_BASE_URL',
+        url: normalized,
+        ...(trimmedLabel ? { label: trimmedLabel } : {}),
+        ...(profileId ? { profileId } : {}),
+      });
+      const res = await transport.send<{ apiBaseUrl?: string; user: PublicUser }>({
+        type: 'LOGIN',
+        email: email.trim(),
+        password,
+        url: normalized,
+        ...(trimmedLabel ? { label: trimmedLabel } : {}),
+        ...(profileId ? { profileId } : {}),
+      });
       setPassword('');
-      onAuthenticated(saved.apiBaseUrl, res.user);
+      onAuthenticated(res.apiBaseUrl ?? saved.apiBaseUrl, res.user);
     } catch (caught) {
-      setError(formatPopupError(caught instanceof Error && /^[A-Z_]+$/.test(caught.message) ? new PopupError(caught.message) : caught));
+      setError(formatCaught(caught));
     } finally {
       setPending(false);
     }
@@ -53,15 +75,18 @@ export function LoginView({ transport, initialApiBaseUrl, onAuthenticated }: Log
         setError('Host permission for the configured server was declined.');
         return;
       }
+      const trimmedLabel = label.trim() || undefined;
       const res = await transport.send<{ apiBaseUrl: string; user: PublicUser }>({
         type: 'CONNECT_WITH_CODE',
         url: apiBaseUrl,
         code,
+        ...(trimmedLabel ? { label: trimmedLabel } : {}),
+        ...(profileId ? { profileId } : {}),
       });
       setConnectString('');
       onAuthenticated(res.apiBaseUrl, res.user);
     } catch (caught) {
-      setError(formatPopupError(caught instanceof Error && /^[A-Z_]+$/.test(caught.message) ? new PopupError(caught.message) : caught));
+      setError(formatCaught(caught));
     } finally {
       setPending(false);
     }
@@ -88,9 +113,22 @@ export function LoginView({ transport, initialApiBaseUrl, onAuthenticated }: Log
         >
           Connect code
         </button>
+        {onCancel ? (
+          <button type="button" className="pws-btn" onClick={onCancel}>Cancel</button>
+        ) : null}
       </div>
 
       {error ? <p role="alert" className="pws-alert">{error}</p> : null}
+
+      <label className="pws-field">
+        <span>Server label (optional)</span>
+        <input
+          type="text"
+          placeholder="Personal or Corp"
+          value={label}
+          onChange={(e) => setLabel(e.target.value)}
+        />
+      </label>
 
       {mode === 'code' ? (
         <form aria-label="Extension connect with code" onSubmit={(e) => void submitConnectCode(e)} className="pws-form">

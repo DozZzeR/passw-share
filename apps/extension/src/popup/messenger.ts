@@ -61,8 +61,13 @@ export function formatPopupError(error: unknown): string {
   if (error instanceof PopupError) {
     if (error.code === 'HTTPS_REQUIRED') return 'Server URL must use HTTPS (or http://localhost for local dev).';
     if (error.code === 'INVALID_API_URL') return 'Enter a valid server URL (e.g. https://vault.example.com/api).';
+    if (error.code === 'API_PATH_HINT') return 'Server returned a non-API response. Try adding /api to the Server API URL (e.g. http://localhost:8080/api).';
     if (error.code === 'INVALID_SECRET_URL') return 'Enter a valid HTTP(S) URL without embedded credentials.';
     if (error.code === 'INVALID_CONNECT_STRING') return 'Paste a valid connect string starting with passwshare://connect?...';
+    if (error.code === 'INVALID_MASTER_PASSWORD') return 'Incorrect master password.';
+    if (error.code === 'WEAK_MASTER_PASSWORD') return 'Master password must be at least 8 characters.';
+    if (error.code === 'LOCKED') return 'Vault is locked. Unlock with your master password or sign in again.';
+    if (error.code === 'PROFILE_CHANGED') return 'Active server changed. Re-open the menu to fill.';
     if (error.code === 'NETWORK_ERROR') return 'Network error. If pairing with a one-time code, generate a new connect string.';
     if (error.code === 'AUTHENTICATION_FAILED') return 'Invalid credentials, expired code, or session expired.';
     if (error.code === 'FORBIDDEN') return 'You do not have permission for this action.';

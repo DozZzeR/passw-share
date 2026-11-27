@@ -1,9 +1,13 @@
 import type { ChromeStorageArea } from '../shared/chrome.d.ts';
-import type { PublicUser } from '../shared/types.js';
+import type { Id, PublicUser } from '../shared/types.js';
+import { DEFAULT_PROFILE_ID } from './settings-store.js';
 
-const SESSION_KEY = 'passwshare_session';
+const LEGACY_SESSION_KEY = 'passwshare_session';
+const SESSIONS_KEY = 'passwshare_sessions_v2';
+const LAST_ACTIVITY_KEY = 'passwshare_last_activity_at';
 
 export interface StoredSession {
+  profileId: Id;
   apiBaseUrl: string;
   generation: number;
   accessToken: string;
@@ -12,34 +16,91 @@ export interface StoredSession {
 }
 
 export interface SessionStore {
-  get(): Promise<StoredSession | null>;
+  get(profileId: Id): Promise<StoredSession | null>;
+  getAll(): Promise<Record<Id, StoredSession>>;
   set(session: StoredSession): Promise<void>;
-  clear(): Promise<void>;
+  delete(profileId: Id): Promise<void>;
+  clearAll(): Promise<void>;
+  getLastActivityAt(): Promise<number | null>;
+  setLastActivityAt(timestampMs: number): Promise<void>;
 }
 
-function isStoredSession(value: unknown): value is StoredSession {
+function isStoredSession(value: unknown, fallbackProfileId?: Id): value is StoredSession {
   if (typeof value !== 'object' || value === null) return false;
   const candidate = value as Record<string, unknown>;
-  return typeof candidate.apiBaseUrl === 'string' &&
+  const hasProfile = typeof candidate.profileId === 'string' || fallbackProfileId !== undefined;
+  return hasProfile &&
+    typeof candidate.apiBaseUrl === 'string' &&
     typeof candidate.generation === 'number' &&
     typeof candidate.accessToken === 'string' &&
     typeof candidate.refreshToken === 'string' &&
     typeof candidate.user === 'object' && candidate.user !== null;
 }
 
-/** Stores bearer/refresh tokens strictly in RAM-only `chrome.storage.session`. */
+/**
+ * Stores bearer/refresh tokens for all active server profiles strictly in RAM-only `chrome.storage.session`.
+ * Automatically migrates legacy single-server `passwshare_session` into `default` profile on first read.
+ */
 export function createSessionStore(sessionArea: ChromeStorageArea): SessionStore {
+  const loadMap = async (): Promise<Record<Id, StoredSession>> => {
+    const stored = await sessionArea.get([SESSIONS_KEY, LEGACY_SESSION_KEY]);
+    const rawV2 = stored[SESSIONS_KEY];
+    if (typeof rawV2 === 'object' && rawV2 !== null) {
+      const map: Record<Id, StoredSession> = {};
+      for (const [profileId, entry] of Object.entries(rawV2 as Record<string, unknown>)) {
+        if (isStoredSession(entry, profileId)) {
+          map[profileId] = { ...entry, profileId };
+        }
+      }
+      return map;
+    }
+
+    const legacy = stored[LEGACY_SESSION_KEY];
+    if (isStoredSession(legacy, DEFAULT_PROFILE_ID)) {
+      const migrated: Record<Id, StoredSession> = {
+        [DEFAULT_PROFILE_ID]: { ...legacy, profileId: DEFAULT_PROFILE_ID },
+      };
+      await sessionArea.set({ [SESSIONS_KEY]: migrated });
+      await sessionArea.remove(LEGACY_SESSION_KEY);
+      return migrated;
+    }
+
+    return {};
+  };
+
   return {
-    async get(): Promise<StoredSession | null> {
-      const stored = await sessionArea.get(SESSION_KEY);
-      const value = stored[SESSION_KEY];
-      return isStoredSession(value) ? value : null;
+    async get(profileId: Id): Promise<StoredSession | null> {
+      const all = await loadMap();
+      return all[profileId] ?? null;
     },
+
+    getAll: loadMap,
+
     async set(session: StoredSession): Promise<void> {
-      await sessionArea.set({ [SESSION_KEY]: session });
+      const all = await loadMap();
+      all[session.profileId] = session;
+      await sessionArea.set({ [SESSIONS_KEY]: all });
     },
-    async clear(): Promise<void> {
-      await sessionArea.remove(SESSION_KEY);
+
+    async delete(profileId: Id): Promise<void> {
+      const all = await loadMap();
+      if (!(profileId in all)) return;
+      delete all[profileId];
+      await sessionArea.set({ [SESSIONS_KEY]: all });
+    },
+
+    async clearAll(): Promise<void> {
+      await sessionArea.remove([SESSIONS_KEY, LEGACY_SESSION_KEY, LAST_ACTIVITY_KEY]);
+    },
+
+    async getLastActivityAt(): Promise<number | null> {
+      const stored = await sessionArea.get(LAST_ACTIVITY_KEY);
+      const ts = stored[LAST_ACTIVITY_KEY];
+      return typeof ts === 'number' && Number.isFinite(ts) ? ts : null;
+    },
+
+    async setLastActivityAt(timestampMs: number): Promise<void> {
+      await sessionArea.set({ [LAST_ACTIVITY_KEY]: timestampMs });
     },
   };
 }

@@ -30,11 +30,14 @@ function makeTransport(
 
 describe('Extension Popup UI', () => {
   it('validates HTTPS server URL locally before signing in', async () => {
+    let authedUrl: string | null = null;
     const { transport, sent } = makeTransport(async (msg) => {
       switch (msg.type) {
-        case 'GET_STATUS': return { apiBaseUrl: null, user: null };
+        case 'GET_STATUS': return { apiBaseUrl: authedUrl, user: authedUrl ? userProfile : null };
         case 'SET_API_BASE_URL': return { apiBaseUrl: msg.url };
-        case 'LOGIN': return { user: userProfile };
+        case 'LOGIN':
+          authedUrl = msg.url ?? 'https://vault.test/api';
+          return { apiBaseUrl: authedUrl, user: userProfile };
         case 'LIST_PROJECTS': return [{ id: 'p1', workspaceId: 'w1', name: 'Personal', createdBy: 'u1', isPersonal: true }];
         case 'LIST_CATEGORIES': return [];
         case 'LIST_SECRETS': return [];
@@ -162,10 +165,13 @@ describe('Extension Popup UI', () => {
   }, 15_000);
 
   it('connects with a single-use connect string via atomic CONNECT_WITH_CODE', async () => {
+    let authedUrl: string | null = null;
     const { transport, sent } = makeTransport(async (msg) => {
       switch (msg.type) {
-        case 'GET_STATUS': return { apiBaseUrl: null, user: null };
-        case 'CONNECT_WITH_CODE': return { apiBaseUrl: msg.url, user: userProfile };
+        case 'GET_STATUS': return { apiBaseUrl: authedUrl, user: authedUrl ? userProfile : null };
+        case 'CONNECT_WITH_CODE':
+          authedUrl = msg.url;
+          return { apiBaseUrl: msg.url, user: userProfile };
         case 'LIST_PROJECTS': return [];
         default: return null;
       }
@@ -185,5 +191,59 @@ describe('Extension Popup UI', () => {
       url: 'https://vault.test/api',
       code: '0123456789abcdef',
     });
+  }, 15_000);
+
+  it('switches between multiple servers and unlocks encrypted vault with master password', async () => {
+    const corpUser: PublicUser = {
+      id: 'u-corp', email: 'dana@corp.test', name: 'Corp Dana', systemRole: 'user', status: 'active',
+    };
+    let locked = true;
+    let activeId = 'p-home';
+    const buildStatus = () => ({
+      apiBaseUrl: activeId === 'p-home' ? 'https://home.test/api' : 'https://corp.test/api',
+      user: locked ? null : (activeId === 'p-home' ? userProfile : corpUser),
+      profiles: [
+        { id: 'p-home', label: 'Personal', apiBaseUrl: 'https://home.test/api', user: locked ? null : userProfile },
+        { id: 'p-corp', label: 'Corp', apiBaseUrl: 'https://corp.test/api', user: locked ? null : corpUser },
+      ],
+      activeProfileId: activeId,
+      unlockMode: 'master_password',
+      idleLockMinutes: 15,
+      locked,
+      hasEncryptedVault: true,
+    });
+
+    const { transport } = makeTransport(async (msg) => {
+      switch (msg.type) {
+        case 'GET_STATUS': return buildStatus();
+        case 'UNLOCK_VAULT':
+          if (msg.masterPassword !== 'master-1234') throw new PopupError('INVALID_MASTER_PASSWORD');
+          locked = false;
+          return buildStatus();
+        case 'SWITCH_PROFILE':
+          activeId = msg.profileId;
+          return buildStatus();
+        case 'LIST_PROJECTS': return [];
+        default: return null;
+      }
+    });
+
+    const user = userEvent.setup();
+    render(<PopupApp transport={transport} />);
+
+    // Starts locked -> wrong master password shows error, correct password unlocks Personal.
+    await user.type(await screen.findByLabelText('Master password'), 'wrong');
+    await user.click(screen.getByRole('button', { name: 'Unlock' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(/incorrect master password/i);
+
+    const mp = screen.getByLabelText('Master password');
+    await user.clear(mp);
+    await user.type(mp, 'master-1234');
+    await user.click(screen.getByRole('button', { name: 'Unlock' }));
+    expect(await screen.findByText('dana@example.test')).toBeInTheDocument();
+
+    // Switch to Corp server profile -> header switches to Corp user.
+    await user.selectOptions(screen.getByLabelText('Server profile'), 'p-corp');
+    expect(await screen.findByText('dana@corp.test')).toBeInTheDocument();
   }, 15_000);
 });

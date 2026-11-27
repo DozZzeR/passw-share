@@ -7,6 +7,7 @@ import type { ActiveTabInfo, PopupTransport } from './messenger.js';
 
 interface QuickSaveFormProps {
   transport: PopupTransport;
+  profileId?: Id;
   projects: readonly Project[];
   defaultProjectId: Id;
   activeTab: ActiveTabInfo;
@@ -20,7 +21,7 @@ interface QuickSaveFormProps {
  * projects and retry without re-entering the credential.
  */
 export function QuickSaveForm({
-  transport, projects, defaultProjectId, activeTab, onSaved, onCancel,
+  transport, profileId, projects, defaultProjectId, activeTab, onSaved, onCancel,
 }: QuickSaveFormProps) {
   const [projectId, setProjectId] = useState<Id>(defaultProjectId);
   const [title, setTitle] = useState(activeTab.hostname ?? '');
@@ -45,7 +46,11 @@ export function QuickSaveForm({
         ...(username.trim() ? { username: username.trim() } : {}),
         payload: { password },
       };
-      const created = await transport.send<SecretSummary>({ type: 'CREATE_SECRET', input });
+      const created = await transport.send<SecretSummary>({
+        type: 'CREATE_SECRET',
+        input,
+        ...(profileId ? { profileId } : {}),
+      });
       setPassword('');
       onSaved(created);
     } catch (caught) {
