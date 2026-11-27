@@ -21,9 +21,13 @@ export function validateApiBaseUrl(raw: string): string {
   return `${parsed.origin}${pathname}`;
 }
 
-/** Extracts the origin pattern (`https://host/*`) needed for chrome.permissions.request. */
+/**
+ * Extracts the Chrome match pattern (`https://host/*`) needed for `chrome.permissions.request`.
+ * Chrome match patterns forbid explicit port numbers and match all ports on the host automatically.
+ */
 export function originPermissionPattern(apiBaseUrl: string): string {
-  return `${new URL(apiBaseUrl).origin}/*`;
+  const parsed = new URL(apiBaseUrl);
+  return `${parsed.protocol}//${parsed.hostname}/*`;
 }
 
 /**

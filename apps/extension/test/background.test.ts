@@ -7,7 +7,7 @@ import { createSessionStore } from '../src/background/session-store.js';
 import { createSettingsStore } from '../src/background/settings-store.js';
 import type { ChromeStorageArea } from '../src/shared/chrome.d.ts';
 import type { PublicUser } from '../src/shared/types.js';
-import { validateApiBaseUrl } from '../src/shared/url.js';
+import { originPermissionPattern, validateApiBaseUrl } from '../src/shared/url.js';
 
 function memoryStorage(): ChromeStorageArea & { dump(): Record<string, unknown> } {
   const data = new Map<string, unknown>();
@@ -46,6 +46,9 @@ describe('Background Service Worker isolation, refresh mutex & domain binding', 
     expect(() => validateApiBaseUrl('http://vault.example.com/api')).toThrow('HTTPS_REQUIRED');
     expect(validateApiBaseUrl('https://vault.example.com/api/')).toBe('https://vault.example.com/api');
     expect(validateApiBaseUrl('http://localhost:8080/api/')).toBe('http://localhost:8080/api');
+    // Chrome match patterns must omit port numbers so optional_host_permissions accepts localhost:8080.
+    expect(originPermissionPattern('http://localhost:8080/api')).toBe('http://localhost/*');
+    expect(originPermissionPattern('https://vault.example.com:8443/api')).toBe('https://vault.example.com/*');
 
     const local = memoryStorage();
     const session = memoryStorage();
