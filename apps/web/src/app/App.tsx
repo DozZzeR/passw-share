@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { AdminPanel } from '../features/audit';
-import { AuthProvider, AuthScreen, useAuth } from '../features/auth';
+import { AuthProvider, AuthScreen, ConnectClientPanel, useAuth } from '../features/auth';
 import { SharingView } from '../features/sharing';
 import { VaultView } from '../features/vault';
 import { isAdmin } from '../shared/model/types';
@@ -8,7 +8,7 @@ import type { PublicUser } from '../shared/model/types';
 import { Badge } from '../shared/ui/Badge';
 import { Button } from '../shared/ui/Button';
 
-type Tab = 'vault' | 'sharing' | 'admin';
+type Tab = 'vault' | 'sharing' | 'connect' | 'admin';
 
 function Workspace({ user, onLogout }: { user: PublicUser; onLogout: () => void }) {
   const [tab, setTab] = useState<Tab>('vault');
@@ -16,6 +16,7 @@ function Workspace({ user, onLogout }: { user: PublicUser; onLogout: () => void 
   const tabs: { id: Tab; label: string }[] = [
     { id: 'vault', label: 'Vault' },
     { id: 'sharing', label: 'Sharing' },
+    { id: 'connect', label: 'Connect client' },
     ...(admin ? [{ id: 'admin' as const, label: 'Admin' }] : []),
   ];
   const active = tab === 'admin' && !admin ? 'vault' : tab;
@@ -37,6 +38,7 @@ function Workspace({ user, onLogout }: { user: PublicUser; onLogout: () => void 
       <main>
         {active === 'vault' ? <VaultView user={user} /> : null}
         {active === 'sharing' ? <SharingView /> : null}
+        {active === 'connect' ? <ConnectClientPanel /> : null}
         {active === 'admin' && admin ? <AdminPanel user={user} /> : null}
       </main>
     </div>

@@ -21,6 +21,7 @@ export const loginBody = z.object({
   clientType: z.enum(['web', 'extension']).default('web'),
 }).strict();
 export const refreshBody = z.object({ refreshToken: z.string().min(16).max(256) }).strict();
+export const connectCodeExchangeBody = z.object({ code: z.string().min(16).max(256) }).strict();
 export const statusBody = z.object({ status: z.enum(['active', 'disabled']) }).strict();
 
 export const createWorkspaceBody = z.object({ name: text, kind: z.enum(['company', 'client']) }).strict();

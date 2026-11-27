@@ -51,7 +51,7 @@ describe.skipIf(!PG_TEST_URL)('PostgreSQL integration, persistence & concurrency
     // Runs strictly inside the ephemeral test schema; never touches public or audit_logs.
     await pool.query(`
       TRUNCATE TABLE
-        session_tokens, sessions, invitations, access_grants, project_members,
+        connect_codes, session_tokens, sessions, invitations, access_grants, project_members,
         group_members, groups, secrets, categories, projects, workspaces, users
       CASCADE
     `);
@@ -293,6 +293,38 @@ describe.skipIf(!PG_TEST_URL)('PostgreSQL integration, persistence & concurrency
       expect(revealed.json<{ password: string }>().password).toBe('rotate-me-v1-to-v2');
     } finally {
       await v2Server.close();
+    }
+  }, 30_000);
+
+  it('atomically consumes a PostgreSQL connect code across 8 parallel exchanges and creates exactly 1 session', async () => {
+    const env = envFor();
+    const server = await boot();
+    try {
+      const login = await server.app.inject({
+        method: 'POST', url: '/auth/login',
+        payload: { email: env.BOOTSTRAP_ADMIN_EMAIL, password: env.BOOTSTRAP_ADMIN_PASSWORD, clientType: 'web' },
+      });
+      const cookie = cookieFrom(login);
+      const beforeSessions = Number((await pool.query<{ count: string }>('SELECT count(*) FROM sessions')).rows[0]?.count ?? 0);
+
+      const issued = await server.app.inject({
+        method: 'POST', url: '/auth/connect-codes',
+        headers: { cookie, origin: ORIGIN },
+      });
+      expect(issued.statusCode).toBe(201);
+      const { code } = issued.json<{ code: string }>();
+
+      const replies = await Promise.all(
+        Array.from({ length: 8 }, () => server.app.inject({
+          method: 'POST', url: '/auth/connect-codes/exchange', payload: { code },
+        })),
+      );
+      expect(statuses(replies)).toEqual([200, 401, 401, 401, 401, 401, 401, 401]);
+
+      const afterSessions = Number((await pool.query<{ count: string }>('SELECT count(*) FROM sessions')).rows[0]?.count ?? 0);
+      expect(afterSessions).toBe(beforeSessions + 1);
+    } finally {
+      await server.close();
     }
   }, 30_000);
 });

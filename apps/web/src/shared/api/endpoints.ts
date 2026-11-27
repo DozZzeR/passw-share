@@ -1,7 +1,7 @@
 import type {
-  AccessGrant, AuditEvent, Category, CreateSecretInput, GrantRequest, Group, Id, Invitation, MoveSecretInput, Project,
-  ProjectMember, ProjectRole, PublicUser, SecretPayload, SecretSummary, TargetType, UpdateSecretInput, UserStatus,
-  Workspace, WorkspaceKind,
+  AccessGrant, AuditEvent, Category, ConnectCode, CreateSecretInput, GrantRequest, Group, Id, Invitation,
+  MoveSecretInput, Project, ProjectMember, ProjectRole, PublicUser, SecretPayload, SecretSummary, TargetType,
+  UpdateSecretInput, UserStatus, Workspace, WorkspaceKind,
 } from '../model/types';
 import { apiRequest } from './client';
 
@@ -15,6 +15,7 @@ export const authApi = {
   register: (inviteToken: string, name: string, password: string) =>
     apiRequest<{ userId: Id }>('/auth/register', { method: 'POST', body: { inviteToken, name, password } }),
   logout: () => apiRequest<void>('/auth/logout', { method: 'POST' }),
+  createConnectCode: () => apiRequest<ConnectCode>('/auth/connect-codes', { method: 'POST' }),
 };
 
 export const adminApi = {

@@ -4,6 +4,14 @@
  */
 export const API_BASE = '/api';
 
+/** Resolves the public API base URL of the exact server currently serving this Web Admin. */
+export function resolvePublicApiBaseUrl(): string {
+  const origin = typeof window !== 'undefined' && window.location?.origin
+    ? window.location.origin
+    : 'http://localhost';
+  return new URL(API_BASE, origin).href.replace(/\/+$/, '');
+}
+
 export interface ApiIssue {
   path: string;
   code: string;

@@ -50,6 +50,11 @@ export function createMessageRouter(
         case 'LOGIN':
           await clipboard.flushNow();
           return { ok: true, data: { user: await client.login(message.email, message.password) } };
+        case 'CONNECT_WITH_CODE': {
+          const result = await client.connectWithCode(message.url, message.code);
+          await clipboard.flushNow();
+          return { ok: true, data: result };
+        }
         case 'LOGOUT':
           await clipboard.flushNow();
           await client.logout();

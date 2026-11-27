@@ -157,4 +157,17 @@ export const migrations: readonly Migration[] = Object.freeze([
         FOR EACH STATEMENT EXECUTE FUNCTION passwshare_audit_append_only();
     `,
   },
+  {
+    version: '003_connect_codes',
+    sql: `
+      CREATE TABLE IF NOT EXISTS connect_codes (
+        code_hash TEXT PRIMARY KEY,
+        id TEXT NOT NULL UNIQUE,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        expires_at BIGINT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS connect_codes_expires_idx ON connect_codes (expires_at);
+      CREATE INDEX IF NOT EXISTS connect_codes_user_idx ON connect_codes (user_id);
+    `,
+  },
 ]);

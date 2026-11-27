@@ -2,9 +2,10 @@ import { DomainError } from '@passw-share/core';
 import type { Id, ManagedUserStatus, User, VaultService } from '@passw-share/core';
 import type { ApiConfig } from '../config.js';
 import { decoyPasswordHash, hashPassword, hashToken, newId, newToken, verifyPassword } from '../security/auth-crypto.js';
-import { InMemoryInviteStore } from './auth-stores.js';
+import { InMemoryConnectCodeStore, InMemoryInviteStore } from './auth-stores.js';
 import type {
-  ClientType, CredentialKind, InviteRecord, InviteStore, IssuedTokens, SessionInfo, SessionStore,
+  ClientType, ConnectCodeRecord, ConnectCodeStore, CredentialKind, InviteRecord, InviteStore, IssuedTokens,
+  SessionInfo, SessionStore,
 } from './auth-stores.js';
 import type { RateLimiter } from './rate-limiter.js';
 
@@ -34,6 +35,8 @@ function unauthenticated(): never {
 
 export class AuthService {
   readonly #invites: InviteStore;
+  readonly #connectCodes: ConnectCodeStore;
+  readonly #revocationEpochs = new Map<Id, number>();
 
   constructor(
     private readonly vault: VaultService,
@@ -42,8 +45,10 @@ export class AuthService {
     private readonly config: ApiConfig,
     private readonly now: () => number = Date.now,
     invites?: InviteStore,
+    connectCodes?: ConnectCodeStore,
   ) {
     this.#invites = invites ?? new InMemoryInviteStore();
+    this.#connectCodes = connectCodes ?? new InMemoryConnectCodeStore();
   }
 
   async invite(actorId: Id, email: string): Promise<{ inviteToken: string; expiresAt: string }> {
@@ -97,6 +102,76 @@ export class AuthService {
     await this.sessions.revoke(sessionId);
   }
 
+  /** Issues a short-lived single-use connect code for pairing an extension or desktop client. */
+  async createConnectCode(actorId: Id): Promise<{ code: string; expiresAt: string }> {
+    this.limiter.consume(`connect-create:${actorId}`, this.config.loginLimit);
+    const epochBefore = this.#revocationEpochs.get(actorId) ?? 0;
+    const user = await this.vault.getUser(actorId);
+    if (user?.status !== 'active') unauthenticated();
+    const nowMs = this.now();
+    const code = newToken();
+    const digest = hashToken(code);
+    const record: ConnectCodeRecord = {
+      id: newId(),
+      userId: user.id,
+      expiresAt: nowMs + this.config.connectCodeTtlMs,
+    };
+    await this.#connectCodes.save(digest, record, nowMs);
+    // Re-check revocation epoch and live status to block disable -> enable races during issuance.
+    if (
+      (this.#revocationEpochs.get(user.id) ?? 0) !== epochBefore ||
+      (await this.vault.getUser(user.id))?.status !== 'active'
+    ) {
+      await this.#connectCodes.deleteByHash(digest);
+      unauthenticated();
+    }
+    return { code, expiresAt: new Date(record.expiresAt).toISOString() };
+  }
+
+  /** Exchanges a single-use connect code for an extension/client Bearer + refresh token pair. */
+  async exchangeConnectCode(
+    code: string,
+    clientIp: string,
+  ): Promise<{ user: PublicUser; accessToken: string; refreshToken: string }> {
+    this.limiter.consume(`connect:${clientIp}`, this.config.loginLimit);
+    const record = await this.#connectCodes.consume(hashToken(code), this.now());
+    if (!record) {
+      await this.vault.recordAuditEvent({ actorId: null, action: 'auth.login_failed', targetId: 'unknown' });
+      unauthenticated();
+    }
+
+    const epochBefore = this.#revocationEpochs.get(record.userId) ?? 0;
+    const user = await this.vault.getUser(record.userId);
+    if (user?.status !== 'active') {
+      await this.vault.recordAuditEvent({ actorId: null, action: 'auth.login_failed', targetId: record.userId });
+      unauthenticated();
+    }
+
+    const issued = await this.sessions.create(user.id, 'extension');
+    if (!issued.accessToken || !issued.refreshToken) {
+      await this.sessions.revoke(issued.sessionId);
+      throw new DomainError('STORAGE_FAILURE');
+    }
+
+    // Re-check revocation epoch and live status after creating the session to block disable -> enable races.
+    if (
+      (this.#revocationEpochs.get(user.id) ?? 0) !== epochBefore ||
+      (await this.vault.getUser(user.id))?.status !== 'active'
+    ) {
+      await this.sessions.revoke(issued.sessionId);
+      unauthenticated();
+    }
+
+    try {
+      await this.vault.recordAuditEvent({ actorId: user.id, action: 'auth.login', targetId: user.id });
+    } catch (error) {
+      await this.sessions.revoke(issued.sessionId);
+      throw error;
+    }
+
+    return { user: toPublicUser(user), accessToken: issued.accessToken, refreshToken: issued.refreshToken };
+  }
+
   /** Resolves a credential and re-checks the user's live status on every request. */
   async authenticate(token: string, kind: CredentialKind): Promise<AuthContext | null> {
     const session = await this.sessions.authenticate(token, kind);
@@ -115,7 +190,11 @@ export class AuthService {
 
   async setUserStatus(actorId: Id, userId: Id, status: ManagedUserStatus): Promise<PublicUser> {
     const updated = await this.vault.setUserStatus(actorId, userId, status);
-    if (updated.status !== 'active') await this.sessions.revokeUser(userId);
+    if (updated.status !== 'active') {
+      this.#revocationEpochs.set(userId, (this.#revocationEpochs.get(userId) ?? 0) + 1);
+      await this.#connectCodes.revokeUser(userId);
+      await this.sessions.revokeUser(userId);
+    }
     return toPublicUser(updated);
   }
 }

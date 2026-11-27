@@ -12,6 +12,7 @@ export interface ApiConfig {
   accessTokenTtlMs: number;
   refreshTokenTtlMs: number;
   inviteTtlMs: number;
+  connectCodeTtlMs: number;
   loginLimit: RateLimit;
   revealLimit: RateLimit;
 }
@@ -24,6 +25,7 @@ export const defaultConfig: ApiConfig = Object.freeze({
   accessTokenTtlMs: 15 * 60 * 1000,
   refreshTokenTtlMs: 7 * 24 * 60 * 60 * 1000,
   inviteTtlMs: 72 * 60 * 60 * 1000,
+  connectCodeTtlMs: 60 * 1000,
   loginLimit: { max: 10, windowMs: 15 * 60 * 1000 },
   revealLimit: { max: 60, windowMs: 60 * 1000 },
 });

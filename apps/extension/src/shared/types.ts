@@ -65,6 +65,7 @@ export type ExtRequest =
   | { type: 'GET_STATUS' }
   | { type: 'SET_API_BASE_URL'; url: string }
   | { type: 'LOGIN'; email: string; password: string }
+  | { type: 'CONNECT_WITH_CODE'; url: string; code: string }
   | { type: 'LOGOUT' }
   | { type: 'LIST_PROJECTS' }
   | { type: 'LIST_CATEGORIES'; projectId: Id }

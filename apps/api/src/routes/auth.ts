@@ -2,7 +2,7 @@ import type { FastifyInstance, FastifyReply } from 'fastify';
 import type { Services } from '../app.js';
 import { requireAuth } from '../http/auth-plugin.js';
 import { clearedCookie, sessionCookie } from '../http/cookies.js';
-import { inviteBody, loginBody, refreshBody, registerBody } from './schemas.js';
+import { connectCodeExchangeBody, inviteBody, loginBody, refreshBody, registerBody } from './schemas.js';
 
 export function authRoutes(app: FastifyInstance, { auth, config }: Services): void {
   const clearCookie = (reply: FastifyReply) =>
@@ -40,5 +40,15 @@ export function authRoutes(app: FastifyInstance, { auth, config }: Services): vo
     const session = requireAuth(request);
     await auth.logout(session.sessionId);
     return clearCookie(reply).status(204).send();
+  });
+
+  app.post('/auth/connect-codes', async (request, reply) => {
+    const session = requireAuth(request);
+    return reply.status(201).send(await auth.createConnectCode(session.userId));
+  });
+
+  app.post('/auth/connect-codes/exchange', async (request) => {
+    const { code } = connectCodeExchangeBody.parse(request.body);
+    return auth.exchangeConnectCode(code, request.ip);
   });
 }

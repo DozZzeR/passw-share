@@ -4,7 +4,8 @@ import type { Pool, PoolClient } from 'pg';
 import type { ApiConfig } from '../config.js';
 import { hashToken, newId, newToken } from '../security/auth-crypto.js';
 import type {
-  ClientType, CredentialKind, InviteRecord, InviteStore, IssuedTokens, SessionInfo, SessionStore,
+  ClientType, ConnectCodeRecord, ConnectCodeStore, CredentialKind, InviteRecord, InviteStore, IssuedTokens,
+  SessionInfo, SessionStore,
 } from '../services/auth-stores.js';
 import type { PostgresVaultStore } from './postgres-vault-store.js';
 
@@ -194,5 +195,44 @@ export class PostgresSessionStore implements SessionStore {
       [hashToken(token), sessionId, kind, expiresAt],
     );
     return token;
+  }
+}
+
+interface ConnectCodeRow {
+  id: string;
+  user_id: string;
+  expires_at: string;
+}
+
+/**
+ * PostgreSQL single-use short-lived client connect code store.
+ * Stores only SHA-256 digests, prunes expired rows on insert, and consumes atomically via DELETE...RETURNING.
+ */
+export class PostgresConnectCodeStore implements ConnectCodeStore {
+  constructor(private readonly pool: Pool) {}
+
+  async save(codeHash: string, record: ConnectCodeRecord, nowMs: number): Promise<void> {
+    await this.pool.query('DELETE FROM connect_codes WHERE expires_at <= $1', [nowMs]);
+    await this.pool.query(
+      'INSERT INTO connect_codes (code_hash, id, user_id, expires_at) VALUES ($1, $2, $3, $4)',
+      [codeHash, record.id, record.userId, record.expiresAt],
+    );
+  }
+
+  async consume(codeHash: string, nowMs: number): Promise<ConnectCodeRecord | null> {
+    const result = await this.pool.query<ConnectCodeRow>(
+      'DELETE FROM connect_codes WHERE code_hash = $1 AND expires_at > $2 RETURNING id, user_id, expires_at',
+      [codeHash, nowMs],
+    );
+    const row = result.rows[0];
+    return row ? { id: row.id, userId: row.user_id, expiresAt: Number(row.expires_at) } : null;
+  }
+
+  async deleteByHash(codeHash: string): Promise<void> {
+    await this.pool.query('DELETE FROM connect_codes WHERE code_hash = $1', [codeHash]);
+  }
+
+  async revokeUser(userId: Id): Promise<void> {
+    await this.pool.query('DELETE FROM connect_codes WHERE user_id = $1', [userId]);
   }
 }

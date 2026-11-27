@@ -160,4 +160,30 @@ describe('Extension Popup UI', () => {
     await user.click(screen.getByRole('button', { name: 'Save secret' }));
     expect(await screen.findByTestId('ext-secret-s-new')).toBeInTheDocument();
   }, 15_000);
+
+  it('connects with a single-use connect string via atomic CONNECT_WITH_CODE', async () => {
+    const { transport, sent } = makeTransport(async (msg) => {
+      switch (msg.type) {
+        case 'GET_STATUS': return { apiBaseUrl: null, user: null };
+        case 'CONNECT_WITH_CODE': return { apiBaseUrl: msg.url, user: userProfile };
+        case 'LIST_PROJECTS': return [];
+        default: return null;
+      }
+    });
+
+    const user = userEvent.setup();
+    render(<PopupApp transport={transport} />);
+    await user.click(await screen.findByRole('tab', { name: 'Connect code' }));
+
+    const input = screen.getByLabelText('Connect string');
+    await user.type(input, 'passwshare://connect?api=https%3A%2F%2Fvault.test%2Fapi&code=0123456789abcdef');
+    await user.click(screen.getByRole('button', { name: 'Connect' }));
+
+    expect(await screen.findByText('dana@example.test')).toBeInTheDocument();
+    expect(sent).toContainEqual({
+      type: 'CONNECT_WITH_CODE',
+      url: 'https://vault.test/api',
+      code: '0123456789abcdef',
+    });
+  }, 15_000);
 });

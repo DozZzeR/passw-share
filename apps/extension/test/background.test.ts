@@ -7,7 +7,7 @@ import { createSessionStore } from '../src/background/session-store.js';
 import { createSettingsStore } from '../src/background/settings-store.js';
 import type { ChromeStorageArea } from '../src/shared/chrome.d.ts';
 import type { PublicUser } from '../src/shared/types.js';
-import { originPermissionPattern, validateApiBaseUrl } from '../src/shared/url.js';
+import { originPermissionPattern, parseConnectString, validateApiBaseUrl } from '../src/shared/url.js';
 
 function memoryStorage(): ChromeStorageArea & { dump(): Record<string, unknown> } {
   const data = new Map<string, unknown>();
@@ -212,5 +212,71 @@ describe('Background Service Worker isolation, refresh mutex & domain binding', 
     await manager.schedule('pw-3', 45_000);
     await manager.flushNow();
     expect(sendMsg).toHaveBeenLastCalledWith({ type: 'OFFSCREEN_CLEAR_CLIPBOARD', expectedValue: 'pw-3' });
+  });
+
+  it('parses connect strings safely, preserves prior session on failed exchange, and blocks content-script CONNECT_WITH_CODE', async () => {
+    expect(parseConnectString('passwshare://connect?api=https%3A%2F%2Fvault.example.test%2Fapi&code=0123456789abcdef')).toEqual({
+      apiBaseUrl: 'https://vault.example.test/api',
+      code: '0123456789abcdef',
+    });
+    expect(parseConnectString('passwshare://connect?api=http%3A%2F%2Flocalhost%3A8080%2Fapi&code=0123456789abcdef')).toEqual({
+      apiBaseUrl: 'http://localhost:8080/api',
+      code: '0123456789abcdef',
+    });
+    expect(() => parseConnectString('passwshare://connect?api=http%3A%2F%2Fevil.test%2Fapi&code=0123456789abcdef')).toThrow('HTTPS_REQUIRED');
+    expect(() => parseConnectString('passwshare://connect?api=https%3A%2F%2Fvault.test%2Fapi&code=short')).toThrow('INVALID_CONNECT_STRING');
+
+    const local = memoryStorage();
+    const session = memoryStorage();
+    const client = new BackgroundApiClient(createSettingsStore(local), createSessionStore(session));
+    const clipboard = createClipboardManager({
+      runtime: { id: RUNTIME_ID, sendMessage: vi.fn(), onMessage: { addListener: vi.fn() }, getURL: (p) => p },
+    });
+    const router = createMessageRouter(RUNTIME_ID, client, clipboard);
+
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith('/auth/login')) {
+        return jsonResponse({ user: sampleUser, accessToken: 'old-at', refreshToken: 'old-rt' });
+      }
+      if (url === 'https://vault-b.example.test/api/auth/connect-codes/exchange') {
+        const body = JSON.parse(String(init?.body)) as { code: string };
+        if (body.code === 'expired-code-123456') return jsonResponse({ error: 'AUTHENTICATION_FAILED' }, 401);
+        if (body.code === 'malformed-200-12345') return jsonResponse({}, 200);
+        return jsonResponse({ user: sampleUser, accessToken: 'new-at', refreshToken: 'new-rt' });
+      }
+      return jsonResponse({ error: 'NOT_FOUND' }, 404);
+    }));
+
+    const popupSender = { id: RUNTIME_ID, url: 'chrome-extension://ext-runtime-1/popup.html' };
+    const tabSender = { id: RUNTIME_ID, url: 'https://evil.test/', tab: { id: 9, url: 'https://evil.test/' } };
+
+    await router({ type: 'SET_API_BASE_URL', url: 'https://vault-a.example.test/api' }, popupSender);
+    await router({ type: 'LOGIN', email: 'alice@example.test', password: 'pw' }, popupSender);
+
+    // Content script cannot call CONNECT_WITH_CODE.
+    expect(await router({
+      type: 'CONNECT_WITH_CODE', url: 'https://vault-b.example.test/api', code: 'valid-code-12345678',
+    }, tabSender)).toEqual({ ok: false, error: 'FORBIDDEN' });
+
+    // Failed connect-code exchange (401 or malformed 200 {}) must preserve the previous valid session on vault-a.
+    const failed = await router({
+      type: 'CONNECT_WITH_CODE', url: 'https://vault-b.example.test/api', code: 'expired-code-123456',
+    }, popupSender);
+    expect(failed).toEqual({ ok: false, error: 'AUTHENTICATION_FAILED', status: 401 });
+    expect(await client.getStatus()).toEqual({ apiBaseUrl: 'https://vault-a.example.test/api', user: sampleUser });
+
+    const malformed = await router({
+      type: 'CONNECT_WITH_CODE', url: 'https://vault-b.example.test/api', code: 'malformed-200-12345',
+    }, popupSender);
+    expect(malformed).toEqual({ ok: false, error: 'INTERNAL_ERROR', status: 200 });
+    expect(await client.getStatus()).toEqual({ apiBaseUrl: 'https://vault-a.example.test/api', user: sampleUser });
+
+    // Successful exchange atomically switches server URL and stores new tokens in session storage.
+    const ok = await router({
+      type: 'CONNECT_WITH_CODE', url: 'https://vault-b.example.test/api', code: 'valid-code-12345678',
+    }, popupSender);
+    expect(ok).toEqual({ ok: true, data: { apiBaseUrl: 'https://vault-b.example.test/api', user: sampleUser } });
+    expect(await client.getStatus()).toEqual({ apiBaseUrl: 'https://vault-b.example.test/api', user: sampleUser });
   });
 });

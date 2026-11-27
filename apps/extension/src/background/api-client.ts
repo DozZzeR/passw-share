@@ -1,6 +1,7 @@
 import type {
   Category, CreateSecretInput, Id, Project, PublicUser, SecretPayload, SecretSummary,
 } from '../shared/types.js';
+import { validateApiBaseUrl } from '../shared/url.js';
 import type { SessionStore, StoredSession } from './session-store.js';
 import type { SettingsStore } from './settings-store.js';
 
@@ -58,6 +59,34 @@ function buildUrl(baseUrl: string, path: string, query?: Record<string, string |
   return `${baseUrl}${path}${qs ? `?${qs}` : ''}`;
 }
 
+function isNonEmptyString(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0;
+}
+
+function parseAuthPayload(data: unknown, status: number): { user: PublicUser; accessToken: string; refreshToken: string } {
+  if (typeof data !== 'object' || data === null) throw new ExtensionApiError('INTERNAL_ERROR', status);
+  const obj = data as Record<string, unknown>;
+  const user = obj.user as Record<string, unknown> | null | undefined;
+  if (
+    !isNonEmptyString(obj.accessToken) ||
+    !isNonEmptyString(obj.refreshToken) ||
+    typeof user !== 'object' ||
+    user === null ||
+    !isNonEmptyString(user.id) ||
+    !isNonEmptyString(user.email) ||
+    !isNonEmptyString(user.name) ||
+    !isNonEmptyString(user.systemRole) ||
+    !isNonEmptyString(user.status)
+  ) {
+    throw new ExtensionApiError('INTERNAL_ERROR', status);
+  }
+  return {
+    user: user as unknown as PublicUser,
+    accessToken: obj.accessToken,
+    refreshToken: obj.refreshToken,
+  };
+}
+
 /**
  * The ONLY module in `apps/extension/src` allowed to call `fetch(...)`.
  * Binds sessions to `(apiBaseUrl, generation)` and coordinates single-flight + late-401 refresh
@@ -66,11 +95,19 @@ function buildUrl(baseUrl: string, path: string, query?: Record<string, string |
 export class BackgroundApiClient {
   #generation = 0;
   #refreshing: { apiBaseUrl: string; generation: number; promise: Promise<StoredSession | null> } | null = null;
+  #writeChain: Promise<void> = Promise.resolve();
 
   constructor(
     private readonly settings: SettingsStore,
     private readonly sessions: SessionStore,
   ) {}
+
+  /** Serializes storage state transitions so concurrent login/connect/logout/setUrl never interleave. */
+  #serializeWrite<T>(task: () => Promise<T>): Promise<T> {
+    const next = this.#writeChain.then(task, task);
+    this.#writeChain = next.then(() => undefined, () => undefined);
+    return next;
+  }
 
   async getStatus(): Promise<{ apiBaseUrl: string | null; user: PublicUser | null }> {
     const apiBaseUrl = await this.settings.getApiBaseUrl();
@@ -82,22 +119,27 @@ export class BackgroundApiClient {
   }
 
   /** Updates the API URL and invalidates any previous session so old tokens are never sent to a new host. */
-  async setApiBaseUrl(rawUrl: string): Promise<string> {
-    const previous = await this.settings.getApiBaseUrl();
-    const normalized = await this.settings.setApiBaseUrl(rawUrl);
-    if (previous !== normalized) {
-      this.#generation += 1;
-      this.#refreshing = null;
-      await this.sessions.clear();
-    }
-    return normalized;
+  setApiBaseUrl(rawUrl: string): Promise<string> {
+    return this.#serializeWrite(async () => {
+      const previous = await this.settings.getApiBaseUrl();
+      const normalized = await this.settings.setApiBaseUrl(rawUrl);
+      if (previous !== normalized) {
+        this.#generation += 1;
+        this.#refreshing = null;
+        await this.sessions.clear();
+      }
+      return normalized;
+    });
   }
 
   async login(email: string, password: string): Promise<PublicUser> {
     const baseUrl = await this.#requireBaseUrl();
-    const generation = ++this.#generation;
-    this.#refreshing = null;
-    await this.sessions.clear();
+    const generation = await this.#serializeWrite(async () => {
+      const next = ++this.#generation;
+      this.#refreshing = null;
+      await this.sessions.clear();
+      return next;
+    });
 
     const response = await this.#rawFetch(buildUrl(baseUrl, '/auth/login'), {
       method: 'POST',
@@ -107,24 +149,70 @@ export class BackgroundApiClient {
     const data = await readJson(response);
     if (!response.ok) throw toError(response, data);
 
-    const parsed = data as { user: PublicUser; accessToken: string; refreshToken: string };
-    if (generation !== this.#generation) throw new ExtensionApiError('SESSION_SUPERSEDED', 401);
-    await this.sessions.set({
-      apiBaseUrl: baseUrl,
-      generation,
-      accessToken: parsed.accessToken,
-      refreshToken: parsed.refreshToken,
-      user: parsed.user,
+    const parsed = parseAuthPayload(data, response.status);
+    return this.#serializeWrite(async () => {
+      if (generation !== this.#generation) throw new ExtensionApiError('SESSION_SUPERSEDED', 401);
+      await this.sessions.set({
+        apiBaseUrl: baseUrl,
+        generation,
+        accessToken: parsed.accessToken,
+        refreshToken: parsed.refreshToken,
+        user: parsed.user,
+      });
+      return parsed.user;
     });
-    return parsed.user;
+  }
+
+  /**
+   * Atomically exchanges a single-use connect code against `rawUrl` without clearing
+   * an existing session if the code is invalid/expired, the payload is malformed, or network fails.
+   */
+  async connectWithCode(rawUrl: string, code: string): Promise<{ apiBaseUrl: string; user: PublicUser }> {
+    const apiBaseUrl = validateApiBaseUrl(rawUrl);
+    const startGeneration = this.#generation;
+
+    const response = await this.#rawFetch(buildUrl(apiBaseUrl, '/auth/connect-codes/exchange'), {
+      method: 'POST',
+      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code }),
+    });
+    const data = await readJson(response);
+    if (!response.ok) throw toError(response, data);
+
+    const parsed = parseAuthPayload(data, response.status);
+    return this.#serializeWrite(async () => {
+      if (startGeneration !== this.#generation) throw new ExtensionApiError('SESSION_SUPERSEDED', 401);
+      const previousSession = await this.sessions.get();
+      const generation = this.#generation + 1;
+      await this.sessions.set({
+        apiBaseUrl,
+        generation,
+        accessToken: parsed.accessToken,
+        refreshToken: parsed.refreshToken,
+        user: parsed.user,
+      });
+      try {
+        await this.settings.setApiBaseUrl(apiBaseUrl);
+      } catch (error) {
+        if (previousSession) await this.sessions.set(previousSession).catch(() => undefined);
+        else await this.sessions.clear().catch(() => undefined);
+        throw error;
+      }
+      this.#generation = generation;
+      this.#refreshing = null;
+      return { apiBaseUrl, user: parsed.user };
+    });
   }
 
   async logout(): Promise<void> {
-    const baseUrl = await this.settings.getApiBaseUrl();
-    const session = await this.sessions.get();
-    this.#generation += 1;
-    this.#refreshing = null;
-    await this.sessions.clear();
+    const { baseUrl, session } = await this.#serializeWrite(async () => {
+      const currentBase = await this.settings.getApiBaseUrl();
+      const currentSession = await this.sessions.get();
+      this.#generation += 1;
+      this.#refreshing = null;
+      await this.sessions.clear();
+      return { baseUrl: currentBase, session: currentSession };
+    });
     if (baseUrl && session && session.apiBaseUrl === baseUrl) {
       await this.#rawFetch(buildUrl(baseUrl, '/auth/logout'), {
         method: 'POST',
@@ -220,19 +308,24 @@ export class BackgroundApiClient {
           body: JSON.stringify({ refreshToken: failedSession.refreshToken }),
         });
         const data = await readJson(response);
-        if (failedSession.generation !== this.#generation) return null;
-        if (!response.ok) {
-          await this.sessions.clear();
-          return null;
-        }
-        const tokens = data as { accessToken: string; refreshToken: string };
-        const updated: StoredSession = {
-          ...failedSession,
-          accessToken: tokens.accessToken,
-          refreshToken: tokens.refreshToken,
-        };
-        await this.sessions.set(updated);
-        return updated;
+        return await this.#serializeWrite(async () => {
+          if (failedSession.generation !== this.#generation) return null;
+          if (!response.ok) {
+            await this.sessions.clear();
+            return null;
+          }
+          const tokens = typeof data === 'object' && data !== null ? (data as Record<string, unknown>) : null;
+          if (!tokens || !isNonEmptyString(tokens.accessToken) || !isNonEmptyString(tokens.refreshToken)) {
+            return null;
+          }
+          const updated: StoredSession = {
+            ...failedSession,
+            accessToken: tokens.accessToken,
+            refreshToken: tokens.refreshToken,
+          };
+          await this.sessions.set(updated);
+          return updated;
+        });
       } catch {
         return null;
       } finally {

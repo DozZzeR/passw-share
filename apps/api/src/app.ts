@@ -18,7 +18,7 @@ import { workspaceRoutes } from './routes/workspaces.js';
 import { AuditService } from './services/audit-service.js';
 import type { AuditReader } from './services/audit-service.js';
 import { AuthService } from './services/auth-service.js';
-import type { InviteStore, SessionStore } from './services/auth-stores.js';
+import type { ConnectCodeStore, InviteStore, SessionStore } from './services/auth-stores.js';
 import { RateLimiter } from './services/rate-limiter.js';
 import { SessionService } from './services/session-service.js';
 
@@ -27,6 +27,7 @@ export interface AppDeps {
   crypto: VaultCrypto;
   sessions?: SessionStore;
   invites?: InviteStore;
+  connectCodes?: ConnectCodeStore;
   healthCheck?: () => Promise<void>;
   config?: Partial<ApiConfig>;
   now?: () => number;
@@ -45,7 +46,7 @@ export interface Services {
 
 export type { ApiConfig } from './config.js';
 export type { AuditReader } from './services/audit-service.js';
-export type { InviteStore, SessionStore } from './services/auth-stores.js';
+export type { ConnectCodeStore, InviteStore, SessionStore } from './services/auth-stores.js';
 
 /** Builds a fully wired app without listening; callers decide whether to `listen()` or `inject()`. */
 export function buildApp(deps: AppDeps): FastifyInstance {
@@ -56,7 +57,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   const sessions = deps.sessions ?? new SessionService(config, now);
   const services: Services = {
     config, vault, limiter,
-    auth: new AuthService(vault, sessions, limiter, config, now, deps.invites),
+    auth: new AuthService(vault, sessions, limiter, config, now, deps.invites, deps.connectCodes),
     audit: new AuditService(vault, deps.store),
   };
 

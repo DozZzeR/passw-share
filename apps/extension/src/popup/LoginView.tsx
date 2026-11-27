@@ -1,8 +1,8 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 import type { PublicUser } from '../shared/types.js';
-import { validateApiBaseUrl } from '../shared/url.js';
-import { formatPopupError } from './messenger.js';
+import { parseConnectString, validateApiBaseUrl } from '../shared/url.js';
+import { formatPopupError, PopupError } from './messenger.js';
 import type { PopupTransport } from './messenger.js';
 
 interface LoginViewProps {
@@ -12,13 +12,15 @@ interface LoginViewProps {
 }
 
 export function LoginView({ transport, initialApiBaseUrl, onAuthenticated }: LoginViewProps) {
+  const [mode, setMode] = useState<'password' | 'code'>('password');
   const [serverUrl, setServerUrl] = useState(initialApiBaseUrl ?? '');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
+  const [connectString, setConnectString] = useState('');
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const submit = async (event: FormEvent) => {
+  const submitPassword = async (event: FormEvent) => {
     event.preventDefault();
     setError(null);
     setPending(true);
@@ -34,42 +36,110 @@ export function LoginView({ transport, initialApiBaseUrl, onAuthenticated }: Log
       setPassword('');
       onAuthenticated(saved.apiBaseUrl, res.user);
     } catch (caught) {
-      setError(formatPopupError(caught));
+      setError(formatPopupError(caught instanceof Error && /^[A-Z_]+$/.test(caught.message) ? new PopupError(caught.message) : caught));
+    } finally {
+      setPending(false);
+    }
+  };
+
+  const submitConnectCode = async (event: FormEvent) => {
+    event.preventDefault();
+    setError(null);
+    setPending(true);
+    try {
+      const { apiBaseUrl, code } = parseConnectString(connectString);
+      const granted = await transport.requestHostPermission(apiBaseUrl);
+      if (!granted) {
+        setError('Host permission for the configured server was declined.');
+        return;
+      }
+      const res = await transport.send<{ apiBaseUrl: string; user: PublicUser }>({
+        type: 'CONNECT_WITH_CODE',
+        url: apiBaseUrl,
+        code,
+      });
+      setConnectString('');
+      onAuthenticated(res.apiBaseUrl, res.user);
+    } catch (caught) {
+      setError(formatPopupError(caught instanceof Error && /^[A-Z_]+$/.test(caught.message) ? new PopupError(caught.message) : caught));
     } finally {
       setPending(false);
     }
   };
 
   return (
-    <form aria-label="Extension sign in" onSubmit={(e) => void submit(e)} className="pws-form">
+    <div className="pws-form">
+      <div className="pws-row" role="tablist" aria-label="Sign in mode">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={mode === 'password'}
+          className={mode === 'password' ? 'pws-btn pws-btn--primary' : 'pws-btn'}
+          onClick={() => { setMode('password'); setError(null); }}
+        >
+          Password
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={mode === 'code'}
+          className={mode === 'code' ? 'pws-btn pws-btn--primary' : 'pws-btn'}
+          onClick={() => { setMode('code'); setError(null); }}
+        >
+          Connect code
+        </button>
+      </div>
+
       {error ? <p role="alert" className="pws-alert">{error}</p> : null}
-      <label className="pws-field">
-        <span>Server API URL</span>
-        <input
-          type="url"
-          required
-          placeholder="https://vault.example.com/api"
-          value={serverUrl}
-          onChange={(e) => setServerUrl(e.target.value)}
-        />
-      </label>
-      <label className="pws-field">
-        <span>Email</span>
-        <input type="email" required autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} />
-      </label>
-      <label className="pws-field">
-        <span>Password</span>
-        <input
-          type="password"
-          required
-          autoComplete="current-password"
-          value={password}
-          onChange={(e) => setPassword(e.target.value)}
-        />
-      </label>
-      <button type="submit" disabled={pending} className="pws-btn pws-btn--primary">
-        {pending ? 'Signing in…' : 'Sign in'}
-      </button>
-    </form>
+
+      {mode === 'code' ? (
+        <form aria-label="Extension connect with code" onSubmit={(e) => void submitConnectCode(e)} className="pws-form">
+          <label className="pws-field">
+            <span>Connect string</span>
+            <input
+              type="text"
+              required
+              autoComplete="off"
+              placeholder="passwshare://connect?api=https://vault.example.com/api&code=..."
+              value={connectString}
+              onChange={(e) => setConnectString(e.target.value)}
+            />
+          </label>
+          <button type="submit" disabled={pending} className="pws-btn pws-btn--primary">
+            {pending ? 'Connecting…' : 'Connect'}
+          </button>
+        </form>
+      ) : (
+        <form aria-label="Extension sign in" onSubmit={(e) => void submitPassword(e)} className="pws-form">
+          <label className="pws-field">
+            <span>Server API URL</span>
+            <input
+              type="url"
+              required
+              placeholder="https://vault.example.com/api"
+              value={serverUrl}
+              onChange={(e) => setServerUrl(e.target.value)}
+            />
+          </label>
+          <label className="pws-field">
+            <span>Email</span>
+            <input type="email" required autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} />
+          </label>
+          <label className="pws-field">
+            <span>Password</span>
+            <input
+              type="password"
+              required
+              autoComplete="current-password"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+            />
+          </label>
+          <button type="submit" disabled={pending} className="pws-btn pws-btn--primary">
+            {pending ? 'Signing in…' : 'Sign in'}
+          </button>
+        </form>
+      )}
+    </div>
   );
 }

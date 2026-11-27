@@ -23,6 +23,11 @@ export interface PublicUser {
   status: UserStatus;
 }
 
+export interface ConnectCode {
+  code: string;
+  expiresAt: string;
+}
+
 export interface Workspace {
   id: Id;
   kind: WorkspaceKind;

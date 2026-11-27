@@ -67,3 +67,46 @@ export class InMemoryInviteStore implements InviteStore {
     }
   }
 }
+
+export interface ConnectCodeRecord {
+  id: Id;
+  userId: Id;
+  expiresAt: number;
+}
+
+export interface ConnectCodeStore {
+  save(codeHash: string, record: ConnectCodeRecord, nowMs: number): Promise<void>;
+  /** Atomically consumes a single-use connect code strictly when expiresAt > nowMs. */
+  consume(codeHash: string, nowMs: number): Promise<ConnectCodeRecord | null>;
+  deleteByHash(codeHash: string): Promise<void>;
+  revokeUser(userId: Id): Promise<void>;
+}
+
+/** In-memory single-use connect code store; check-and-delete runs synchronously before any await. */
+export class InMemoryConnectCodeStore implements ConnectCodeStore {
+  readonly #codes = new Map<string, ConnectCodeRecord>();
+
+  async save(codeHash: string, record: ConnectCodeRecord, nowMs: number): Promise<void> {
+    for (const [hash, existing] of this.#codes) {
+      if (existing.expiresAt <= nowMs) this.#codes.delete(hash);
+    }
+    this.#codes.set(codeHash, record);
+  }
+
+  async consume(codeHash: string, nowMs: number): Promise<ConnectCodeRecord | null> {
+    const record = this.#codes.get(codeHash);
+    this.#codes.delete(codeHash);
+    if (!record || record.expiresAt <= nowMs) return null;
+    return record;
+  }
+
+  async deleteByHash(codeHash: string): Promise<void> {
+    this.#codes.delete(codeHash);
+  }
+
+  async revokeUser(userId: Id): Promise<void> {
+    for (const [hash, record] of this.#codes) {
+      if (record.userId === userId) this.#codes.delete(hash);
+    }
+  }
+}

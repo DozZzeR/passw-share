@@ -62,7 +62,9 @@ export function formatPopupError(error: unknown): string {
     if (error.code === 'HTTPS_REQUIRED') return 'Server URL must use HTTPS (or http://localhost for local dev).';
     if (error.code === 'INVALID_API_URL') return 'Enter a valid server URL (e.g. https://vault.example.com/api).';
     if (error.code === 'INVALID_SECRET_URL') return 'Enter a valid HTTP(S) URL without embedded credentials.';
-    if (error.code === 'AUTHENTICATION_FAILED') return 'Invalid credentials or session expired.';
+    if (error.code === 'INVALID_CONNECT_STRING') return 'Paste a valid connect string starting with passwshare://connect?...';
+    if (error.code === 'NETWORK_ERROR') return 'Network error. If pairing with a one-time code, generate a new connect string.';
+    if (error.code === 'AUTHENTICATION_FAILED') return 'Invalid credentials, expired code, or session expired.';
     if (error.code === 'FORBIDDEN') return 'You do not have permission for this action.';
     if (error.code === 'RATE_LIMITED') {
       return error.retryAfterSeconds

@@ -5,7 +5,7 @@ import { Pool } from 'pg';
 import { buildApp } from './app.js';
 import { resolveConfig } from './config.js';
 import { runMigrations } from './db/migrate.js';
-import { PostgresInviteStore, PostgresSessionStore } from './db/postgres-auth-stores.js';
+import { PostgresConnectCodeStore, PostgresInviteStore, PostgresSessionStore } from './db/postgres-auth-stores.js';
 import { PostgresVaultStore } from './db/postgres-vault-store.js';
 import { parseServerEnv, toFastifyTrustProxy } from './env.js';
 import { hashPassword } from './security/auth-crypto.js';
@@ -36,6 +36,7 @@ export async function startServer(options: StartServerOptions = {}): Promise<Run
     const config = resolveConfig(settings.apiConfig);
     const sessions = new PostgresSessionStore(pool, config);
     const invites = new PostgresInviteStore(pool, store);
+    const connectCodes = new PostgresConnectCodeStore(pool);
 
     if (settings.bootstrapAdmin) {
       const vault = new VaultService(store, crypto);
@@ -52,7 +53,7 @@ export async function startServer(options: StartServerOptions = {}): Promise<Run
     }
 
     app = buildApp({
-      store, crypto, sessions, invites, config: settings.apiConfig,
+      store, crypto, sessions, invites, connectCodes, config: settings.apiConfig,
       healthCheck: () => store.ping(),
       logger: options.logger ?? true,
       trustProxy: toFastifyTrustProxy(settings.trustProxy),
