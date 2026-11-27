@@ -53,6 +53,8 @@ services:
     build:
       context: ..
       dockerfile: docker/Dockerfile.web
+      args:
+        VITE_EXTENSION_STORE_URL: ${EXTENSION_STORE_URL:-}
     restart: unless-stopped
     depends_on:
       api:

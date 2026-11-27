@@ -23,6 +23,8 @@ describe('Connect client panel', () => {
 
     const expectedApi = `${window.location.origin}/api`;
     expect(screen.getByTestId('connect-api-url')).toHaveTextContent(expectedApi);
+    const downloadLink = screen.getByRole('link', { name: 'Download Chrome extension (.zip)' });
+    expect(downloadLink).toHaveAttribute('href', '/downloads/passwshare-extension.zip');
 
     await user.click(screen.getByRole('button', { name: 'Generate 60s connect string' }));
     const connectEl = await screen.findByTestId('connect-string');

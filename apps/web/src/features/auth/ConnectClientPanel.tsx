@@ -9,6 +9,19 @@ interface ActiveConnectString {
   expiresAt: string;
 }
 
+const EXTENSION_DOWNLOAD_PATH = '/downloads/passwshare-extension.zip';
+
+function resolveExtensionStoreUrl(): string | null {
+  const raw = (import.meta.env?.VITE_EXTENSION_STORE_URL as string | undefined)?.trim();
+  if (!raw) return null;
+  try {
+    const parsed = new URL(raw);
+    return parsed.protocol === 'https:' ? parsed.href : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Self-service pairing panel: shows the exact Server API URL for manual setup and
  * generates a single-use short-lived connect string (`passwshare://connect?api=...&code=...`)
@@ -16,6 +29,7 @@ interface ActiveConnectString {
  */
 export function ConnectClientPanel() {
   const apiBaseUrl = resolvePublicApiBaseUrl();
+  const storeUrl = resolveExtensionStoreUrl();
   const [issued, setIssued] = useState<ActiveConnectString | null>(null);
   const [pending, setPending] = useState(false);
   const [copiedTarget, setCopiedTarget] = useState<'url' | 'connect' | null>(null);
@@ -74,10 +88,36 @@ export function ConnectClientPanel() {
   return (
     <section aria-label="Connect client" className="pws-card">
       <h2>Connect Chrome extension or desktop client</h2>
-      <p>
-        Load the PasswShare Chrome extension (<code>apps/extension/dist</code> via <code>chrome://extensions</code>)
-        and either paste the one-time connect string below or configure the server URL manually.
-      </p>
+
+      <div style={{ marginBottom: '12px' }}>
+        {storeUrl ? (
+          <>
+            <p>Install the PasswShare Chrome extension in one click from the Chrome Web Store:</p>
+            <a
+              href={storeUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="pws-btn pws-btn--primary"
+            >
+              Install from Chrome Web Store
+            </a>
+          </>
+        ) : (
+          <>
+            <p>
+              Download the extension bundle from this server, unzip it, open <code>chrome://extensions</code>{' '}
+              with <strong>Developer mode</strong> enabled, and click <strong>Load unpacked</strong>:
+            </p>
+            <a
+              href={EXTENSION_DOWNLOAD_PATH}
+              download="passwshare-extension.zip"
+              className="pws-btn pws-btn--primary"
+            >
+              Download Chrome extension (.zip)
+            </a>
+          </>
+        )}
+      </div>
 
       <div>
         <strong>Server API URL:</strong>{' '}

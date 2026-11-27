@@ -1,6 +1,9 @@
 FROM node:22-alpine AS builder
 WORKDIR /app
 
+ARG VITE_EXTENSION_STORE_URL=""
+ENV VITE_EXTENSION_STORE_URL=$VITE_EXTENSION_STORE_URL
+
 COPY package.json package-lock.json ./
 COPY packages/core/package.json ./packages/core/package.json
 COPY apps/api/package.json ./apps/api/package.json
@@ -9,8 +12,13 @@ COPY apps/web/package.json ./apps/web/package.json
 RUN npm ci --ignore-scripts
 
 COPY apps/web ./apps/web
+COPY apps/extension ./apps/extension
 
-RUN npx vite build apps/web
+RUN npx vite build apps/web \
+  && node apps/extension/scripts/build.mjs \
+  && apk add --no-cache zip \
+  && mkdir -p /app/apps/web/dist/app/downloads \
+  && (cd /app/apps/extension/dist && zip -r /app/apps/web/dist/app/downloads/passwshare-extension.zip .)
 
 FROM caddy:2-alpine AS runtime
 
