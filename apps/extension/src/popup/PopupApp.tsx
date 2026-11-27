@@ -47,6 +47,7 @@ export function PopupApp({ transport }: PopupAppProps = {}) {
   const [status, setStatus] = useState<SessionStatus>(emptyStatus);
   const [activeTab, setActiveTab] = useState<ActiveTabInfo>({});
   const [addingServer, setAddingServer] = useState(false);
+  const [confirmRemoveId, setConfirmRemoveId] = useState<Id | null>(null);
   const [showSecurity, setShowSecurity] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -89,8 +90,22 @@ export function PopupApp({ transport }: PopupAppProps = {}) {
   const switchProfile = async (profileId: Id) => {
     setError(null);
     setAddingServer(false);
+    setConfirmRemoveId(null);
     try {
       const next = await client.send<Partial<SessionStatus>>({ type: 'SWITCH_PROFILE', profileId });
+      setStatus(normalizeStatus(next));
+    } catch (caught) {
+      setError(formatPopupError(caught));
+    }
+  };
+
+  const removeProfile = async (profileId: Id) => {
+    setError(null);
+    setAddingServer(false);
+    setShowSecurity(false);
+    setConfirmRemoveId(null);
+    try {
+      const next = await client.send<Partial<SessionStatus>>({ type: 'REMOVE_PROFILE', profileId });
       setStatus(normalizeStatus(next));
     } catch (caught) {
       setError(formatPopupError(caught));
@@ -145,25 +160,53 @@ export function PopupApp({ transport }: PopupAppProps = {}) {
       </header>
 
       {!status.locked && status.profiles.length > 0 ? (
-        <div className="pws-row" style={{ marginBottom: '8px' }}>
-          <select
-            aria-label="Server profile"
-            value={status.activeProfileId ?? ''}
-            onChange={(e) => void switchProfile(e.target.value)}
-          >
-            {status.profiles.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.label}{p.user ? '' : ' (signed out)'}
-              </option>
-            ))}
-          </select>
-          <button
-            type="button"
-            className="pws-btn"
-            onClick={() => { setAddingServer(true); setShowSecurity(false); }}
-          >
-            + Server
-          </button>
+        <div style={{ marginBottom: '8px' }}>
+          <div className="pws-row">
+            <select
+              aria-label="Server profile"
+              value={status.activeProfileId ?? ''}
+              onChange={(e) => void switchProfile(e.target.value)}
+            >
+              {status.profiles.map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.label}{p.user ? '' : ' (signed out)'}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              className="pws-btn"
+              onClick={() => { setAddingServer(true); setShowSecurity(false); setConfirmRemoveId(null); }}
+            >
+              + Server
+            </button>
+            {activeProfile ? (
+              <button
+                type="button"
+                className="pws-btn"
+                aria-label="Remove server"
+                title={`Remove ${activeProfile.label}`}
+                onClick={() => setConfirmRemoveId((curr) => (curr === activeProfile.id ? null : activeProfile.id))}
+              >
+                🗑
+              </button>
+            ) : null}
+          </div>
+          {confirmRemoveId && activeProfile && confirmRemoveId === activeProfile.id ? (
+            <div className="pws-row" role="alert" style={{ marginTop: '6px' }}>
+              <span className="pws-meta">Remove &ldquo;{activeProfile.label}&rdquo;?</span>
+              <button
+                type="button"
+                className="pws-btn pws-btn--primary"
+                onClick={() => void removeProfile(activeProfile.id)}
+              >
+                Remove
+              </button>
+              <button type="button" className="pws-btn" onClick={() => setConfirmRemoveId(null)}>
+                Cancel
+              </button>
+            </div>
+          ) : null}
         </div>
       ) : null}
 

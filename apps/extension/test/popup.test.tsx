@@ -199,19 +199,23 @@ describe('Extension Popup UI', () => {
     };
     let locked = true;
     let activeId = 'p-home';
-    const buildStatus = () => ({
-      apiBaseUrl: activeId === 'p-home' ? 'https://home.test/api' : 'https://corp.test/api',
-      user: locked ? null : (activeId === 'p-home' ? userProfile : corpUser),
-      profiles: [
-        { id: 'p-home', label: 'Personal', apiBaseUrl: 'https://home.test/api', user: locked ? null : userProfile },
-        { id: 'p-corp', label: 'Corp', apiBaseUrl: 'https://corp.test/api', user: locked ? null : corpUser },
-      ],
-      activeProfileId: activeId,
-      unlockMode: 'master_password',
-      idleLockMinutes: 15,
-      locked,
-      hasEncryptedVault: true,
-    });
+    let profiles = [
+      { id: 'p-home', label: 'Personal', apiBaseUrl: 'https://home.test/api', user: userProfile },
+      { id: 'p-corp', label: 'Corp', apiBaseUrl: 'https://corp.test/api', user: corpUser },
+    ];
+    const buildStatus = () => {
+      const current = profiles.find((p) => p.id === activeId) ?? profiles[0] ?? null;
+      return {
+        apiBaseUrl: current?.apiBaseUrl ?? null,
+        user: locked ? null : (current?.user ?? null),
+        profiles: profiles.map((p) => ({ ...p, user: locked ? null : p.user })),
+        activeProfileId: current?.id ?? null,
+        unlockMode: 'master_password',
+        idleLockMinutes: 15,
+        locked,
+        hasEncryptedVault: true,
+      };
+    };
 
     const { transport } = makeTransport(async (msg) => {
       switch (msg.type) {
@@ -222,6 +226,10 @@ describe('Extension Popup UI', () => {
           return buildStatus();
         case 'SWITCH_PROFILE':
           activeId = msg.profileId;
+          return buildStatus();
+        case 'REMOVE_PROFILE':
+          profiles = profiles.filter((p) => p.id !== msg.profileId);
+          activeId = profiles[0]?.id ?? '';
           return buildStatus();
         case 'LIST_PROJECTS': return [];
         default: return null;
@@ -245,5 +253,11 @@ describe('Extension Popup UI', () => {
     // Switch to Corp server profile -> header switches to Corp user.
     await user.selectOptions(screen.getByLabelText('Server profile'), 'p-corp');
     expect(await screen.findByText('dana@corp.test')).toBeInTheDocument();
+
+    // Remove Corp server profile via trash button + confirmation -> falls back to Personal.
+    await user.click(screen.getByRole('button', { name: 'Remove server' }));
+    await user.click(screen.getByRole('button', { name: 'Remove' }));
+    expect(await screen.findByText('dana@example.test')).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: /Corp/i })).not.toBeInTheDocument();
   }, 15_000);
 });
