@@ -14,10 +14,11 @@ export interface IssuedTokens {
 export interface SessionInfo {
   sessionId: Id;
   userId: Id;
+  userRevocationEpoch: number;
 }
 
 export interface SessionStore {
-  create(userId: Id, clientType: ClientType): Promise<IssuedTokens>;
+  create(userId: Id, clientType: ClientType, expectedEpoch?: number): Promise<IssuedTokens | null>;
   authenticate(token: string, kind: CredentialKind): Promise<SessionInfo | null>;
   refresh(refreshToken: string): Promise<(IssuedTokens & SessionInfo) | null>;
   revoke(sessionId: Id): Promise<void>;
@@ -72,10 +73,11 @@ export interface ConnectCodeRecord {
   id: Id;
   userId: Id;
   expiresAt: number;
+  userRevocationEpoch: number;
 }
 
 export interface ConnectCodeStore {
-  save(codeHash: string, record: ConnectCodeRecord, nowMs: number): Promise<void>;
+  save(codeHash: string, record: ConnectCodeRecord, nowMs: number, expectedEpoch?: number): Promise<boolean>;
   /** Atomically consumes a single-use connect code strictly when expiresAt > nowMs. */
   consume(codeHash: string, nowMs: number): Promise<ConnectCodeRecord | null>;
   deleteByHash(codeHash: string): Promise<void>;
@@ -86,11 +88,12 @@ export interface ConnectCodeStore {
 export class InMemoryConnectCodeStore implements ConnectCodeStore {
   readonly #codes = new Map<string, ConnectCodeRecord>();
 
-  async save(codeHash: string, record: ConnectCodeRecord, nowMs: number): Promise<void> {
+  async save(codeHash: string, record: ConnectCodeRecord, nowMs: number): Promise<boolean> {
     for (const [hash, existing] of this.#codes) {
       if (existing.expiresAt <= nowMs) this.#codes.delete(hash);
     }
     this.#codes.set(codeHash, record);
+    return true;
   }
 
   async consume(codeHash: string, nowMs: number): Promise<ConnectCodeRecord | null> {

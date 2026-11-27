@@ -17,6 +17,8 @@ export interface User {
   passwordHash: string;
   systemRole: SystemRole;
   status: UserStatus;
+  /** Monotonic counter incremented on every disable to invalidate pre-disable tokens/sessions/keys across replicas. */
+  revocationEpoch?: number;
 }
 
 export interface Workspace {
@@ -168,7 +170,7 @@ export interface AuditMeta {
   'group.member_removed': { userId: Id };
   'secret.created': { projectId: Id; categoryId: Id | null; version: number };
   'secret.updated': { projectId: Id; categoryId: Id | null; version: number };
-  'secret.revealed': { projectId: Id; categoryId: Id | null; version: number };
+  'secret.revealed': { projectId: Id; categoryId: Id | null; version: number; keyId?: Id };
   'secret.deleted': { projectId: Id; categoryId: Id | null; version: number };
   'secret.moved': {
     fromProjectId: Id;

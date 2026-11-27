@@ -169,6 +169,9 @@ export function createMessageRouter(
           if (!profileId) return { ok: true, data: [] };
           const selectionGeneration = client.selectionGeneration();
           const secrets = await client.listSecrets({ domain: hostname }, profileId);
+          if (selectionGeneration !== client.selectionGeneration()) {
+            return { ok: true, data: [] };
+          }
           const binding = { tabId: sender.tab?.id, url: sender.url, profileId, selectionGeneration };
           return { ok: true, data: secrets.map((secret) => issueCandidate(secret, binding)) };
         }
@@ -199,6 +202,9 @@ export function createMessageRouter(
             return { ok: false, error: 'PROFILE_CHANGED' };
           }
           const after = await client.listSecrets({ domain: hostname }, handle.profileId);
+          if (handle.selectionGeneration !== client.selectionGeneration()) {
+            return { ok: false, error: 'PROFILE_CHANGED' };
+          }
           const stillMatches = after.find((secret) => secret.id === handle.secretId);
           if (!stillMatches || stillMatches.version !== match.version) {
             return { ok: false, error: 'DOMAIN_MISMATCH' };

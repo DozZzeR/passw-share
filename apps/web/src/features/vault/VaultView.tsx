@@ -11,7 +11,7 @@ import { ProjectList } from './ProjectList';
 import { SecretForm } from './SecretForm';
 import { SecretList } from './SecretList';
 import { useReveal } from './useReveal';
-import { useVault } from './useVault';
+import { SHARED_PROJECT_ID, useVault } from './useVault';
 
 type Dialog =
   | { kind: 'create' }
@@ -63,7 +63,7 @@ export function VaultView({ user }: { user?: PublicUser } = {}) {
           <Field label="Domain filter" value={domainInput} onValueChange={setDomainInput} />
           <Button type="submit">Apply</Button>
         </form>
-        {vault.projectId ? (
+        {vault.projectId && vault.projectId !== SHARED_PROJECT_ID ? (
           <Button variant="primary" onClick={() => setDialog({ kind: 'create' })}>New secret</Button>
         ) : null}
         <SecretList
@@ -76,7 +76,7 @@ export function VaultView({ user }: { user?: PublicUser } = {}) {
           <Modal title={dialog.kind === 'edit' ? 'Edit secret' : 'New secret'} onClose={close}>
             <SecretForm
               key={dialog.kind === 'edit' ? dialog.secret.id : 'new'}
-              projectId={vault.projectId}
+              projectId={dialog.kind === 'edit' ? dialog.secret.projectId : vault.projectId}
               secret={dialog.kind === 'edit' ? dialog.secret : undefined}
               revealedPayload={
                 dialog.kind === 'edit' && reveal.revealed?.secretId === dialog.secret.id

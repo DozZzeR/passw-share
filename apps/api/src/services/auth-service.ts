@@ -37,7 +37,6 @@ function unauthenticated(): never {
 export class AuthService {
   readonly #invites: InviteStore;
   readonly #connectCodes: ConnectCodeStore;
-  readonly #revocationEpochs = new Map<Id, number>();
   readonly #isAgentUser: (userId: Id) => Promise<boolean>;
   readonly #onUserDisabled: (userId: Id) => Promise<void>;
 
@@ -86,22 +85,41 @@ export class AuthService {
     input: { email: string; password: string; clientType: ClientType }, clientIp: string,
   ): Promise<IssuedTokens & { user: PublicUser }> {
     const email = input.email.trim().toLowerCase();
+    // Enforce independent per-IP, per-(IP,email), and distributed per-email limits before any DB lookup or scrypt work.
+    this.limiter.consume(`login:ip:${clientIp}`, this.config.loginIpLimit);
     this.limiter.consume(`login:${clientIp}:${email}`, this.config.loginLimit);
+    this.limiter.consume(`login:email:${email}`, this.config.loginEmailLimit);
     const user = await this.vault.getUserByEmail(email);
+    const epochBefore = user?.revocationEpoch ?? 0;
     const valid = await verifyPassword(input.password, user?.passwordHash ?? await decoyPasswordHash());
     const agentAccount = email.endsWith(AGENT_EMAIL_DOMAIN) || (user ? await this.#isAgentUser(user.id) : false);
     if (!user || !valid || user.status !== 'active' || agentAccount) {
       await this.vault.recordAuditEvent({ actorId: null, action: 'auth.login_failed', targetId: user?.id ?? 'unknown' });
       unauthenticated();
     }
-    await this.vault.recordAuditEvent({ actorId: user.id, action: 'auth.login', targetId: user.id });
-    return { ...await this.sessions.create(user.id, input.clientType), user: toPublicUser(user) };
+    const issued = await this.sessions.create(user.id, input.clientType, epochBefore);
+    if (!issued) {
+      await this.vault.recordAuditEvent({ actorId: null, action: 'auth.login_failed', targetId: user.id });
+      unauthenticated();
+    }
+    const live = await this.vault.getUser(user.id);
+    if (live?.status !== 'active' || (live.revocationEpoch ?? 0) !== epochBefore) {
+      await this.sessions.revoke(issued.sessionId);
+      unauthenticated();
+    }
+    try {
+      await this.vault.recordAuditEvent({ actorId: user.id, action: 'auth.login', targetId: user.id });
+    } catch (error) {
+      await this.sessions.revoke(issued.sessionId);
+      throw error;
+    }
+    return { ...issued, user: toPublicUser(live) };
   }
 
   async refresh(refreshToken: string): Promise<IssuedTokens> {
     const rotated = await this.sessions.refresh(refreshToken) ?? unauthenticated();
     const user = await this.vault.getUser(rotated.userId);
-    if (user?.status !== 'active') {
+    if (user?.status !== 'active' || (user.revocationEpoch ?? 0) !== rotated.userRevocationEpoch) {
       await this.sessions.revoke(rotated.sessionId);
       unauthenticated();
     }
@@ -115,9 +133,9 @@ export class AuthService {
   /** Issues a short-lived single-use connect code for pairing an extension or desktop client. */
   async createConnectCode(actorId: Id): Promise<{ code: string; expiresAt: string }> {
     this.limiter.consume(`connect-create:${actorId}`, this.config.loginLimit);
-    const epochBefore = this.#revocationEpochs.get(actorId) ?? 0;
     const user = await this.vault.getUser(actorId);
     if (user?.status !== 'active') unauthenticated();
+    const epochBefore = user.revocationEpoch ?? 0;
     const nowMs = this.now();
     const code = newToken();
     const digest = hashToken(code);
@@ -125,13 +143,13 @@ export class AuthService {
       id: newId(),
       userId: user.id,
       expiresAt: nowMs + this.config.connectCodeTtlMs,
+      userRevocationEpoch: epochBefore,
     };
-    await this.#connectCodes.save(digest, record, nowMs);
-    // Re-check revocation epoch and live status to block disable -> enable races during issuance.
-    if (
-      (this.#revocationEpochs.get(user.id) ?? 0) !== epochBefore ||
-      (await this.vault.getUser(user.id))?.status !== 'active'
-    ) {
+    const saved = await this.#connectCodes.save(digest, record, nowMs, epochBefore);
+    if (!saved) unauthenticated();
+    // Re-check persistent revocation epoch and live status to block disable -> enable races during issuance.
+    const live = await this.vault.getUser(user.id);
+    if (live?.status !== 'active' || (live.revocationEpoch ?? 0) !== epochBefore) {
       await this.#connectCodes.deleteByHash(digest);
       unauthenticated();
     }
@@ -150,24 +168,25 @@ export class AuthService {
       unauthenticated();
     }
 
-    const epochBefore = this.#revocationEpochs.get(record.userId) ?? 0;
     const user = await this.vault.getUser(record.userId);
-    if (user?.status !== 'active') {
+    if (user?.status !== 'active' || (user.revocationEpoch ?? 0) !== record.userRevocationEpoch) {
       await this.vault.recordAuditEvent({ actorId: null, action: 'auth.login_failed', targetId: record.userId });
       unauthenticated();
     }
 
-    const issued = await this.sessions.create(user.id, 'extension');
+    const issued = await this.sessions.create(user.id, 'extension', record.userRevocationEpoch);
+    if (!issued) {
+      await this.vault.recordAuditEvent({ actorId: null, action: 'auth.login_failed', targetId: user.id });
+      unauthenticated();
+    }
     if (!issued.accessToken || !issued.refreshToken) {
       await this.sessions.revoke(issued.sessionId);
       throw new DomainError('STORAGE_FAILURE');
     }
 
-    // Re-check revocation epoch and live status after creating the session to block disable -> enable races.
-    if (
-      (this.#revocationEpochs.get(user.id) ?? 0) !== epochBefore ||
-      (await this.vault.getUser(user.id))?.status !== 'active'
-    ) {
+    // Re-check persistent revocation epoch and live status after creating the session to block disable -> enable races.
+    const live = await this.vault.getUser(user.id);
+    if (live?.status !== 'active' || (live.revocationEpoch ?? 0) !== record.userRevocationEpoch) {
       await this.sessions.revoke(issued.sessionId);
       unauthenticated();
     }
@@ -179,15 +198,15 @@ export class AuthService {
       throw error;
     }
 
-    return { user: toPublicUser(user), accessToken: issued.accessToken, refreshToken: issued.refreshToken };
+    return { user: toPublicUser(live), accessToken: issued.accessToken, refreshToken: issued.refreshToken };
   }
 
-  /** Resolves a credential and re-checks the user's live status on every request. */
+  /** Resolves a credential and re-checks the user's live status and revocation epoch on every request. */
   async authenticate(token: string, kind: CredentialKind): Promise<AuthContext | null> {
     const session = await this.sessions.authenticate(token, kind);
     if (!session) return null;
     const user = await this.vault.getUser(session.userId);
-    if (user?.status !== 'active') {
+    if (user?.status !== 'active' || (user.revocationEpoch ?? 0) !== session.userRevocationEpoch) {
       await this.sessions.revoke(session.sessionId);
       return null;
     }
@@ -199,12 +218,10 @@ export class AuthService {
   }
 
   async setUserStatus(actorId: Id, userId: Id, status: ManagedUserStatus): Promise<PublicUser> {
-    if (status !== 'active') {
-      this.#revocationEpochs.set(userId, (this.#revocationEpochs.get(userId) ?? 0) + 1);
-      await this.#onUserDisabled(userId);
-    }
+    // Authorize and atomically advance persistent revocationEpoch BEFORE triggering any revocations.
     const updated = await this.vault.setUserStatus(actorId, userId, status);
     if (updated.status !== 'active') {
+      await this.#onUserDisabled(userId);
       await this.#connectCodes.revokeUser(userId);
       await this.sessions.revokeUser(userId);
     }

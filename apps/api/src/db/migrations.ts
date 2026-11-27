@@ -195,4 +195,13 @@ export const migrations: readonly Migration[] = Object.freeze([
       CREATE INDEX IF NOT EXISTS agent_keys_agent_idx ON agent_keys (agent_id);
     `,
   },
+  {
+    version: '005_user_revocation_epoch',
+    sql: `
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS revocation_epoch INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE sessions ADD COLUMN IF NOT EXISTS user_revocation_epoch INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE connect_codes ADD COLUMN IF NOT EXISTS user_revocation_epoch INTEGER NOT NULL DEFAULT 0;
+      ALTER TABLE agent_keys ADD COLUMN IF NOT EXISTS user_revocation_epoch INTEGER NOT NULL DEFAULT 0;
+    `,
+  },
 ]);

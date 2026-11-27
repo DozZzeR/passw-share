@@ -260,4 +260,39 @@ describe('Extension Popup UI', () => {
     expect(await screen.findByText('dana@example.test')).toBeInTheDocument();
     expect(screen.queryByRole('option', { name: /Corp/i })).not.toBeInTheDocument();
   }, 15_000);
+
+  it('displays and reveals direct secret-level grants via Shared with me', async () => {
+    const { transport, sent } = makeTransport(async (msg) => {
+      switch (msg.type) {
+        case 'GET_STATUS': return { apiBaseUrl: 'https://vault.test/api', user: userProfile };
+        case 'LIST_PROJECTS': return [{ id: 'p1', workspaceId: 'w1', name: 'Personal', createdBy: 'u1', isPersonal: true }];
+        case 'LIST_CATEGORIES': return [];
+        case 'LIST_SECRETS':
+          if (msg.projectId === 'p1') {
+            return [{ id: 's1', projectId: 'p1', title: 'My Personal', domain: 'my.test', username: 'dana', version: 1 }];
+          }
+          // Unfiltered GET /secrets returns both personal and directly-shared secrets.
+          return [
+            { id: 's1', projectId: 'p1', title: 'My Personal', domain: 'my.test', username: 'dana', version: 1 },
+            { id: 's-direct', projectId: 'p-other', title: 'Shared DB', domain: 'db.partner.test', username: 'guest', version: 1 },
+          ];
+        case 'REVEAL_SECRET':
+          return { password: 'shared-db-password' };
+        default: return null;
+      }
+    });
+
+    const user = userEvent.setup();
+    render(<PopupApp transport={transport} />);
+    await user.clear(await screen.findByLabelText('Search'));
+    expect(await screen.findByText('My Personal')).toBeInTheDocument();
+
+    await user.selectOptions(screen.getByLabelText('Project'), '__shared__');
+    expect(await screen.findByText('Shared DB')).toBeInTheDocument();
+    expect(screen.queryByText('My Personal')).not.toBeInTheDocument();
+    expect(sent.some((c) => c.type === 'LIST_SECRETS' && c.projectId === undefined)).toBe(true);
+
+    await user.click(within(screen.getByTestId('ext-secret-s-direct')).getByRole('button', { name: 'Reveal' }));
+    expect(await screen.findByTestId('ext-revealed-password')).toHaveTextContent('shared-db-password');
+  });
 });

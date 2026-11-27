@@ -22,6 +22,7 @@ export interface McpSecretPayload {
 }
 
 const localHosts = new Set(['localhost', '127.0.0.1']);
+const SAFE_ERROR_CODE = /^[A-Z][A-Z0-9_]{1,63}$/;
 
 /**
  * Validates the PasswShare API URL for the MCP server.
@@ -95,9 +96,10 @@ export class PasswShareAgentClient {
     const type = response.headers.get('content-type') ?? '';
     const data = type.toLowerCase().includes('application/json') ? await response.json() as unknown : undefined;
     if (!response.ok) {
-      const code = typeof data === 'object' && data !== null && typeof (data as Record<string, unknown>).error === 'string'
-        ? String((data as Record<string, unknown>).error)
-        : `HTTP_${response.status}`;
+      const rawCode = typeof data === 'object' && data !== null && typeof (data as Record<string, unknown>).error === 'string'
+        ? (data as Record<string, unknown>).error as string
+        : '';
+      const code = SAFE_ERROR_CODE.test(rawCode) ? rawCode : `HTTP_${response.status}`;
       throw new Error(`PasswShare API error (${response.status}): ${code}`);
     }
     return data as T;

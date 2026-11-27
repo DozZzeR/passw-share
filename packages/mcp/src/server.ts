@@ -51,7 +51,15 @@ function textResult(payload: unknown) {
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null;
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function hasUnknownKeys(args: Record<string, unknown>, allowed: readonly string[]): boolean {
+  return Object.keys(args).some((key) => !allowed.includes(key));
+}
+
+function invalidParams(id: string | number | null, message: string): JsonRpcResponse {
+  return { jsonrpc: '2.0', id, error: { code: -32602, message } };
 }
 
 /**
@@ -93,14 +101,29 @@ export function createMcpHandler(client: PasswShareAgentClient) {
         case 'tools/call': {
           const params = isObject(req.params) ? req.params : {};
           const name = typeof params.name === 'string' ? params.name : '';
+          if (params.arguments !== undefined && !isObject(params.arguments)) {
+            return invalidParams(id, 'arguments must be an object');
+          }
           const args = isObject(params.arguments) ? params.arguments : {};
 
           if (name === 'passwshare_list_projects') {
+            if (hasUnknownKeys(args, [])) {
+              return invalidParams(id, 'passwshare_list_projects takes no arguments');
+            }
             return { jsonrpc: '2.0', id, result: textResult(await client.listProjects()) };
           }
           if (name === 'passwshare_list_secrets') {
-            const projectId = typeof args.projectId === 'string' ? args.projectId : undefined;
-            const domain = typeof args.domain === 'string' ? args.domain : undefined;
+            if (hasUnknownKeys(args, ['projectId', 'domain'])) {
+              return invalidParams(id, 'Unexpected argument for passwshare_list_secrets');
+            }
+            if (args.projectId !== undefined && (typeof args.projectId !== 'string' || args.projectId.trim().length === 0)) {
+              return invalidParams(id, 'projectId must be a non-empty string');
+            }
+            if (args.domain !== undefined && (typeof args.domain !== 'string' || args.domain.trim().length === 0)) {
+              return invalidParams(id, 'domain must be a non-empty string');
+            }
+            const projectId = typeof args.projectId === 'string' ? args.projectId.trim() : undefined;
+            const domain = typeof args.domain === 'string' ? args.domain.trim() : undefined;
             const filter = {
               ...(projectId ? { projectId } : {}),
               ...(domain ? { domain } : {}),
@@ -108,11 +131,13 @@ export function createMcpHandler(client: PasswShareAgentClient) {
             return { jsonrpc: '2.0', id, result: textResult(await client.listSecrets(filter)) };
           }
           if (name === 'passwshare_reveal_secret') {
-            const secretId = typeof args.secretId === 'string' ? args.secretId : '';
-            if (!secretId) {
-              return { jsonrpc: '2.0', id, error: { code: -32602, message: 'secretId is required' } };
+            if (hasUnknownKeys(args, ['secretId'])) {
+              return invalidParams(id, 'Unexpected argument for passwshare_reveal_secret');
             }
-            return { jsonrpc: '2.0', id, result: textResult(await client.revealSecret(secretId)) };
+            if (typeof args.secretId !== 'string' || args.secretId.trim().length === 0) {
+              return invalidParams(id, 'secretId must be a non-empty string');
+            }
+            return { jsonrpc: '2.0', id, result: textResult(await client.revealSecret(args.secretId.trim())) };
           }
           return { jsonrpc: '2.0', id, error: { code: -32601, message: `Unknown tool: ${name}` } };
         }
@@ -121,7 +146,9 @@ export function createMcpHandler(client: PasswShareAgentClient) {
           return { jsonrpc: '2.0', id, error: { code: -32601, message: `Method not found: ${req.method}` } };
       }
     } catch (error) {
-      const message = error instanceof Error ? error.message : 'Internal error';
+      const message = error instanceof Error && error.message.startsWith('PasswShare API error ')
+        ? error.message
+        : 'PasswShare request failed';
       return {
         jsonrpc: '2.0',
         id,

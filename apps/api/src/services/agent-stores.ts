@@ -17,6 +17,7 @@ export interface AgentKeyRecord {
   expiresAt: number;
   createdAt: number;
   revokedAt: number | null;
+  userRevocationEpoch: number;
 }
 
 export interface AgentKeyLookup extends AgentKeyRecord {
@@ -28,7 +29,12 @@ export interface AgentStore {
   getAgent(agentId: Id): Promise<AgentAccountRecord | null>;
   getAgentByUserId(userId: Id): Promise<AgentAccountRecord | null>;
   listAgents(): Promise<AgentAccountRecord[]>;
-  saveKeyIfActive(keyHash: string, key: AgentKeyRecord, isUserActive: () => Promise<boolean>): Promise<boolean>;
+  saveKeyIfActive(
+    keyHash: string,
+    key: AgentKeyRecord,
+    isUserActive: () => Promise<boolean>,
+    expectedEpoch?: number,
+  ): Promise<boolean>;
   findKeyByHash(keyHash: string): Promise<AgentKeyLookup | null>;
   listKeys(agentId: Id): Promise<AgentKeyRecord[]>;
   revokeKey(agentId: Id, keyId: Id, revokedAt: number): Promise<boolean>;

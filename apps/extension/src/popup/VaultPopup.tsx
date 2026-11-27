@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AUTO_HIDE_MS, CLIPBOARD_CLEAR_MS } from '../shared/types.js';
 import type { Category, Id, Project, SecretPayload, SecretSummary } from '../shared/types.js';
 import { formatPopupError, PopupError } from './messenger.js';
 import type { ActiveTabInfo, PopupTransport } from './messenger.js';
 import { QuickSaveForm } from './QuickSaveForm.js';
+
+export const SHARED_PROJECT_ID = '__shared__';
 
 interface VaultPopupProps {
   transport: PopupTransport;
@@ -72,6 +74,18 @@ export function VaultPopup({ transport, profileId, activeTab, onUnauthorized }: 
     setSecrets([]);
     if (!projectId) return;
 
+    if (projectId === SHARED_PROJECT_ID) {
+      transport.send<SecretSummary[]>({ type: 'LIST_SECRETS', ...(profileId ? { profileId } : {}) }).then(
+        (list) => {
+          if (ticket === listGen.current) setSecrets(list);
+        },
+        (caught: unknown) => {
+          if (ticket === listGen.current) handleError(caught);
+        },
+      );
+      return;
+    }
+
     Promise.allSettled([
       transport.send<SecretSummary[]>({ type: 'LIST_SECRETS', projectId, ...(profileId ? { profileId } : {}) }),
       transport.send<Category[]>({ type: 'LIST_CATEGORIES', projectId, ...(profileId ? { profileId } : {}) }),
@@ -112,8 +126,10 @@ export function VaultPopup({ transport, profileId, activeTab, onUnauthorized }: 
     }
   };
 
+  const knownProjectIds = useMemo(() => new Set(projects.map((p) => p.id)), [projects]);
   const normalizedQuery = query.trim().toLowerCase();
   const visibleSecrets = secrets.filter((item) => {
+    if (projectId === SHARED_PROJECT_ID && knownProjectIds.has(item.projectId)) return false;
     if (categoryId && item.categoryId !== categoryId) return false;
     if (!normalizedQuery) return true;
     return item.title.toLowerCase().includes(normalizedQuery) ||
@@ -128,7 +144,7 @@ export function VaultPopup({ transport, profileId, activeTab, onUnauthorized }: 
         transport={transport}
         {...(profileId ? { profileId } : {})}
         projects={projects}
-        defaultProjectId={projectId || personal?.id || ''}
+        defaultProjectId={(projectId && projectId !== SHARED_PROJECT_ID ? projectId : '') || personal?.id || ''}
         activeTab={activeTab}
         onSaved={(created) => {
           setShowQuickSave(false);
@@ -152,6 +168,7 @@ export function VaultPopup({ transport, profileId, activeTab, onUnauthorized }: 
                 {project.name}{project.isPersonal ? ' (Personal)' : ''}
               </option>
             ))}
+            <option value={SHARED_PROJECT_ID}>Shared with me</option>
           </select>
         </label>
         {categories.length > 0 ? (

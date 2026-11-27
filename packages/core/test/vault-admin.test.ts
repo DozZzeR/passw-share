@@ -69,4 +69,46 @@ describe('VaultService management additions', () => {
     })).rejects.toMatchObject({ code: 'INVALID_INPUT' });
     expect(store.readAudit().map(({ action }) => action)).toEqual(['auth.login_failed', 'user.invited']);
   });
+
+  it('blocks users with only a share grant from managing project members or self-promoting to project_admin', async () => {
+    const { vault } = setup();
+    const project = await vault.createProject('owner', { name: 'Closed' });
+    await vault.grantAccess('owner', {
+      targetType: 'project', targetId: project.id, principalType: 'user', principalId: 'member', level: 'share',
+    });
+
+    // Member has `share` grant, NOT `project_admin` — must be rejected from adding/removing members.
+    await expect(vault.addProjectMember('member', project.id, { userId: 'member', role: 'project_admin' }))
+      .rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await expect(vault.addProjectMember('member', project.id, { userId: 'admin', role: 'dev' }))
+      .rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await expect(vault.removeProjectMember('member', project.id, 'owner'))
+      .rejects.toMatchObject({ code: 'FORBIDDEN' });
+  });
+
+  it('uses targeted user lookups without full-vault reads and records optional keyId on secret.revealed', async () => {
+    const { store, vault } = setup();
+    let fullReads = 0;
+    const origRead = store.read.bind(store);
+    store.read = async () => {
+      fullReads += 1;
+      return origRead();
+    };
+
+    expect((await vault.getUser('owner'))?.id).toBe('owner');
+    expect((await vault.getUserByEmail('OWNER@EXAMPLE.TEST'))?.id).toBe('owner');
+    expect(fullReads).toBe(0);
+
+    const project = await vault.createProject('owner', { name: 'AuditProj' });
+    const secret = await vault.createSecret('owner', {
+      projectId: project.id, title: 'DB', payload: { password: 'pw' },
+    });
+    await vault.revealSecret('owner', secret.id);
+    await vault.revealSecret('owner', secret.id, { keyId: 'key_agent_123' });
+
+    const reveals = store.readAudit().filter((e) => e.action === 'secret.revealed');
+    expect(reveals).toHaveLength(2);
+    expect(reveals[0]?.meta).not.toHaveProperty('keyId');
+    expect(reveals[1]?.meta).toMatchObject({ keyId: 'key_agent_123' });
+  });
 });

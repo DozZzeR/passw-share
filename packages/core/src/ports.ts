@@ -45,6 +45,9 @@ export interface VaultChange {
 export interface VaultStore {
   /** Returns a consistent snapshot detached from persisted records. */
   read(): Promise<VaultSnapshot>;
+  /** Optional targeted lookups avoiding full-vault reads on authentication hot paths. */
+  findUserById?(id: Id): Promise<User | undefined>;
+  findUserByEmail?(email: string): Promise<User | undefined>;
   /** Acquires all keys in canonical order. Callers must not nest acquisitions. */
   withLocks<T>(keys: readonly VaultLock[], operation: () => Promise<T>): Promise<T>;
   /**

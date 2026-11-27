@@ -202,6 +202,46 @@ export function canPreserveSecretGrant(
   return validPrincipal(snapshot, project, grant);
 }
 
+export function canManageProjectMembers(snapshot: VaultSnapshot, actorId: Id, projectId: Id): boolean {
+  const actor = snapshot.users.get(actorId);
+  const project = snapshot.projects.get(projectId);
+  if (actor?.status !== 'active' || !project || privateScope(snapshot, project)) return false;
+  return actor.systemRole === 'super_admin' || snapshot.projectMembers.some((member) =>
+    member.projectId === project.id && member.userId === actorId && member.role === 'project_admin');
+}
+
+/**
+ * Prevents privilege escalation via agent API keys: a non-super_admin may only mint credentials
+ * for an agent if the actor already holds at least the agent's access on every non-personal target.
+ */
+export function canManageAgentCredentials(snapshot: VaultSnapshot, actorId: Id, agentUserId: Id): boolean {
+  const actor = snapshot.users.get(actorId);
+  if (actor?.status !== 'active') return false;
+  if (actor.systemRole === 'super_admin') return true;
+  if (actor.systemRole !== 'admin') return false;
+
+  for (const member of snapshot.projectMembers) {
+    if (member.userId !== agentUserId) continue;
+    const project = snapshot.projects.get(member.projectId);
+    if (!project || privateScope(snapshot, project)) continue;
+    if (member.role === 'project_admin') {
+      if (!canManageProjectMembers(snapshot, actorId, project.id)) return false;
+    } else if (!hasAccess(evaluateProjectAccess(snapshot, actorId, project.id), evaluateProjectAccess(snapshot, agentUserId, project.id))) {
+      return false;
+    }
+  }
+
+  for (const grant of snapshot.grants.values()) {
+    if (grant.revokedAt != null || !accessLevels.includes(grant.level)) continue;
+    const project = resolveTargetProject(snapshot, grant);
+    if (!project || privateScope(snapshot, project)) continue;
+    if (matchesPrincipal(snapshot, agentUserId, project.id, grant)) {
+      if (!hasAccess(evaluateTargetAccess(snapshot, actorId, grant), grant.level)) return false;
+    }
+  }
+  return true;
+}
+
 export function canRotateDeks(snapshot: VaultSnapshot, actorId: Id): boolean {
   const actor = snapshot.users.get(actorId);
   return actor?.status === 'active' && actor.systemRole === 'super_admin';

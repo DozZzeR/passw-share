@@ -108,8 +108,20 @@ describe('AI Agent accounts, scoped API keys & read-only route ceiling', () => {
     expect(revealed.json<{ password: string }>().password).toBe('staging-secret-pw');
 
     const auditLogs = (await t.call({ method: 'GET', url: '/audit-logs', cookie: root.cookie }))
-      .json<{ actorId: string | null; action: string; targetId: string }[]>();
-    expect(auditLogs.some((e) => e.actorId === agent.userId && e.action === 'secret.revealed' && e.targetId === allowedSecret.id)).toBe(true);
+      .json<{ actorId: string | null; action: string; targetId: string; meta: Record<string, unknown> }[]>();
+    expect(auditLogs.some(
+      (e) => e.actorId === agent.userId && e.action === 'secret.revealed' &&
+        e.targetId === allowedSecret.id && e.meta.keyId === keyRec.id,
+    )).toBe(true);
+
+    // IDOR regression: a non-admin attempting to disable the agent via /admin/users/:id/status gets 403
+    // and MUST NOT revoke the agent's active API key.
+    expect((await t.call({
+      method: 'PATCH', url: `/admin/users/${agent.userId}/status`, cookie: alice.cookie,
+      payload: { status: 'disabled' },
+    })).statusCode).toBe(403);
+    expect((await t.call({ method: 'GET', url: '/me', bearer: apiKey })).statusCode).toBe(200);
+    expect((await t.call({ method: 'POST', url: `/secrets/${allowedSecret.id}/reveal`, bearer: apiKey })).statusCode).toBe(200);
 
     // Default-deny route ceiling blocks all mutations, admin, grants, and auth routes for agent_key.
     expect((await t.call({
@@ -171,5 +183,63 @@ describe('AI Agent accounts, scoped API keys & read-only route ceiling', () => {
     const limited = await t.call({ method: 'POST', url: `/secrets/${secret.id}/reveal`, bearer: apiKey });
     expect(limited.statusCode).toBe(429);
     expect(limited.headers['retry-after']).toBeDefined();
+  }, 15_000);
+
+  it('blocks non-super_admin from issuing API keys for an agent with grants to inaccessible projects', async () => {
+    const t = await setup();
+    const root = await t.login(ROOT.email, ROOT.password);
+    const regularAdmin = await t.onboard(root, 'secadmin');
+    // Promote secadmin to system `admin` (not `super_admin`).
+    const adminUser = (await t.store.read()).users.get(regularAdmin.userId)!;
+    await t.store.commit({ users: [{ ...adminUser, systemRole: 'admin' }], audit: [] });
+
+    // Root creates a closed project that secadmin has NO access to.
+    const closedProj = (await t.call({
+      method: 'POST', url: '/projects', cookie: root.cookie, payload: { name: 'Executive Vault' },
+    })).json<{ id: string }>();
+    const secret = await t.createSecret(root, closedProj.id, 'top-secret-pw');
+
+    const agent = (await t.call({
+      method: 'POST', url: '/admin/agents', cookie: root.cookie, payload: { name: 'exec-bot' },
+    })).json<{ id: string; userId: string }>();
+    await t.call({
+      method: 'POST', url: '/grants', cookie: root.cookie,
+      payload: {
+        targetType: 'secret', targetId: secret.id, projectId: closedProj.id,
+        principalType: 'user', principalId: agent.userId, level: 'read',
+      },
+    });
+
+    // secadmin MUST NOT be able to mint an API key for exec-bot to bypass project isolation.
+    expect((await t.call({
+      method: 'POST', url: `/admin/agents/${agent.id}/keys`, cookie: regularAdmin.cookie,
+      payload: { label: 'escalate' },
+    })).statusCode).toBe(403);
+
+    // Granting secadmin only `see` is still insufficient (agent has `read`).
+    await t.call({
+      method: 'POST', url: '/grants', cookie: root.cookie,
+      payload: {
+        targetType: 'secret', targetId: secret.id, projectId: closedProj.id,
+        principalType: 'user', principalId: regularAdmin.userId, level: 'see',
+      },
+    });
+    expect((await t.call({
+      method: 'POST', url: `/admin/agents/${agent.id}/keys`, cookie: regularAdmin.cookie,
+      payload: { label: 'still-too-low' },
+    })).statusCode).toBe(403);
+
+    // Once secadmin also has `read` on the target, key issuance succeeds.
+    await t.call({
+      method: 'POST', url: '/grants', cookie: root.cookie,
+      payload: {
+        targetType: 'secret', targetId: secret.id, projectId: closedProj.id,
+        principalType: 'user', principalId: regularAdmin.userId, level: 'read',
+      },
+    });
+    expect((await t.call({
+      method: 'POST', url: `/admin/agents/${agent.id}/keys`, cookie: regularAdmin.cookie,
+      payload: { label: 'authorized' },
+    })).statusCode).toBe(201);
   }, 15_000);
 });

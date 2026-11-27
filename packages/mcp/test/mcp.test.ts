@@ -88,4 +88,45 @@ describe('PasswShare MCP server (@passw-share/mcp)', () => {
     });
     expect(denied?.result).toMatchObject({ isError: true });
   });
+
+  it('rejects non-string or unknown tool arguments with -32602 and sanitizes upstream API errors', async () => {
+    const fetchMock = vi.fn(async () => jsonResponse({ error: 'SQL syntax error: SELECT * FROM secrets' }, 500));
+    vi.stubGlobal('fetch', fetchMock);
+
+    const client = new PasswShareAgentClient('https://vault.test/api', 'pws_ag_0123456789abcdef0123456789');
+    const handle = createMcpHandler(client);
+
+    // Non-string projectId/domain must NOT silently broaden the query to all secrets.
+    expect(await handle({
+      jsonrpc: '2.0', id: 10, method: 'tools/call',
+      params: { name: 'passwshare_list_secrets', arguments: { projectId: 123 } },
+    })).toMatchObject({ error: { code: -32602 } });
+
+    expect(await handle({
+      jsonrpc: '2.0', id: 11, method: 'tools/call',
+      params: { name: 'passwshare_list_secrets', arguments: { domain: { $ne: null } } },
+    })).toMatchObject({ error: { code: -32602 } });
+
+    expect(await handle({
+      jsonrpc: '2.0', id: 12, method: 'tools/call',
+      params: { name: 'passwshare_list_secrets', arguments: { unexpected: 'x' } },
+    })).toMatchObject({ error: { code: -32602 } });
+
+    expect(await handle({
+      jsonrpc: '2.0', id: 13, method: 'tools/call',
+      params: { name: 'passwshare_list_projects', arguments: { extra: true } },
+    })).toMatchObject({ error: { code: -32602 } });
+
+    expect(fetchMock).not.toHaveBeenCalled();
+
+    // Arbitrary raw upstream error text must be replaced with sanitized HTTP_<status>.
+    const upstreamErr = await handle({
+      jsonrpc: '2.0', id: 14, method: 'tools/call',
+      params: { name: 'passwshare_list_projects', arguments: {} },
+    });
+    expect(upstreamErr?.result).toEqual({
+      content: [{ type: 'text', text: 'PasswShare API error (500): HTTP_500' }],
+      isError: true,
+    });
+  });
 });

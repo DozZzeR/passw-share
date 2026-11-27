@@ -7,6 +7,7 @@ import { Badge } from '../../shared/ui/Badge';
 import { Button } from '../../shared/ui/Button';
 import { ErrorBanner } from '../../shared/ui/ErrorBanner';
 import { Field, SelectField } from '../../shared/ui/Field';
+import { SHARED_PROJECT_ID } from './useVault';
 
 interface ProjectListProps {
   user?: PublicUser;
@@ -58,6 +59,12 @@ export function ProjectList({ user, workspaces = [], projects, selectedId, onSel
             </li>
           );
         })}
+        <li>
+          <Button aria-pressed={selectedId === SHARED_PROJECT_ID} onClick={() => onSelect(SHARED_PROJECT_ID)}>
+            Shared with me
+          </Button>
+          <Badge>direct</Badge>
+        </li>
       </ul>
       <form aria-label="New project" onSubmit={submit}>
         <ErrorBanner error={error} />

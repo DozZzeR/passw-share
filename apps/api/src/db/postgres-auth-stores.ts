@@ -18,11 +18,13 @@ interface InviteRow {
 interface SessionAuthRow {
   session_id: string;
   user_id: string;
+  user_revocation_epoch: number;
 }
 
 interface RefreshRow {
   session_id: string;
   user_id: string;
+  user_revocation_epoch: number;
   kind: CredentialKind | 'refresh';
   token_expires_at: string;
   session_expires_at: string;
@@ -83,7 +85,7 @@ export class PostgresSessionStore implements SessionStore {
     private readonly now: () => number = Date.now,
   ) {}
 
-  async create(userId: Id, clientType: ClientType): Promise<IssuedTokens> {
+  async create(userId: Id, clientType: ClientType, expectedEpoch?: number): Promise<IssuedTokens | null> {
     const nowMs = this.now();
     const sessionId = newId();
     const ttl = clientType === 'extension' ? this.config.refreshTokenTtlMs : this.config.sessionTtlMs;
@@ -91,9 +93,20 @@ export class PostgresSessionStore implements SessionStore {
     let broken = false;
     try {
       await client.query('BEGIN');
+      // Lock the user row so concurrent disable/enable strictly serializes with session creation across replicas.
+      const userRes = await client.query<{ status: string; revocation_epoch: number }>(
+        'SELECT status, revocation_epoch FROM users WHERE id = $1 FOR UPDATE',
+        [userId],
+      );
+      const userRow = userRes.rows[0];
+      if (!userRow || userRow.status !== 'active' ||
+          (expectedEpoch !== undefined && userRow.revocation_epoch !== expectedEpoch)) {
+        await client.query('ROLLBACK');
+        return null;
+      }
       await client.query(
-        'INSERT INTO sessions (id, user_id, expires_at) VALUES ($1, $2, $3)',
-        [sessionId, userId, nowMs + ttl],
+        'INSERT INTO sessions (id, user_id, expires_at, user_revocation_epoch) VALUES ($1, $2, $3, $4)',
+        [sessionId, userId, nowMs + ttl, userRow.revocation_epoch],
       );
       const tokens: IssuedTokens = { sessionId };
       tokens.cookieToken = await this.#issue(client, sessionId, 'cookie', nowMs + this.config.sessionTtlMs);
@@ -118,7 +131,7 @@ export class PostgresSessionStore implements SessionStore {
   async authenticate(token: string, kind: CredentialKind): Promise<SessionInfo | null> {
     const nowMs = this.now();
     const result = await this.pool.query<SessionAuthRow>(`
-      SELECT s.id AS session_id, s.user_id
+      SELECT s.id AS session_id, s.user_id, s.user_revocation_epoch
       FROM session_tokens t
       JOIN sessions s ON s.id = t.session_id
       WHERE t.token_hash = $1
@@ -128,7 +141,9 @@ export class PostgresSessionStore implements SessionStore {
         AND s.expires_at > $3
     `, [hashToken(token), kind, nowMs]);
     const row = result.rows[0];
-    return row ? { sessionId: row.session_id, userId: row.user_id } : null;
+    return row
+      ? { sessionId: row.session_id, userId: row.user_id, userRevocationEpoch: row.user_revocation_epoch }
+      : null;
   }
 
   async refresh(refreshToken: string): Promise<(IssuedTokens & SessionInfo) | null> {
@@ -139,7 +154,7 @@ export class PostgresSessionStore implements SessionStore {
     try {
       await client.query('BEGIN');
       const found = await client.query<RefreshRow>(`
-        SELECT s.id AS session_id, s.user_id, t.kind,
+        SELECT s.id AS session_id, s.user_id, s.user_revocation_epoch, t.kind,
                t.expires_at AS token_expires_at, s.expires_at AS session_expires_at, t.retired_at
         FROM session_tokens t
         JOIN sessions s ON s.id = t.session_id
@@ -167,7 +182,13 @@ export class PostgresSessionStore implements SessionStore {
       const accessToken = await this.#issue(client, row.session_id, 'access', nowMs + this.config.accessTokenTtlMs);
       const nextRefresh = await this.#issue(client, row.session_id, 'refresh', nowMs + this.config.refreshTokenTtlMs);
       await client.query('COMMIT');
-      return { sessionId: row.session_id, userId: row.user_id, accessToken, refreshToken: nextRefresh };
+      return {
+        sessionId: row.session_id,
+        userId: row.user_id,
+        userRevocationEpoch: row.user_revocation_epoch,
+        accessToken,
+        refreshToken: nextRefresh,
+      };
     } catch (error) {
       try {
         await client.query('ROLLBACK');
@@ -202,30 +223,65 @@ interface ConnectCodeRow {
   id: string;
   user_id: string;
   expires_at: string;
+  user_revocation_epoch: number;
 }
 
 /**
  * PostgreSQL single-use short-lived client connect code store.
- * Stores only SHA-256 digests, prunes expired rows on insert, and consumes atomically via DELETE...RETURNING.
+ * Stores only SHA-256 digests, prunes expired rows on insert, locks the user row on save to
+ * prevent disable -> enable races across replicas, and consumes atomically via DELETE...RETURNING.
  */
 export class PostgresConnectCodeStore implements ConnectCodeStore {
   constructor(private readonly pool: Pool) {}
 
-  async save(codeHash: string, record: ConnectCodeRecord, nowMs: number): Promise<void> {
-    await this.pool.query('DELETE FROM connect_codes WHERE expires_at <= $1', [nowMs]);
-    await this.pool.query(
-      'INSERT INTO connect_codes (code_hash, id, user_id, expires_at) VALUES ($1, $2, $3, $4)',
-      [codeHash, record.id, record.userId, record.expiresAt],
-    );
+  async save(codeHash: string, record: ConnectCodeRecord, nowMs: number, expectedEpoch?: number): Promise<boolean> {
+    const client = await this.pool.connect();
+    let broken = false;
+    try {
+      await client.query('BEGIN');
+      const userRes = await client.query<{ status: string; revocation_epoch: number }>(
+        'SELECT status, revocation_epoch FROM users WHERE id = $1 FOR UPDATE',
+        [record.userId],
+      );
+      const userRow = userRes.rows[0];
+      if (!userRow || userRow.status !== 'active' ||
+          (expectedEpoch !== undefined && userRow.revocation_epoch !== expectedEpoch)) {
+        await client.query('ROLLBACK');
+        return false;
+      }
+      await client.query('DELETE FROM connect_codes WHERE expires_at <= $1', [nowMs]);
+      await client.query(
+        'INSERT INTO connect_codes (code_hash, id, user_id, expires_at, user_revocation_epoch) VALUES ($1, $2, $3, $4, $5)',
+        [codeHash, record.id, record.userId, record.expiresAt, userRow.revocation_epoch],
+      );
+      await client.query('COMMIT');
+      return true;
+    } catch (error) {
+      try {
+        await client.query('ROLLBACK');
+      } catch {
+        broken = true;
+      }
+      throw error;
+    } finally {
+      client.release(broken);
+    }
   }
 
   async consume(codeHash: string, nowMs: number): Promise<ConnectCodeRecord | null> {
     const result = await this.pool.query<ConnectCodeRow>(
-      'DELETE FROM connect_codes WHERE code_hash = $1 AND expires_at > $2 RETURNING id, user_id, expires_at',
+      'DELETE FROM connect_codes WHERE code_hash = $1 AND expires_at > $2 RETURNING id, user_id, expires_at, user_revocation_epoch',
       [codeHash, nowMs],
     );
     const row = result.rows[0];
-    return row ? { id: row.id, userId: row.user_id, expiresAt: Number(row.expires_at) } : null;
+    return row
+      ? {
+        id: row.id,
+        userId: row.user_id,
+        expiresAt: Number(row.expires_at),
+        userRevocationEpoch: row.user_revocation_epoch,
+      }
+      : null;
   }
 
   async deleteByHash(codeHash: string): Promise<void> {

@@ -468,4 +468,66 @@ describe('Background Service Worker isolation, refresh mutex & domain binding', 
     expect((await restartedClient.getStatus()).locked).toBe(true);
     await expect(restartedClient.listProjects()).rejects.toMatchObject({ code: 'LOCKED' });
   }, 15_000);
+
+  it('rejects REVEAL_FOR_FILL if the active profile switches during the final post-reveal domain verification', async () => {
+    const local = memoryStorage();
+    const session = memoryStorage();
+    const client = new BackgroundApiClient(createSettingsStore(local), createSessionStore(session));
+    const clipboard = createClipboardManager({
+      runtime: { id: RUNTIME_ID, sendMessage: vi.fn(), onMessage: { addListener: vi.fn() }, getURL: (p) => p },
+    });
+    const router = createMessageRouter(RUNTIME_ID, client, clipboard);
+    const popupSender = { id: RUNTIME_ID, url: 'chrome-extension://ext-runtime-1/popup.html' };
+    const appTabSender = { id: RUNTIME_ID, url: 'https://app.example.test/login', tab: { id: 7, url: 'https://app.example.test/login' } };
+
+    let listCallCount = 0;
+    let resolveFinalList: () => void = () => undefined;
+    const finalListStarted = new Promise<void>((resolve) => {
+      resolveFinalList = resolve;
+    });
+    let releaseFinalList: () => void = () => undefined;
+    const finalListGate = new Promise<void>((resolve) => {
+      releaseFinalList = resolve;
+    });
+
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith('/auth/login')) {
+        return jsonResponse({ user: sampleUser, accessToken: 'at-1', refreshToken: 'rt-1' });
+      }
+      if (url.includes('/secrets?domain=app.example.test')) {
+        listCallCount += 1;
+        // Call 1: GET_DOMAIN_CANDIDATES, Call 2: before reveal, Call 3: final post-reveal check
+        if (listCallCount === 3) {
+          resolveFinalList();
+          await finalListGate;
+        }
+        return jsonResponse([{ id: 's1', projectId: 'p1', title: 'App', domain: 'app.example.test', username: 'alice', version: 1 }]);
+      }
+      if (url.endsWith('/secrets/s1/reveal')) {
+        return jsonResponse({ password: 'sensitive-profile-a-pw' });
+      }
+      return jsonResponse({ error: 'NOT_FOUND' }, 404);
+    }));
+
+    await router({ type: 'SET_API_BASE_URL', url: 'https://server-a.test/api' }, popupSender);
+    await router({ type: 'LOGIN', email: 'alice@example.test', password: 'pw' }, popupSender);
+    await router({ type: 'SET_API_BASE_URL', url: 'https://server-b.test/api', label: 'Server B' }, popupSender);
+    const statusBefore = await client.getStatus();
+    const profileA = statusBefore.profiles.find((p) => p.apiBaseUrl === 'https://server-a.test/api')!;
+    const profileB = statusBefore.profiles.find((p) => p.apiBaseUrl === 'https://server-b.test/api')!;
+    await router({ type: 'SWITCH_PROFILE', profileId: profileA.id }, popupSender);
+
+    const candidatesRes = await router({ type: 'GET_DOMAIN_CANDIDATES' }, appTabSender);
+    expect(candidatesRes.ok).toBe(true);
+    const handle = (candidatesRes as { ok: true; data: { id: string }[] }).data[0]!.id;
+
+    // Start REVEAL_FOR_FILL, wait until the final post-reveal listSecrets is in flight, then switch profile.
+    const fillPromise = router({ type: 'REVEAL_FOR_FILL', secretId: handle }, appTabSender);
+    await finalListStarted;
+    await router({ type: 'SWITCH_PROFILE', profileId: profileB.id }, popupSender);
+    releaseFinalList();
+
+    expect(await fillPromise).toEqual({ ok: false, error: 'PROFILE_CHANGED' });
+  });
 });

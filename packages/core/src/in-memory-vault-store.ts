@@ -1,7 +1,7 @@
 import { deserialize, serialize } from 'node:v8';
 import { makeAuditEvent } from './audit.js';
 import { DomainError } from './types.js';
-import type { AuditEvent, Id, VaultSnapshot } from './types.js';
+import type { AuditEvent, Id, User, VaultSnapshot } from './types.js';
 import type { VaultChange, VaultLock, VaultStore } from './ports.js';
 
 function copy<T>(value: T): T {
@@ -46,6 +46,19 @@ export class InMemoryVaultStore implements VaultStore {
 
   async read(): Promise<VaultSnapshot> {
     return copy(this.#state);
+  }
+
+  async findUserById(id: Id): Promise<User | undefined> {
+    const user = this.#state.users.get(id);
+    return user ? copy(user) : undefined;
+  }
+
+  async findUserByEmail(email: string): Promise<User | undefined> {
+    const wanted = email.trim().toLowerCase();
+    for (const user of this.#state.users.values()) {
+      if (user.email.trim().toLowerCase() === wanted) return copy(user);
+    }
+    return undefined;
   }
 
   readAudit(): readonly AuditEvent[] {

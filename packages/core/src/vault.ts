@@ -1,6 +1,7 @@
 import {
-  canCreateProject, canCreateSecret, canGrantAccess, canMoveSecret, canPreserveSecretGrant, canRevokeAccess,
-  canRotateDeks, evaluateProjectAccess, evaluateSecretAccess, hasAccess, resolveTargetProject,
+  canCreateProject, canCreateSecret, canGrantAccess, canManageAgentCredentials, canManageProjectMembers,
+  canMoveSecret, canPreserveSecretGrant, canRevokeAccess, canRotateDeks, evaluateProjectAccess,
+  evaluateSecretAccess, hasAccess, resolveTargetProject,
 } from './access.js';
 import type { MoveDestination } from './access.js';
 import { makeAuditEvent } from './audit.js';
@@ -160,7 +161,7 @@ export class VaultService {
     const email = normalizeEmail(input.email);
     const user: User = {
       id: this.crypto.generateId(), email, name: required(input.name), passwordHash: required(input.passwordHash),
-      systemRole: 'user', status: 'active',
+      systemRole: 'user', status: 'active', revocationEpoch: 0,
     };
     const workspace: Workspace = {
       id: this.crypto.generateId(), kind: 'personal', name: 'Personal', ownerUserId: user.id,
@@ -186,7 +187,7 @@ export class VaultService {
     const email = normalizeEmail(input.email);
     const user: User = {
       id: this.crypto.generateId(), email, name: required(input.name), passwordHash: required(input.passwordHash),
-      systemRole: 'super_admin', status: 'active',
+      systemRole: 'super_admin', status: 'active', revocationEpoch: 0,
     };
     const workspace: Workspace = {
       id: this.crypto.generateId(), kind: 'personal', name: 'Personal', ownerUserId: user.id,
@@ -279,13 +280,19 @@ export class VaultService {
   }
 
   async getUser(userId: Id): Promise<User | undefined> {
+    if (this.store.findUserById) return this.store.findUserById(userId);
     return (await this.store.read()).users.get(userId);
   }
 
   async getUserByEmail(email: string): Promise<User | undefined> {
     const wanted = normalizeEmail(email);
+    if (this.store.findUserByEmail) return this.store.findUserByEmail(wanted);
     const { users } = await this.store.read();
     return [...users.values()].find((user) => user.email.trim().toLowerCase() === wanted);
+  }
+
+  async canManageAgentCredentials(actorId: Id, agentUserId: Id): Promise<boolean> {
+    return canManageAgentCredentials(await this.store.read(), actorId, agentUserId);
   }
 
   /** Admins manage users; only super admins manage admins; nobody changes their own status. */
@@ -300,7 +307,9 @@ export class VaultService {
       approve(isAdmin(actor) && actorId !== userId);
       if (!current) throw new DomainError('NOT_FOUND');
       approve(current.systemRole === 'user' || actor?.systemRole === 'super_admin');
-      const updated: User = { ...current, status };
+      const currentEpoch = current.revocationEpoch ?? 0;
+      const revocationEpoch = status !== 'active' ? currentEpoch + 1 : currentEpoch;
+      const updated: User = { ...current, status, revocationEpoch };
       await this.commit({ users: [updated], audit: [] });
       return updated;
     });
@@ -360,9 +369,8 @@ export class VaultService {
       const snapshot = await this.store.read();
       const project = snapshot.projects.get(projectId);
       if (!project) throw new DomainError('NOT_FOUND');
-      approve(hasAccess(evaluateProjectAccess(snapshot, actorId, projectId), 'share'));
-      if (project.isPersonal || snapshot.workspaces.get(project.workspaceId)?.kind === 'personal' ||
-          snapshot.users.get(member.userId)?.status !== 'active') throw new DomainError('INVALID_INPUT');
+      approve(canManageProjectMembers(snapshot, actorId, projectId));
+      if (snapshot.users.get(member.userId)?.status !== 'active') throw new DomainError('INVALID_INPUT');
       if (snapshot.projectMembers.some((existing) =>
         existing.projectId === projectId && existing.userId === member.userId)) throw new DomainError('CONFLICT');
       await this.commit({
@@ -380,10 +388,7 @@ export class VaultService {
       const snapshot = await this.store.read();
       const project = snapshot.projects.get(projectId);
       if (!project) throw new DomainError('NOT_FOUND');
-      approve(hasAccess(evaluateProjectAccess(snapshot, actorId, projectId), 'share'));
-      if (project.isPersonal || snapshot.workspaces.get(project.workspaceId)?.kind === 'personal') {
-        throw new DomainError('INVALID_INPUT');
-      }
+      approve(canManageProjectMembers(snapshot, actorId, projectId));
       const members = snapshot.projectMembers.filter((member) => member.projectId === projectId);
       const target = members.find((member) => member.userId === targetUserId);
       if (!target) throw new DomainError('NOT_FOUND');
@@ -462,12 +467,15 @@ export class VaultService {
     await this.commit({ audit: [event] });
   }
 
-  async revealSecret(actorId: Id, secretId: Id): Promise<SecretPayload> {
+  async revealSecret(actorId: Id, secretId: Id, context?: { keyId?: Id }): Promise<SecretPayload> {
     return this.withTarget(secretTarget(secretId), [], async (snapshot) => {
       const secret = secretRecord(snapshot, secretId);
       approve(hasAccess(evaluateSecretAccess(snapshot, actorId, secret.id), 'read'));
       const payload = this.crypto.decryptSecret(secret.id, secret.envelope);
-      await this.commit({ audit: [this.event(actorId, 'secret.revealed', secret.id, secretMeta(secret))] });
+      const meta: AuditMeta['secret.revealed'] = context?.keyId !== undefined
+        ? { ...secretMeta(secret), keyId: context.keyId }
+        : secretMeta(secret);
+      await this.commit({ audit: [this.event(actorId, 'secret.revealed', secret.id, meta)] });
       return payload;
     });
   }

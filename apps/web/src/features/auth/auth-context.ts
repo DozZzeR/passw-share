@@ -8,6 +8,8 @@ export interface AuthState {
   user: PublicUser | null;
   /** True when a 401 dropped a previously authenticated session. */
   sessionExpired: boolean;
+  /** True when `POST /auth/logout` failed so the server cookie may still be active. */
+  logoutFailed: boolean;
   login: (email: string, password: string) => Promise<void>;
   logout: () => Promise<void>;
 }

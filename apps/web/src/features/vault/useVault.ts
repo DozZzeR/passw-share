@@ -1,8 +1,11 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { projectApi, secretApi, workspaceApi } from '../../shared/api/endpoints';
 import type {
   CreateSecretInput, Id, MoveSecretInput, Project, SecretSummary, UpdateSecretInput, Workspace,
 } from '../../shared/model/types';
+
+/** Virtual project scope backed by unfiltered `GET /secrets` for direct secret-level grants. */
+export const SHARED_PROJECT_ID = '__shared__';
 
 /**
  * Project + secret list state. Every list request carries a generation number; a response that
@@ -12,7 +15,7 @@ export function useVault() {
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
   const [projectId, setProjectId] = useState<Id | null>(null);
-  const [secrets, setSecrets] = useState<SecretSummary[]>([]);
+  const [rawSecrets, setRawSecrets] = useState<SecretSummary[]>([]);
   const [loading, setLoading] = useState(false);
   const [domain, setDomain] = useState('');
   const [error, setError] = useState<unknown>(null);
@@ -22,7 +25,7 @@ export function useVault() {
     const [projRes, wsRes] = await Promise.allSettled([projectApi.list(), workspaceApi.list()]);
     if (projRes.status === 'fulfilled') {
       setProjects(projRes.value);
-      setProjectId((current) => current ?? projRes.value[0]?.id ?? null);
+      setProjectId((current) => current ?? projRes.value[0]?.id ?? SHARED_PROJECT_ID);
     } else {
       setError(projRes.reason);
     }
@@ -31,12 +34,14 @@ export function useVault() {
 
   const loadSecrets = useCallback(async (id: Id | null, domainFilter: string) => {
     const ticket = ++generation.current;
-    setSecrets([]);
+    setRawSecrets([]);
     if (!id) return;
     setLoading(true);
     try {
-      const list = await secretApi.list({ projectId: id, domain: domainFilter.trim() });
-      if (ticket === generation.current) setSecrets(list);
+      const list = id === SHARED_PROJECT_ID
+        ? await secretApi.list({ domain: domainFilter.trim() })
+        : await secretApi.list({ projectId: id, domain: domainFilter.trim() });
+      if (ticket === generation.current) setRawSecrets(list);
     } catch (caught) {
       if (ticket === generation.current) setError(caught);
     } finally {
@@ -55,6 +60,14 @@ export function useVault() {
     };
   }, [projectId, domain, loadSecrets]);
 
+  const knownProjectIds = useMemo(() => new Set(projects.map((p) => p.id)), [projects]);
+  const secrets = useMemo(
+    () => (projectId === SHARED_PROJECT_ID
+      ? rawSecrets.filter((item) => !knownProjectIds.has(item.projectId))
+      : rawSecrets),
+    [projectId, rawSecrets, knownProjectIds],
+  );
+
   const selectProject = useCallback((id: Id) => {
     setError(null);
     setProjectId(id);
@@ -67,7 +80,7 @@ export function useVault() {
   }, [loadProjects, loadSecrets, projectId, domain]);
 
   const replace = useCallback((updated: SecretSummary) => {
-    setSecrets((list) => list.map((item) => (item.id === updated.id ? updated : item)));
+    setRawSecrets((list) => list.map((item) => (item.id === updated.id ? updated : item)));
   }, []);
 
   const createProject = useCallback(async (name: string, workspaceId?: Id) => {
@@ -78,7 +91,7 @@ export function useVault() {
 
   const createSecret = useCallback(async (input: CreateSecretInput) => {
     const created = await secretApi.create(input);
-    if (created.projectId === projectId) setSecrets((list) => [...list, created]);
+    if (created.projectId === projectId) setRawSecrets((list) => [...list, created]);
   }, [projectId]);
 
   const updateSecret = useCallback(async (id: Id, input: UpdateSecretInput) => {
@@ -87,13 +100,13 @@ export function useVault() {
 
   const deleteSecret = useCallback(async (secret: SecretSummary) => {
     await secretApi.remove(secret.id, secret.version);
-    setSecrets((list) => list.filter((item) => item.id !== secret.id));
+    setRawSecrets((list) => list.filter((item) => item.id !== secret.id));
   }, []);
 
   const moveSecret = useCallback(async (id: Id, input: MoveSecretInput) => {
     const moved = await secretApi.move(id, input);
     if (moved.projectId === projectId) replace(moved);
-    else setSecrets((list) => list.filter((item) => item.id !== id));
+    else setRawSecrets((list) => list.filter((item) => item.id !== id));
   }, [projectId, replace]);
 
   return {

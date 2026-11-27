@@ -21,6 +21,7 @@ interface KeyRow {
   expires_at: string;
   created_at: string;
   revoked_at: string | null;
+  user_revocation_epoch: number;
 }
 
 interface KeyLookupRow extends KeyRow {
@@ -47,6 +48,7 @@ function toKey(row: KeyRow): AgentKeyRecord {
     expiresAt: Number(row.expires_at),
     createdAt: Number(row.created_at),
     revokedAt: row.revoked_at !== null ? Number(row.revoked_at) : null,
+    userRevocationEpoch: row.user_revocation_epoch,
   };
 }
 
@@ -85,28 +87,35 @@ export class PostgresAgentStore implements AgentStore {
     return res.rows.map(toAgent);
   }
 
-  async saveKeyIfActive(keyHash: string, key: AgentKeyRecord): Promise<boolean> {
+  async saveKeyIfActive(
+    keyHash: string,
+    key: AgentKeyRecord,
+    _isUserActive?: () => Promise<boolean>,
+    expectedEpoch?: number,
+  ): Promise<boolean> {
     const client = await this.pool.connect();
     let broken = false;
     try {
       await client.query('BEGIN');
-      // Lock the agent and user rows so concurrent disable/revoke serializes strictly with key issuance.
-      const found = await client.query<{ status: string }>(
-        `SELECT u.status
+      // Lock the agent and user rows so concurrent disable/enable strictly serializes with key issuance across replicas.
+      const found = await client.query<{ status: string; revocation_epoch: number }>(
+        `SELECT u.status, u.revocation_epoch
          FROM agent_accounts a
          JOIN users u ON u.id = a.user_id
          WHERE a.id = $1
          FOR UPDATE OF a, u`,
         [key.agentId],
       );
-      if (found.rows[0]?.status !== 'active') {
+      const userRow = found.rows[0];
+      if (!userRow || userRow.status !== 'active' ||
+          (expectedEpoch !== undefined && userRow.revocation_epoch !== expectedEpoch)) {
         await client.query('ROLLBACK');
         return false;
       }
       await client.query(
-        `INSERT INTO agent_keys (key_hash, id, agent_id, label, prefix, expires_at, created_at, revoked_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
-        [keyHash, key.id, key.agentId, key.label, key.prefix, key.expiresAt, key.createdAt, key.revokedAt],
+        `INSERT INTO agent_keys (key_hash, id, agent_id, label, prefix, expires_at, created_at, revoked_at, user_revocation_epoch)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
+        [keyHash, key.id, key.agentId, key.label, key.prefix, key.expiresAt, key.createdAt, key.revokedAt, userRow.revocation_epoch],
       );
       await client.query('COMMIT');
       return true;
@@ -124,7 +133,8 @@ export class PostgresAgentStore implements AgentStore {
 
   async findKeyByHash(keyHash: string): Promise<AgentKeyLookup | null> {
     const res = await this.pool.query<KeyLookupRow>(
-      `SELECT k.id, k.agent_id, k.label, k.prefix, k.expires_at, k.created_at, k.revoked_at, a.user_id
+      `SELECT k.id, k.agent_id, k.label, k.prefix, k.expires_at, k.created_at, k.revoked_at,
+              k.user_revocation_epoch, a.user_id
        FROM agent_keys k
        JOIN agent_accounts a ON a.id = k.agent_id
        WHERE k.key_hash = $1`,
@@ -136,7 +146,7 @@ export class PostgresAgentStore implements AgentStore {
 
   async listKeys(agentId: Id): Promise<AgentKeyRecord[]> {
     const res = await this.pool.query<KeyRow>(
-      `SELECT id, agent_id, label, prefix, expires_at, created_at, revoked_at
+      `SELECT id, agent_id, label, prefix, expires_at, created_at, revoked_at, user_revocation_epoch
        FROM agent_keys WHERE agent_id = $1 ORDER BY created_at DESC`,
       [agentId],
     );

@@ -14,6 +14,7 @@ interface TokenEntry {
 interface Session {
   id: Id;
   userId: Id;
+  userRevocationEpoch: number;
   expiresAt: number;
   /** Digests of every token ever issued for this session, current or retired. */
   issued: Set<string>;
@@ -31,9 +32,11 @@ export class SessionService implements SessionStore {
 
   constructor(private readonly config: ApiConfig, private readonly now: () => number = Date.now) {}
 
-  async create(userId: Id, clientType: ClientType): Promise<IssuedTokens> {
+  async create(userId: Id, clientType: ClientType, expectedEpoch = 0): Promise<IssuedTokens | null> {
     const ttl = clientType === 'extension' ? this.config.refreshTokenTtlMs : this.config.sessionTtlMs;
-    const session: Session = { id: newId(), userId, expiresAt: this.now() + ttl, issued: new Set() };
+    const session: Session = {
+      id: newId(), userId, userRevocationEpoch: expectedEpoch, expiresAt: this.now() + ttl, issued: new Set(),
+    };
     this.#sessions.set(session.id, session);
     const tokens: IssuedTokens = { sessionId: session.id };
     tokens.cookieToken = this.#issue(session, 'cookie', this.config.sessionTtlMs);
@@ -46,7 +49,7 @@ export class SessionService implements SessionStore {
     const session = entry && this.#sessions.get(entry.sessionId);
     if (!entry || !session || entry.kind !== kind) return null;
     if (entry.expiresAt <= this.now() || session.expiresAt <= this.now()) return null;
-    return { sessionId: session.id, userId: session.userId };
+    return { sessionId: session.id, userId: session.userId, userRevocationEpoch: session.userRevocationEpoch };
   }
 
   /** Single-use rotation. Reusing a retired refresh token revokes the whole session. */
@@ -66,7 +69,12 @@ export class SessionService implements SessionStore {
     for (const [hash, other] of this.#tokens) {
       if (other.sessionId === session.id && other.kind === 'access') this.#tokens.delete(hash);
     }
-    return { ...this.#issuePair(session), sessionId: session.id, userId: session.userId };
+    return {
+      ...this.#issuePair(session),
+      sessionId: session.id,
+      userId: session.userId,
+      userRevocationEpoch: session.userRevocationEpoch,
+    };
   }
 
   async revoke(sessionId: Id): Promise<void> {

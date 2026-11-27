@@ -50,7 +50,11 @@ export function secretRoutes(app: FastifyInstance, { vault, agents, limiter, con
     } else {
       limiter.consume(`reveal:${auth.user.id}`, config.revealLimit);
     }
-    return vault.revealSecret(auth.user.id, id);
+    return vault.revealSecret(
+      auth.user.id,
+      id,
+      auth.via === 'agent_key' ? { keyId: auth.keyId } : undefined,
+    );
   });
 
   app.post('/secrets/:id/move', async (request) => {

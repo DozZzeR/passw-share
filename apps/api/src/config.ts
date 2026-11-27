@@ -14,6 +14,8 @@ export interface ApiConfig {
   inviteTtlMs: number;
   connectCodeTtlMs: number;
   loginLimit: RateLimit;
+  loginIpLimit: RateLimit;
+  loginEmailLimit: RateLimit;
   revealLimit: RateLimit;
   agentRevealLimit: RateLimit;
 }
@@ -28,6 +30,8 @@ export const defaultConfig: ApiConfig = Object.freeze({
   inviteTtlMs: 72 * 60 * 60 * 1000,
   connectCodeTtlMs: 60 * 1000,
   loginLimit: { max: 10, windowMs: 15 * 60 * 1000 },
+  loginIpLimit: { max: 30, windowMs: 15 * 60 * 1000 },
+  loginEmailLimit: { max: 50, windowMs: 15 * 60 * 1000 },
   revealLimit: { max: 60, windowMs: 60 * 1000 },
   agentRevealLimit: { max: 30, windowMs: 60 * 1000 },
 });

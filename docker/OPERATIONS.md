@@ -42,11 +42,33 @@ Open `http://localhost:8080`.
 API instances load `KEK_V*` at startup. Caddy is configured with `health_uri /health` and `lb_try_duration 5s`, so you can roll out either with a brief single-instance restart or with **zero downtime** via overlapping replicas.
 
 ### Zero-Downtime Rolling Procedure (Overlapping Replicas)
+
+> **Warning:** Never use `docker compose up -d --scale api=1` to drain an old replica. Docker Compose may terminate the **newly started** container (with the new KEK) and keep the old replica running. Always capture the old container ID explicitly and stop/remove it by ID after verifying the new replica.
+
 1. **Generate `KEK_V2`** (`openssl rand -hex 32`) and save it in your offline KEK vault first.
 2. **Stage readers (`KEK_V1` + `KEK_V2`, `KEK_ACTIVE_VERSION=1`):**
-   Add `KEK_V2` to `docker/.env` keeping `KEK_ACTIVE_VERSION=1`. Start a new `api` replica alongside the current one (`--scale api=2 --no-recreate`), wait until the new replica passes `/health`, then stop and remove the old V1-only replica (`--scale api=1`). Now all running readers can decrypt both V1 and V2.
+   - Record the existing `api` container ID:
+     ```bash
+     OLD_API=$(docker compose -f docker/docker-compose.yml --env-file docker/.env ps -q api)
+     ```
+   - Add `KEK_V2` to `docker/.env` keeping `KEK_ACTIVE_VERSION=1`.
+   - Start a second `api` replica alongside the current one:
+     ```bash
+     docker compose -f docker/docker-compose.yml --env-file docker/.env up -d --no-deps --scale api=2 --no-recreate api
+     ```
+   - Identify the new replica ID and verify it has both `KEK_V1` and `KEK_V2` loaded (printing **names only**, never key values) and passes `/health`:
+     ```bash
+     NEW_API=$(docker compose -f docker/docker-compose.yml --env-file docker/.env ps -q api | grep -v "^${OLD_API}$")
+     docker exec "$NEW_API" node -e "console.log(Object.keys(process.env).filter(k => k.startsWith('KEK_')).sort())"
+     docker exec "$NEW_API" node -e "fetch('http://127.0.0.1:3000/health').then(r => process.exit(r.ok ? 0 : 1))"
+     ```
+   - Drain and remove the **old** V1-only replica by explicit container ID:
+     ```bash
+     docker stop "$OLD_API" && docker rm "$OLD_API"
+     ```
+   - Verify `docker compose -f docker/docker-compose.yml --env-file docker/.env ps -q api` lists **only** `$NEW_API`. Now every running reader can decrypt both V1 and V2.
 3. **Switch writers (`KEK_ACTIVE_VERSION=2`):**
-   Set `KEK_ACTIVE_VERSION=2` in `docker/.env` (keeping both `KEK_V1` and `KEK_V2`). Repeat the overlap rollout (`--scale api=2` → verify `/health` → drain/stop the `active=1` replica) so **every** writer now encrypts new/updated secrets under V2.
+   Set `KEK_ACTIVE_VERSION=2` in `docker/.env` (keeping both `KEK_V1` and `KEK_V2`). Repeat the exact explicit-ID overlap procedure from Step 2 (`OLD_API=...` → `--scale api=2 --no-recreate` → verify `KEK_ACTIVE_VERSION=2` and `/health` on `$NEW_API` → `docker stop "$OLD_API" && docker rm "$OLD_API"`) so **every** writer now encrypts new/updated secrets under V2.
 4. **Rewrap all existing DEKs:**
    ```bash
    docker compose -f docker/docker-compose.yml --env-file docker/.env exec -T api \
@@ -57,7 +79,7 @@ API instances load `KEK_V*` at startup. Caddy is configured with `health_uri /he
      - `failureCount` MUST be `0`. (If partial failures occurred, fix the cause and re-run with both `KEK_V1` and `KEK_V2`; already-rotated secrets are cleanly skipped.)
      - `referencedKekVersions` MUST NOT contain `1` (`[2]` on a populated DB, or `[]` on an empty DB).
 5. **Retire `KEK_V1` from live runtime:**
-   Clear `KEK_V1=` in `docker/.env` and roll the `api` container (single-node: `up -d --no-deps api`; zero-downtime: `--scale api=2` → verify `/health` → stop old replica).
+   Clear `KEK_V1=` in `docker/.env` and roll the `api` container (single-node: `up -d --no-deps api`; zero-downtime: repeat the explicit `OLD_API` → `--scale api=2 --no-recreate` → verify `$NEW_API` → `docker stop "$OLD_API" && docker rm "$OLD_API"` procedure).
    **Important:** Keep `KEK_V1` in your offline backup vault for as long as you retain older PostgreSQL dumps that still reference `kekVersion=1`.
 
 ---

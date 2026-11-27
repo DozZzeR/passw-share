@@ -128,4 +128,31 @@ describe('Auth & session hygiene', () => {
     expect(alert).toHaveTextContent('The server could not complete the request.');
     await waitFor(() => expect(document.body).not.toHaveTextContent('stack.js'));
   });
+
+  it('wipes revealed secrets immediately and surfaces a retryable alert when logout fails on the server', async () => {
+    const api = mockApi({
+      ...sessionRoutes(regularUser),
+      'POST /auth/logout': fail(500, 'STORAGE_FAILURE'),
+    });
+    const user = userEvent.setup();
+    render(<App />);
+
+    const row = await screen.findByTestId('secret-s1');
+    await user.click(within(row).getByRole('button', { name: 'Reveal' }));
+    expect(await screen.findByTestId('revealed-password')).toHaveTextContent('pw-for-s1');
+
+    await user.click(screen.getByRole('button', { name: 'Sign out' }));
+
+    // Revealed secret is immediately wiped from DOM even though server logout failed.
+    expect(await screen.findByRole('form', { name: 'Sign in' })).toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent('pw-for-s1');
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent(/Could not confirm server sign-out/i);
+
+    // Retry sign out succeeds once server recovers and clears the warning.
+    api.set('POST /auth/logout', { status: 204 });
+    await user.click(within(alert).getByRole('button', { name: 'Retry sign out' }));
+    await waitFor(() => expect(screen.queryByText(/Could not confirm server sign-out/i)).not.toBeInTheDocument());
+    expect(api.callsTo('POST', '/auth/logout')).toHaveLength(2);
+  });
 });

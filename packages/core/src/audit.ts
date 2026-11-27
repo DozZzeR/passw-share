@@ -8,6 +8,7 @@ function id(value: unknown): value is Id {
 }
 
 const nullableId: Validator = (value) => value === null || id(value);
+const optionalId: Validator = (value) => value === undefined || id(value);
 const version: Validator = (value) => typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
 const level: Validator = (value) => accessLevels.slice(1).some((candidate) => candidate === value);
 const scope: Validator = (value) => value === 'project' || value === 'category' || value === 'secret';
@@ -15,6 +16,7 @@ const reason: Validator = (value) => value === 'manual' || value === 'moved' || 
 const teamWorkspaceKind: Validator = (value) => value === 'company' || value === 'client';
 const role: Validator = (value) => projectRoles.some((candidate) => candidate === value);
 const secretMeta = { projectId: id, categoryId: nullableId, version };
+const secretRevealMeta = { ...secretMeta, keyId: optionalId };
 const grantMeta = { targetType: scope, targetId: id, level };
 
 const schemas: {
@@ -34,7 +36,7 @@ const schemas: {
   'group.member_removed': { target: 'group', fields: { userId: id } },
   'secret.created': { target: 'secret', fields: secretMeta },
   'secret.updated': { target: 'secret', fields: secretMeta },
-  'secret.revealed': { target: 'secret', fields: secretMeta },
+  'secret.revealed': { target: 'secret', fields: secretRevealMeta },
   'secret.deleted': { target: 'secret', fields: secretMeta },
   'secret.moved': {
     target: 'secret',
@@ -76,10 +78,14 @@ export function makeAuditEvent(input: AuditInput): AuditEvent {
   const allowed: Record<string, unknown> = {};
   for (const [key, validate] of Object.entries<Validator>(schema.fields)) {
     const property = Object.getOwnPropertyDescriptor(meta, key);
-    if (!property || !Object.hasOwn(property, 'value') || !validate(property.value)) {
+    if (!property) {
+      if (validate(undefined)) continue;
       throw new DomainError('INVALID_AUDIT');
     }
-    allowed[key] = property.value;
+    if (!Object.hasOwn(property, 'value') || !validate(property.value)) {
+      throw new DomainError('INVALID_AUDIT');
+    }
+    if (property.value !== undefined) allowed[key] = property.value;
   }
 
   // The action's schema validates every field before this event is constructed.

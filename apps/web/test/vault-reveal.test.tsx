@@ -310,4 +310,30 @@ describe('Vault & explicit reveal', () => {
     expect(screen.queryByTestId('revealed-password')).not.toBeInTheDocument();
     expect(document.body).not.toHaveTextContent('stale-after-move');
   });
+
+  it('lists and reveals direct secret-level grants in the Shared with me view', async () => {
+    const sharedSecret = {
+      id: 's-shared', projectId: 'p-unlisted', title: 'Partner API', domain: 'partner.test', username: 'guest', version: 1,
+    };
+    const { api, user } = await renderVault({
+      'GET /secrets': (call) => {
+        if (call.search.includes('projectId=p1')) return reply(secretsByProject.p1 ?? []);
+        if (call.search.includes('projectId=p2')) return reply(secretsByProject.p2 ?? []);
+        return reply([...(secretsByProject.p1 ?? []), ...(secretsByProject.p2 ?? []), sharedSecret]);
+      },
+      'POST /secrets/:id/reveal': (call) =>
+        call.path === '/secrets/s-shared/reveal' ? reply({ password: 'direct-shared-pw' }) : reply({ password: 'other' }),
+    });
+
+    await row('s1');
+    await user.click(projectButton('Shared with me'));
+
+    expect(await row('s-shared')).toHaveTextContent('Partner API');
+    expect(screen.queryByTestId('secret-s1')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'New secret' })).not.toBeInTheDocument();
+    expect(api.callsTo('GET', '/secrets').some((c) => !c.search.includes('projectId='))).toBe(true);
+
+    await user.click(within(screen.getByTestId('secret-s-shared')).getByRole('button', { name: 'Reveal' }));
+    expect(await screen.findByTestId('revealed-password')).toHaveTextContent('direct-shared-pw');
+  });
 });

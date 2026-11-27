@@ -14,6 +14,7 @@ interface UserRow {
   password_hash: string;
   system_role: User['systemRole'];
   status: User['status'];
+  revocation_epoch: number;
 }
 
 interface WorkspaceRow {
@@ -101,9 +102,18 @@ function toIso(value: Date | string): string {
   return value instanceof Date ? value.toISOString() : new Date(value).toISOString();
 }
 
+function toUser(row: UserRow): User {
+  return {
+    id: row.id, email: row.email, name: row.name, passwordHash: row.password_hash,
+    systemRole: row.system_role, status: row.status, revocationEpoch: row.revocation_epoch,
+  };
+}
+
 async function readSnapshot(client: PoolClient): Promise<VaultSnapshot> {
   // Single PoolClient executes queries sequentially on one connection (pg@9 deprecates concurrent client.query calls).
-  const usersRes = await client.query<UserRow>('SELECT id, email, name, password_hash, system_role, status FROM users');
+  const usersRes = await client.query<UserRow>(
+    'SELECT id, email, name, password_hash, system_role, status, revocation_epoch FROM users',
+  );
   const workspacesRes = await client.query<WorkspaceRow>('SELECT id, kind, name, owner_user_id FROM workspaces');
   const projectsRes = await client.query<ProjectRow>('SELECT id, workspace_id, name, created_by, is_personal FROM projects');
   const categoriesRes = await client.query<CategoryRow>('SELECT id, project_id, name, slug FROM categories');
@@ -121,10 +131,7 @@ async function readSnapshot(client: PoolClient): Promise<VaultSnapshot> {
     FROM access_grants
   `);
 
-  const users = new Map<Id, User>(usersRes.rows.map((row) => [row.id, {
-    id: row.id, email: row.email, name: row.name, passwordHash: row.password_hash,
-    systemRole: row.system_role, status: row.status,
-  }]));
+  const users = new Map<Id, User>(usersRes.rows.map((row) => [row.id, toUser(row)]));
   const workspaces = new Map<Id, Workspace>(workspacesRes.rows.map((row) => [row.id, {
     id: row.id, kind: row.kind, name: row.name, ...(row.owner_user_id ? { ownerUserId: row.owner_user_id } : {}),
   }]));
@@ -171,12 +178,13 @@ async function readSnapshot(client: PoolClient): Promise<VaultSnapshot> {
 async function applyChange(client: PoolClient, change: VaultChange, audit: readonly AuditEvent[]): Promise<void> {
   for (const user of change.users ?? []) {
     await client.query(`
-      INSERT INTO users (id, email, name, password_hash, system_role, status)
-      VALUES ($1, $2, $3, $4, $5, $6)
+      INSERT INTO users (id, email, name, password_hash, system_role, status, revocation_epoch)
+      VALUES ($1, $2, $3, $4, $5, $6, $7)
       ON CONFLICT (id) DO UPDATE SET
         email = EXCLUDED.email, name = EXCLUDED.name, password_hash = EXCLUDED.password_hash,
-        system_role = EXCLUDED.system_role, status = EXCLUDED.status
-    `, [user.id, user.email, user.name, user.passwordHash, user.systemRole, user.status]);
+        system_role = EXCLUDED.system_role, status = EXCLUDED.status,
+        revocation_epoch = GREATEST(users.revocation_epoch, EXCLUDED.revocation_epoch)
+    `, [user.id, user.email, user.name, user.passwordHash, user.systemRole, user.status, user.revocationEpoch ?? 0]);
   }
   for (const workspace of change.workspaces ?? []) {
     await client.query(`
@@ -297,6 +305,26 @@ export class PostgresVaultStore implements VaultStore, AuditReader {
   /** Returns the checked-out client when running inside withLocks (for co-transactional DB stores). */
   activeClient(): PoolClient | undefined {
     return this.#tx.getStore()?.client;
+  }
+
+  /** Indexed primary-key lookup avoiding full-vault snapshot reads on every authenticated request. */
+  async findUserById(id: Id): Promise<User | undefined> {
+    const executor = this.#tx.getStore()?.client ?? this.pool;
+    const res = await executor.query<UserRow>(
+      'SELECT id, email, name, password_hash, system_role, status, revocation_epoch FROM users WHERE id = $1',
+      [id],
+    );
+    return res.rows[0] ? toUser(res.rows[0]) : undefined;
+  }
+
+  /** Indexed case-insensitive email lookup avoiding full-vault snapshot reads on login/invite. */
+  async findUserByEmail(email: string): Promise<User | undefined> {
+    const executor = this.#tx.getStore()?.client ?? this.pool;
+    const res = await executor.query<UserRow>(
+      'SELECT id, email, name, password_hash, system_role, status, revocation_epoch FROM users WHERE lower(email) = $1',
+      [email.trim().toLowerCase()],
+    );
+    return res.rows[0] ? toUser(res.rows[0]) : undefined;
   }
 
   async read(): Promise<VaultSnapshot> {

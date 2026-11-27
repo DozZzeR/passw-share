@@ -126,4 +126,42 @@ describe('rate limiting', () => {
     }
     expect(reveals).toEqual([200, 200, 429]);
   }, 30_000);
+
+  it('blocks per-IP email spraying across distinct addresses before scrypt/DB exhaustion', async () => {
+    const { call } = await setup({
+      loginLimit: { max: 10, windowMs: 60_000 },
+      loginIpLimit: { max: 3, windowMs: 60_000 },
+    });
+    const attempts = [];
+    for (let i = 0; i < 4; i += 1) {
+      attempts.push(await call({
+        method: 'POST', url: '/auth/login', payload: { email: `spray-${i}@example.test`, password: 'guess' },
+      }));
+    }
+    expect(attempts.map(({ statusCode }) => statusCode)).toEqual([401, 401, 401, 429]);
+    expect(Number(attempts[3]?.headers['retry-after'])).toBeGreaterThan(0);
+  }, 30_000);
+
+  it('invalidates pre-disable sessions and connect codes permanently across disable -> enable via revocationEpoch', async () => {
+    const { call, root, onboard } = await setup();
+    const admin = await root();
+    const bob = await onboard(admin, 'bob');
+
+    const codeRes = await call({ method: 'POST', url: '/auth/connect-codes', cookie: bob.cookie });
+    expect(codeRes.statusCode).toBe(201);
+    const { code } = codeRes.json<{ code: string }>();
+
+    // Disable then immediately re-enable bob.
+    expect((await call({
+      method: 'PATCH', url: `/admin/users/${bob.userId}/status`, cookie: admin.cookie, payload: { status: 'disabled' },
+    })).statusCode).toBe(200);
+    expect((await call({
+      method: 'PATCH', url: `/admin/users/${bob.userId}/status`, cookie: admin.cookie, payload: { status: 'active' },
+    })).statusCode).toBe(200);
+
+    // Pre-disable bearer, refresh, and connect code must remain permanently invalid after re-enable.
+    expect((await call({ method: 'GET', url: '/me', bearer: bob.bearer })).statusCode).toBe(401);
+    expect((await call({ method: 'POST', url: '/auth/refresh', payload: { refreshToken: bob.refreshToken } })).statusCode).toBe(401);
+    expect((await call({ method: 'POST', url: '/auth/connect-codes/exchange', payload: { code } })).statusCode).toBe(401);
+  }, 30_000);
 });
