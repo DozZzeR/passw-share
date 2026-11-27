@@ -3,7 +3,7 @@ import type { FormEvent } from 'react';
 import { resolvePublicApiBaseUrl } from '../../shared/api/client';
 import { agentApi, grantApi, projectApi, secretApi } from '../../shared/api/endpoints';
 import type {
-  AccessGrant, Id, IssuedAgentKey, Project, PublicAgent, PublicAgentKey, SecretSummary,
+  AccessGrant, Category, Id, IssuedAgentKey, Project, PublicAgent, PublicAgentKey, SecretSummary,
 } from '../../shared/model/types';
 import { Badge } from '../../shared/ui/Badge';
 import { Button } from '../../shared/ui/Button';
@@ -24,6 +24,8 @@ export function AgentsSection() {
   const [projects, setProjects] = useState<Project[]>([]);
   const [grantProjectId, setGrantProjectId] = useState<Id>('');
   const [projectSecrets, setProjectSecrets] = useState<SecretSummary[]>([]);
+  const [secretsById, setSecretsById] = useState<Record<Id, SecretSummary>>({});
+  const [categoriesById, setCategoriesById] = useState<Record<Id, Category>>({});
   const [grantSecretId, setGrantSecretId] = useState<Id>('');
   const [grantLevel, setGrantLevel] = useState<'see' | 'read'>('read');
   const [agentGrants, setAgentGrants] = useState<AccessGrant[]>([]);
@@ -37,11 +39,32 @@ export function AgentsSection() {
 
   const loadAgents = useCallback(async () => {
     try {
-      const [agentList, projectList] = await Promise.all([agentApi.list(), projectApi.list()]);
+      const [agentList, projectList, allSecrets] = await Promise.all([
+        agentApi.list(),
+        projectApi.list(),
+        secretApi.list({}).catch(() => [] as SecretSummary[]),
+      ]);
       setAgents(agentList);
       const teamProjects = projectList.filter((p) => !p.isPersonal);
       setProjects(teamProjects);
       if (teamProjects[0]) setGrantProjectId((curr) => curr || teamProjects[0]!.id);
+      if (allSecrets.length > 0) {
+        setSecretsById((prev) => {
+          const next = { ...prev };
+          for (const s of allSecrets) next[s.id] = s;
+          return next;
+        });
+      }
+      const catResults = await Promise.allSettled(
+        teamProjects.map((p) => projectApi.listCategories(p.id)),
+      );
+      const nextCats: Record<Id, Category> = {};
+      for (const res of catResults) {
+        if (res.status === 'fulfilled') {
+          for (const c of res.value) nextCats[c.id] = c;
+        }
+      }
+      setCategoriesById(nextCats);
     } catch (caught) {
       setError(caught);
     }
@@ -85,6 +108,11 @@ export function AgentsSection() {
       (list) => {
         if (!ctrl.signal.aborted) {
           setProjectSecrets(list);
+          setSecretsById((prev) => {
+            const next = { ...prev };
+            for (const s of list) next[s.id] = s;
+            return next;
+          });
           setGrantSecretId('');
         }
       },
@@ -217,6 +245,46 @@ export function AgentsSection() {
     }, null, 2)
     : null;
 
+  const projectsById = Object.fromEntries(projects.map((p) => [p.id, p]));
+
+  const formatSecretOption = (s: SecretSummary) => {
+    const details = [s.domain, s.username].filter(Boolean).join(' · ');
+    return details ? `${s.title} (${details})` : s.title;
+  };
+
+  const describeGrant = (grant: AccessGrant) => {
+    const levelDesc = grant.level === 'read' ? 'read (can reveal password)' : `${grant.level} (metadata only)`;
+    if (grant.targetType === 'secret') {
+      const secret = secretsById[grant.targetId];
+      const project = secret ? projectsById[secret.projectId] : undefined;
+      const parts = [
+        project ? `Project: ${project.name}` : null,
+        secret?.domain ? `Site/Domain: ${secret.domain}` : null,
+        secret?.username ? `Login: ${secret.username}` : null,
+      ].filter(Boolean);
+      return {
+        title: secret ? `Secret: ${secret.title}` : `Secret: ${grant.targetId}`,
+        details: parts.join(' · '),
+        levelDesc,
+      };
+    }
+    if (grant.targetType === 'category') {
+      const cat = categoriesById[grant.targetId];
+      const project = cat ? projectsById[cat.projectId] : undefined;
+      return {
+        title: cat ? `Category: ${cat.name}` : `Category: ${grant.targetId}`,
+        details: project ? `Project: ${project.name} · all secrets in category` : 'All secrets in category',
+        levelDesc,
+      };
+    }
+    const project = projectsById[grant.targetId];
+    return {
+      title: project ? `Project: ${project.name}` : `Project: ${grant.targetId}`,
+      details: 'All secrets in project',
+      levelDesc,
+    };
+  };
+
   return (
     <section aria-label="AI Agents" className="pws-card">
       <h2>AI Agents &amp; API Keys</h2>
@@ -300,7 +368,7 @@ export function AgentsSection() {
                 onValueChange={setGrantSecretId}
                 options={[
                   { value: '', label: 'Entire project' },
-                  ...projectSecrets.map((s) => ({ value: s.id, label: s.title })),
+                  ...projectSecrets.map((s) => ({ value: s.id, label: formatSecretOption(s) })),
                 ]}
               />
               <SelectField
@@ -318,12 +386,17 @@ export function AgentsSection() {
 
           {agentGrants.length > 0 ? (
             <ul>
-              {agentGrants.map((g) => (
-                <li key={g.id} data-testid={`agent-grant-${g.id}`}>
-                  {g.targetType}:{g.targetId} ({g.level}){' '}
-                  <Button variant="danger" disabled={pending} onClick={() => void revokeGrant(g.id)}>Revoke</Button>
-                </li>
-              ))}
+              {agentGrants.map((g) => {
+                const desc = describeGrant(g);
+                return (
+                  <li key={g.id} data-testid={`agent-grant-${g.id}`}>
+                    <strong>{desc.title}</strong>{' '}
+                    <Badge tone="info">{desc.levelDesc}</Badge>{' '}
+                    {desc.details ? <span>— {desc.details} </span> : null}
+                    <Button variant="danger" disabled={pending} onClick={() => void revokeGrant(g.id)}>Revoke</Button>
+                  </li>
+                );
+              })}
             </ul>
           ) : (
             <p>No secrets granted to this agent yet.</p>

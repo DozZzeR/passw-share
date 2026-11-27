@@ -34,7 +34,7 @@ describe('Admin AI Agents section', () => {
         return reply({ revoked: true });
       },
       'POST /grants': reply({
-        id: 'g-ag1', targetType: 'project', targetId: 'p2', principalType: 'user', principalId: 'u-ag1',
+        id: 'g-ag1', targetType: 'secret', targetId: 's9', principalType: 'user', principalId: 'u-ag1',
         level: 'read', grantedBy: adminUser.id, createdAt: '2026-11-27T10:01:00.000Z', revokedAt: null,
       }, 201),
     });
@@ -56,9 +56,13 @@ describe('Admin AI Agents section', () => {
     expect(await within(section).findByTestId('issued-agent-key')).toHaveTextContent('pws_ag_1234567890abcdef1234567890');
     expect(within(section).getByTestId('mcp-snippet')).toHaveTextContent('PASSWSHARE_AGENT_KEY');
 
-    // Grant access to the team project.
+    // Grant access to a specific secret and verify rich human-readable description (secret, project, domain, login).
+    await user.selectOptions(within(section).getByLabelText('Specific secret (optional)'), 's9');
     await user.click(within(section).getByRole('button', { name: 'Grant access' }));
-    expect(await within(section).findByTestId('agent-grant-g-ag1')).toHaveTextContent('project:p2 (read)');
+    const grantRow = await within(section).findByTestId('agent-grant-g-ag1');
+    expect(grantRow).toHaveTextContent('Secret: Staging DB');
+    expect(grantRow).toHaveTextContent('Project: Team Apollo');
+    expect(grantRow).toHaveTextContent('read (can reveal password)');
 
     // Revoke key.
     await user.click(within(section).getByRole('button', { name: 'Revoke key' }));
