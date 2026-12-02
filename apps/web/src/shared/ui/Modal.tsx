@@ -13,7 +13,7 @@ export function Modal({ title, onClose, children }: ModalProps) {
     <section role="dialog" aria-modal="true" aria-label={title} className="pws-modal">
       <header className="pws-modal__header">
         <h3>{title}</h3>
-        <Button aria-label="Close" onClick={onClose}>×</Button>
+        <Button aria-label="Close" className="pws-btn--icon" onClick={onClose}>×</Button>
       </header>
       {children}
     </section>
