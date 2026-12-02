@@ -85,7 +85,7 @@ export function UserStatusForm({ currentUser }: UserStatusFormProps) {
             const allowed = canManage(currentUser, item);
             return (
               <li key={item.id} data-testid={`admin-user-${item.id}`}>
-                {item.email} (<code>{item.id}</code>) <Badge tone="info">{item.systemRole}</Badge>{' '}
+                <span>{item.email} (<code>{item.id}</code>)</span> <Badge tone="info">{item.systemRole}</Badge>{' '}
                 <Badge tone={item.status === 'disabled' ? 'warn' : 'neutral'}>{item.status}</Badge>{' '}
                 {item.status === 'invited' ? (
                   <>

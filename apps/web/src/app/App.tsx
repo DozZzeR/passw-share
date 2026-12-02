@@ -25,7 +25,8 @@ function Workspace({ user, onLogout }: { user: PublicUser; onLogout: () => void 
     <div className="pws-app">
       <header className="pws-app__header">
         <h1>PasswShare</h1>
-        <span>{user.name}</span> <Badge tone="info">{user.systemRole}</Badge>
+        <span className="pws-app__user">{user.name}</span>
+        <Badge tone="info">{user.systemRole}</Badge>
         <Button onClick={onLogout}>Sign out</Button>
       </header>
       <nav aria-label="Sections" role="tablist">
