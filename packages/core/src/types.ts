@@ -136,6 +136,11 @@ export interface VaultSnapshot {
   grants: ReadonlyMap<Id, AccessGrant>;
 }
 
+export type SecretDirectory = Omit<VaultSnapshot, 'users' | 'secrets'> & {
+  users: ReadonlyMap<Id, Pick<User, 'id' | 'status' | 'systemRole'>>;
+  secrets: ReadonlyMap<Id, SecretSummary>;
+};
+
 export type DomainErrorCode =
   | 'FORBIDDEN'
   | 'NOT_FOUND'
@@ -187,13 +192,16 @@ export interface AuditMeta {
     level: GrantLevel;
     reason: 'manual' | 'moved' | 'deleted';
   };
+  'user.status_changed': { previous: UserStatus; current: UserStatus };
+  'agent.key_issued': { agentId: Id };
+  'agent.key_revoked': { agentId: Id };
   'auth.login': Record<string, never>;
   'auth.login_failed': Record<string, never>;
   'user.invited': Record<string, never>;
 }
 
 export type AuditAction = keyof AuditMeta;
-export type AuditTargetType = 'user' | 'project' | 'secret' | 'grant' | 'workspace' | 'group';
+export type AuditTargetType = 'user' | 'project' | 'secret' | 'grant' | 'workspace' | 'group' | 'agent_key';
 
 export type AuditEvent = {
   [Action in AuditAction]: {

@@ -8,7 +8,7 @@ import type {
   ClientType, ConnectCodeRecord, ConnectCodeStore, CredentialKind, InviteRecord, InviteStore, IssuedTokens,
   SessionInfo, SessionStore,
 } from './auth-stores.js';
-import type { RateLimiter } from './rate-limiter.js';
+import type { RequestLimiter } from './rate-limiter.js';
 
 export interface PublicUser {
   id: Id;
@@ -38,19 +38,19 @@ export class AuthService {
   readonly #invites: InviteStore;
   readonly #connectCodes: ConnectCodeStore;
   readonly #isAgentUser: (userId: Id) => Promise<boolean>;
-  readonly #onUserDisabled: (userId: Id) => Promise<void>;
+  readonly #onUserDisabled: (userId: Id, beforeEpoch: number) => Promise<void>;
 
   constructor(
     private readonly vault: VaultService,
     private readonly sessions: SessionStore,
-    private readonly limiter: RateLimiter,
+    private readonly limiter: RequestLimiter,
     private readonly config: ApiConfig,
     private readonly now: () => number = Date.now,
     invites?: InviteStore,
     connectCodes?: ConnectCodeStore,
     hooks?: {
       isAgentUser?: (userId: Id) => Promise<boolean>;
-      onUserDisabled?: (userId: Id) => Promise<void>;
+      onUserDisabled?: (userId: Id, beforeEpoch: number) => Promise<void>;
     },
   ) {
     this.#invites = invites ?? new InMemoryInviteStore();
@@ -86,9 +86,9 @@ export class AuthService {
   ): Promise<IssuedTokens & { user: PublicUser }> {
     const email = input.email.trim().toLowerCase();
     // Enforce independent per-IP, per-(IP,email), and distributed per-email limits before any DB lookup or scrypt work.
-    this.limiter.consume(`login:ip:${clientIp}`, this.config.loginIpLimit);
-    this.limiter.consume(`login:${clientIp}:${email}`, this.config.loginLimit);
-    this.limiter.consume(`login:email:${email}`, this.config.loginEmailLimit);
+    await this.limiter.consume(`login:ip:${clientIp}`, this.config.loginIpLimit);
+    await this.limiter.consume(`login:${clientIp}:${email}`, this.config.loginLimit);
+    await this.limiter.consume(`login:email:${email}`, this.config.loginEmailLimit);
     const user = await this.vault.getUserByEmail(email);
     const epochBefore = user?.revocationEpoch ?? 0;
     const valid = await verifyPassword(input.password, user?.passwordHash ?? await decoyPasswordHash());
@@ -132,7 +132,7 @@ export class AuthService {
 
   /** Issues a short-lived single-use connect code for pairing an extension or desktop client. */
   async createConnectCode(actorId: Id): Promise<{ code: string; expiresAt: string }> {
-    this.limiter.consume(`connect-create:${actorId}`, this.config.loginLimit);
+    await this.limiter.consume(`connect-create:${actorId}`, this.config.loginLimit);
     const user = await this.vault.getUser(actorId);
     if (user?.status !== 'active') unauthenticated();
     const epochBefore = user.revocationEpoch ?? 0;
@@ -161,7 +161,7 @@ export class AuthService {
     code: string,
     clientIp: string,
   ): Promise<{ user: PublicUser; accessToken: string; refreshToken: string }> {
-    this.limiter.consume(`connect:${clientIp}`, this.config.loginLimit);
+    await this.limiter.consume(`connect:${clientIp}`, this.config.loginLimit);
     const record = await this.#connectCodes.consume(hashToken(code), this.now());
     if (!record) {
       await this.vault.recordAuditEvent({ actorId: null, action: 'auth.login_failed', targetId: 'unknown' });
@@ -221,9 +221,10 @@ export class AuthService {
     // Authorize and atomically advance persistent revocationEpoch BEFORE triggering any revocations.
     const updated = await this.vault.setUserStatus(actorId, userId, status);
     if (updated.status !== 'active') {
-      await this.#onUserDisabled(userId);
-      await this.#connectCodes.revokeUser(userId);
-      await this.sessions.revokeUser(userId);
+      const epoch = updated.revocationEpoch!;
+      await this.#onUserDisabled(userId, epoch);
+      await this.#connectCodes.revokeUser(userId, epoch);
+      await this.sessions.revokeUser(userId, epoch);
     }
     return toPublicUser(updated);
   }

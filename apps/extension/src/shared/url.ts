@@ -30,6 +30,14 @@ export function originPermissionPattern(apiBaseUrl: string): string {
   return `${parsed.protocol}//${parsed.hostname}/*`;
 }
 
+/** Normalizes a hostname for domain matching and exclusion lists (lowercase, no trailing dots). */
+export function canonicalizeDomain(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const cleaned = raw.trim().toLowerCase().replace(/\.+$/, '');
+  if (!cleaned || cleaned.length > 253 || !/^[a-z0-9.-]+$/.test(cleaned)) return null;
+  return cleaned;
+}
+
 /**
  * Extracts a fillable hostname from a tab/frame URL.
  * Returns null for non-HTTPS origins (except localhost / 127.0.0.1) or chrome:// pages.
@@ -42,7 +50,7 @@ export function extractFillableHostname(rawUrl: string | undefined): string | nu
   } catch {
     return null;
   }
-  const host = parsed.hostname.toLowerCase();
+  const host = canonicalizeDomain(parsed.hostname);
   if (!host) return null;
   if (parsed.protocol === 'https:') return host;
   if (parsed.protocol === 'http:' && localHosts.has(host)) return host;

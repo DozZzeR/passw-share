@@ -5,6 +5,7 @@ import { Pool } from 'pg';
 import { buildApp } from './app.js';
 import { resolveConfig } from './config.js';
 import { runMigrations } from './db/migrate.js';
+import { PostgresRateLimiter } from './db/postgres-rate-limiter.js';
 import { PostgresAgentStore } from './db/postgres-agent-store.js';
 import { PostgresConnectCodeStore, PostgresInviteStore, PostgresSessionStore } from './db/postgres-auth-stores.js';
 import { PostgresVaultStore } from './db/postgres-vault-store.js';
@@ -55,7 +56,7 @@ export async function startServer(options: StartServerOptions = {}): Promise<Run
     }
 
     app = buildApp({
-      store, crypto, sessions, invites, connectCodes, agents, config: settings.apiConfig,
+      store, crypto, sessions, invites, connectCodes, agents, limiter: new PostgresRateLimiter(pool), config: settings.apiConfig,
       healthCheck: () => store.ping(),
       logger: options.logger ?? true,
       trustProxy: toFastifyTrustProxy(settings.trustProxy),

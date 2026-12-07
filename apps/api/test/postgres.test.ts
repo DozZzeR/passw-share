@@ -1,6 +1,13 @@
+import { makeAuditEvent } from '@passw-share/core';
 import { Pool } from 'pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { prepareDatabase } from '../src/cli/prepare-database.js';
 import { runRewrapAllDeks } from '../src/cli/rewrap-all-deks.js';
+import { resolveConfig } from '../src/config.js';
+import { PostgresAgentStore } from '../src/db/postgres-agent-store.js';
+import { PostgresConnectCodeStore, PostgresSessionStore } from '../src/db/postgres-auth-stores.js';
+import { PostgresRateLimiter } from '../src/db/postgres-rate-limiter.js';
+import { PostgresVaultStore } from '../src/db/postgres-vault-store.js';
 import { runMigrations } from '../src/db/migrate.js';
 import { startServer } from '../src/server.js';
 import type { RunningServer } from '../src/server.js';
@@ -11,6 +18,13 @@ const PG_TEST_URL = process.env.PG_TEST_URL;
 function withSearchPath(rawUrl: string, schema: string): string {
   const url = new URL(rawUrl);
   url.searchParams.set('options', `-c search_path=${schema}`);
+  return url.toString();
+}
+
+function withCredentials(rawUrl: string, username: string, password: string): string {
+  const url = new URL(rawUrl);
+  url.username = username;
+  url.password = password;
   return url.toString();
 }
 
@@ -51,7 +65,7 @@ describe.skipIf(!PG_TEST_URL)('PostgreSQL integration, persistence & concurrency
     // Runs strictly inside the ephemeral test schema; never touches public or audit_logs.
     await pool.query(`
       TRUNCATE TABLE
-        agent_keys, agent_accounts, connect_codes, session_tokens, sessions, invitations, access_grants, project_members,
+        rate_limits, agent_keys, agent_accounts, connect_codes, session_tokens, sessions, invitations, access_grants, project_members,
         group_members, groups, secrets, categories, projects, workspaces, users
       CASCADE
     `);
@@ -82,7 +96,233 @@ describe.skipIf(!PG_TEST_URL)('PostgreSQL integration, persistence & concurrency
     } finally {
       await server.close();
     }
-  });
+  }, 30_000);
+
+  it('retains credentials created in the current epoch during delayed cleanup', async () => {
+    const server = await boot();
+    try {
+      const env = envFor();
+      const login = async () => (await server.app.inject({
+        method: 'POST', url: '/auth/login',
+        payload: { email: env.BOOTSTRAP_ADMIN_EMAIL, password: env.BOOTSTRAP_ADMIN_PASSWORD, clientType: 'extension' },
+      })).json<{ accessToken: string; user: { id: string } }>();
+      const old = await login();
+      const codeStore = new PostgresConnectCodeStore(pool);
+      const now = Date.now();
+      expect(await codeStore.save('old-code-hash', {
+        id: 'cc-old', userId: old.user.id, expiresAt: now + 60_000, userRevocationEpoch: 0,
+      }, now, 0)).toBe(true);
+      await pool.query('UPDATE users SET revocation_epoch = 1 WHERE id = $1', [old.user.id]);
+      const fresh = await login();
+      expect(await codeStore.save('fresh-code-hash', {
+        id: 'cc-fresh', userId: old.user.id, expiresAt: now + 60_000, userRevocationEpoch: 1,
+      }, now, 1)).toBe(true);
+
+      const store = new PostgresSessionStore(pool, resolveConfig());
+      await store.revokeUser(old.user.id, 1);
+      await codeStore.revokeUser(old.user.id, 1);
+      expect(await store.authenticate(old.accessToken, 'access')).toBeNull();
+      expect(await store.authenticate(fresh.accessToken, 'access')).toMatchObject({ userRevocationEpoch: 1 });
+      expect(await codeStore.consume('old-code-hash', now)).toBeNull();
+      expect(await codeStore.consume('fresh-code-hash', now)).toMatchObject({ userRevocationEpoch: 1 });
+
+      // Delayed agent key cleanup preserves keys issued after re-enable (epoch 1) while revoking epoch 0.
+      const agent = (await server.app.inject({
+        method: 'POST', url: '/admin/agents', headers: { authorization: `Bearer ${fresh.accessToken}` },
+        payload: { name: 'epoch-bot' },
+      })).json<{ id: string; userId: string }>();
+      const k0 = (await server.app.inject({
+        method: 'POST', url: `/admin/agents/${agent.id}/keys`, headers: { authorization: `Bearer ${fresh.accessToken}` },
+        payload: { label: 'epoch-0' },
+      })).json<{ key: string }>().key;
+      await pool.query('UPDATE users SET revocation_epoch = 1 WHERE id = $1', [agent.userId]);
+      const k1 = (await server.app.inject({
+        method: 'POST', url: `/admin/agents/${agent.id}/keys`, headers: { authorization: `Bearer ${fresh.accessToken}` },
+        payload: { label: 'epoch-1' },
+      })).json<{ key: string }>().key;
+      const agentStore = new PostgresAgentStore(pool);
+      await agentStore.revokeAllKeysForAgent(agent.id, Date.now(), 1);
+      expect((await server.app.inject({ method: 'GET', url: '/me', headers: { authorization: `Bearer ${k0}` } })).statusCode).toBe(401);
+      expect((await server.app.inject({ method: 'GET', url: '/me', headers: { authorization: `Bearer ${k1}` } })).statusCode).toBe(200);
+    } finally {
+      await server.close();
+    }
+  }, 30_000);
+
+  it('shares rate-limit budgets across independent API replicas and database clients', async () => {
+    const replicaPool = new Pool({ connectionString: schemaUrl });
+    const replicaA = await boot();
+    const replicaB = await boot();
+    try {
+      const replicas = [new PostgresRateLimiter(pool), new PostgresRateLimiter(replicaPool)];
+      const attempts = await Promise.allSettled(Array.from({ length: 8 }, (_, i) =>
+        replicas[i % 2]!.consume('shared-budget', { max: 3, windowMs: 60_000 })));
+      expect(attempts.filter((result) => result.status === 'fulfilled')).toHaveLength(3);
+      for (const result of attempts) {
+        if (result.status === 'rejected') expect(result.reason).toMatchObject({ name: 'RateLimitedError' });
+      }
+
+      // Default loginLimit is 10 per (ip, email): 11th request across alternating API replicas returns 429.
+      const replies = [];
+      for (let i = 0; i < 11; i += 1) {
+        const target = i % 2 === 0 ? replicaA : replicaB;
+        replies.push(await target.app.inject({
+          method: 'POST', url: '/auth/login',
+          payload: { email: 'replica-limit@pg.test', password: 'wrong-password' },
+        }));
+      }
+      expect(replies.slice(0, 10).every((r) => r.statusCode === 401)).toBe(true);
+      expect(replies[10]?.statusCode).toBe(429);
+      expect(Number(replies[10]?.headers['retry-after'])).toBeGreaterThan(0);
+    } finally {
+      await replicaA.close();
+      await replicaB.close();
+      await replicaPool.end();
+    }
+  }, 30_000);
+
+  it('provisions a least-privilege runtime role that runs API + rewrap while blocking DDL and audit tampering', async () => {
+    const runtimeRole = `pws_rt_${Date.now()}_${Math.floor(Math.random() * 10_000)}`;
+    const runtimePassword = 'ab'.repeat(32);
+    const runtimeUrl = withCredentials(schemaUrl, runtimeRole, runtimePassword);
+    let runtimePool: Pool | null = null;
+    let runtimeServer: RunningServer | null = null;
+    try {
+      await prepareDatabase(pool, { runtimePassword, roleName: runtimeRole, schema });
+      // Idempotent second run on an already-migrated schema.
+      await prepareDatabase(pool, { runtimePassword, roleName: runtimeRole, schema });
+
+      const runtimeEnv = { ...envFor(), DATABASE_URL: runtimeUrl, RUN_MIGRATIONS: 'false' };
+      runtimeServer = await startServer({ env: runtimeEnv, logger: false });
+
+      const login = await runtimeServer.app.inject({
+        method: 'POST', url: '/auth/login',
+        payload: { email: runtimeEnv.BOOTSTRAP_ADMIN_EMAIL, password: runtimeEnv.BOOTSTRAP_ADMIN_PASSWORD, clientType: 'extension' },
+      });
+      expect(login.statusCode).toBe(200);
+      const { accessToken: bearer, user: admin } = login.json<{ accessToken: string; user: { id: string } }>();
+
+      const proj = (await runtimeServer.app.inject({
+        method: 'POST', url: '/projects', headers: { authorization: `Bearer ${bearer}` }, payload: { name: 'LeastPriv' },
+      })).json<{ id: string }>();
+      const secret = (await runtimeServer.app.inject({
+        method: 'POST', url: '/secrets', headers: { authorization: `Bearer ${bearer}` },
+        payload: { projectId: proj.id, title: 'App', payload: { password: 'runtime-role-pw' } },
+      })).json<{ id: string }>();
+      const revealed = await runtimeServer.app.inject({
+        method: 'POST', url: `/secrets/${secret.id}/reveal`, headers: { authorization: `Bearer ${bearer}` },
+      });
+      expect(revealed.statusCode).toBe(200);
+      expect(revealed.json<{ password: string }>().password).toBe('runtime-role-pw');
+
+      // Agent key issue + revoke + rollback check under runtime role.
+      const agent = (await runtimeServer.app.inject({
+        method: 'POST', url: '/admin/agents', headers: { authorization: `Bearer ${bearer}` }, payload: { name: 'rt-bot' },
+      })).json<{ id: string }>();
+      const keyRes = await runtimeServer.app.inject({
+        method: 'POST', url: `/admin/agents/${agent.id}/keys`, headers: { authorization: `Bearer ${bearer}` },
+        payload: { label: 'rt-key' },
+      });
+      expect(keyRes.statusCode).toBe(201);
+      const { record: keyRec } = keyRes.json<{ record: { id: string } }>();
+      expect((await runtimeServer.app.inject({
+        method: 'DELETE', url: `/admin/agents/${agent.id}/keys/${keyRec.id}`, headers: { authorization: `Bearer ${bearer}` },
+      })).statusCode).toBe(200);
+
+      // Verify transactional rollback: duplicate key_hash leaves no orphan audit row.
+      runtimePool = new Pool({ connectionString: runtimeUrl });
+      const agentStore = new PostgresAgentStore(runtimePool);
+      const dupHash = 'cd'.repeat(32);
+      const okEvent = makeAuditEvent({
+        id: 'aud-pg-ok', occurredAt: new Date().toISOString(), actorId: admin.id,
+        action: 'agent.key_issued', targetId: 'key-ok', meta: { agentId: agent.id },
+      });
+      expect(await agentStore.saveKeyIfActive(dupHash, {
+        id: 'key-ok', agentId: agent.id, label: 'ok', prefix: 'pws_ag_ok',
+        expiresAt: Date.now() + 60_000, createdAt: Date.now(), revokedAt: null, userRevocationEpoch: 0,
+      }, okEvent)).toBe(true);
+      const badEvent = makeAuditEvent({
+        id: 'aud-pg-rollback', occurredAt: new Date().toISOString(), actorId: admin.id,
+        action: 'agent.key_issued', targetId: 'key-dup', meta: { agentId: agent.id },
+      });
+      await expect(agentStore.saveKeyIfActive(dupHash, {
+        id: 'key-dup', agentId: agent.id, label: 'dup', prefix: 'pws_ag_dup',
+        expiresAt: Date.now() + 60_000, createdAt: Date.now(), revokedAt: null, userRevocationEpoch: 0,
+      }, badEvent)).rejects.toThrow();
+      const rolledBackAudit = await runtimePool.query('SELECT id FROM audit_logs WHERE id = $1', ['aud-pg-rollback']);
+      expect(rolledBackAudit.rowCount).toBe(0);
+
+      // Restricted role can rewrap DEKs (without migrations) and cannot tamper with audit_logs or schema.
+      const rewrap = await runRewrapAllDeks({
+        env: { ...runtimeEnv, KEK_V2: '22'.repeat(32), KEK_ACTIVE_VERSION: '2' },
+        actorEmail: runtimeEnv.BOOTSTRAP_ADMIN_EMAIL,
+      });
+      expect(rewrap).toMatchObject({ rotatedCount: 1, failureCount: 0, referencedKekVersions: [2] });
+
+      await expect(runtimePool.query('DELETE FROM audit_logs')).rejects.toThrow(/permission denied/);
+      await expect(runtimePool.query("UPDATE audit_logs SET action = 'x'")).rejects.toThrow(/permission denied/);
+      await expect(runtimePool.query('TRUNCATE TABLE audit_logs')).rejects.toThrow(/permission denied/);
+      await expect(runtimePool.query('SELECT * FROM schema_migrations')).rejects.toThrow(/permission denied/);
+      await expect(runtimePool.query('CREATE TABLE forbidden_ddl (id TEXT)')).rejects.toThrow(/permission denied/);
+      await expect(runtimePool.query('ALTER TABLE audit_logs DISABLE TRIGGER ALL')).rejects.toThrow(/must be owner/);
+
+      // Every migrated table except audit_logs & schema_migrations must be granted to the runtime role.
+      const missingGrants = await pool.query<{ tablename: string }>(`
+        SELECT tablename FROM pg_tables
+        WHERE schemaname = $1 AND tablename NOT IN ('audit_logs', 'schema_migrations')
+          AND NOT (
+            has_table_privilege($2, format('%I.%I', schemaname, tablename), 'SELECT')
+            AND has_table_privilege($2, format('%I.%I', schemaname, tablename), 'INSERT')
+            AND has_table_privilege($2, format('%I.%I', schemaname, tablename), 'UPDATE')
+            AND has_table_privilege($2, format('%I.%I', schemaname, tablename), 'DELETE')
+          )
+      `, [schema, runtimeRole]);
+      expect(missingGrants.rows).toEqual([]);
+
+      // Directory lookup query count stays constant as secret count grows and never reads ciphertexts.
+      const runDirectoryAndCount = async (directoryPool: Pool) => {
+        const executedSql: string[] = [];
+        const origConnect = directoryPool.connect.bind(directoryPool);
+        const spyPool = Object.create(directoryPool) as Pool;
+        spyPool.connect = (async () => {
+          const client = await origConnect();
+          const origQuery = client.query.bind(client);
+          const origRelease = client.release.bind(client);
+          client.query = ((text: unknown, ...rest: unknown[]) => {
+            if (typeof text === 'string') executedSql.push(text);
+            return (origQuery as (...args: unknown[]) => unknown)(text, ...rest);
+          }) as typeof client.query;
+          client.release = ((err?: Error | boolean) => {
+            client.query = origQuery;
+            client.release = origRelease;
+            origRelease(err);
+          }) as typeof client.release;
+          return client;
+        }) as typeof directoryPool.connect;
+        const dir = await new PostgresVaultStore(spyPool).readSecretDirectory(admin.id, proj.id);
+        return { count: dir.secrets.size, queries: executedSql };
+      };
+      const oneSecret = await runDirectoryAndCount(runtimePool);
+      for (let i = 0; i < 4; i += 1) {
+        await runtimeServer.app.inject({
+          method: 'POST', url: '/secrets', headers: { authorization: `Bearer ${bearer}` },
+          payload: { projectId: proj.id, title: `S${i}`, payload: { password: `pw-${i}` } },
+        });
+      }
+      const fiveSecrets = await runDirectoryAndCount(runtimePool);
+      expect(oneSecret.count).toBe(1);
+      expect(fiveSecrets.count).toBe(5);
+      expect(fiveSecrets.queries.length).toBe(oneSecret.queries.length);
+      expect(fiveSecrets.queries.join('\n')).not.toMatch(/ciphertext|password_hash/i);
+    } finally {
+      await runtimeServer?.close();
+      await runtimePool?.end();
+      await adminPool.query(`REVOKE ALL ON ALL TABLES IN SCHEMA "${schema}" FROM "${runtimeRole}"`).catch(() => undefined);
+      await adminPool.query(`REVOKE ALL ON ALL SEQUENCES IN SCHEMA "${schema}" FROM "${runtimeRole}"`).catch(() => undefined);
+      await adminPool.query(`REVOKE ALL ON SCHEMA "${schema}" FROM "${runtimeRole}"`).catch(() => undefined);
+      await adminPool.query(`DROP ROLE IF EXISTS "${runtimeRole}"`).catch(() => undefined);
+    }
+  }, 45_000);
 
   it('persists encrypted secrets, groups, grants, audit logs and sessions across server restarts', async () => {
     let secretId: string;

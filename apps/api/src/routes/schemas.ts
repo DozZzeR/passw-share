@@ -46,7 +46,12 @@ const metadata = {
 
 export const listSecretsQuery = z.object({ projectId: id.optional(), domain: z.string().max(253).optional() }).strict();
 export const createSecretBody = z.object({ ...metadata, projectId: id, categoryId: id.optional(), payload }).strict();
-export const updateSecretBody = z.object({ ...metadata, expectedVersion: version, payload }).strict();
+export const updateSecretBody = z.object({ ...metadata, preserveUrl: z.boolean().optional(), expectedVersion: version, payload })
+  .strict()
+  .refine((data) => !(data.preserveUrl && data.url !== undefined), {
+    path: ['url'],
+    message: 'cannot combine preserveUrl with url',
+  });
 export const deleteSecretQuery = z.object({ expectedVersion: z.coerce.number().int().positive() }).strict();
 export const moveSecretBody = z.object({
   expectedVersion: version,

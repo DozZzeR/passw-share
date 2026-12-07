@@ -4,6 +4,7 @@
 
 1. Copy `docker/.env.example` to `docker/.env` (never commit `docker/.env`, `chmod 600 docker/.env`).
 2. Generate strong secrets (`openssl rand -hex 32`) for `POSTGRES_PASSWORD` (hex avoids URI-reserved characters) and `KEK_V1`.
+   Set `API_DB_PASSWORD` to a separate value from `openssl rand -hex 32`. This is also required when upgrading an existing volume. Run the normal Compose deployment below with the existing owner credentials. Its one-shot `migrate` service applies pending migrations and grants table-specific access to `passwshare_runtime` before the API starts. Keep the owner credentials for backups and the migration job. The runtime API and DEK rewrap CLI use the restricted role. Run future schema changes through the migration service.
 3. Set `PASSWSHARE_SITE_ADDRESS=vault.yourdomain.com`, `ALLOWED_ORIGINS=https://vault.yourdomain.com`, `SECURE_COOKIES=true`.
 4. For the first boot on an empty database, set a unique `BOOTSTRAP_ADMIN_EMAIL`, `BOOTSTRAP_ADMIN_NAME`, and a unique 12+ character `BOOTSTRAP_ADMIN_PASSWORD` in `docker/.env`.
 5. Start the stack:
@@ -25,11 +26,7 @@ Open `http://localhost:8080`.
 **Rule:** Never store PostgreSQL dumps and Master KEKs in the same backup bucket or location.
 - **Database backup (atomic dump, automated daily):**
   ```bash
-  DUMP="passwshare-$(date +%F).dump"
-  docker compose -f docker/docker-compose.yml --env-file docker/.env exec -T postgres \
-    sh -c 'pg_dump -U "$POSTGRES_USER" -Fc "$POSTGRES_DB"' > "${DUMP}.tmp" \
-    && mv "${DUMP}.tmp" "${DUMP}" \
-    || rm -f "${DUMP}.tmp"
+  sh docker/backup.sh /path/to/database-backups
   ```
 - **KEK backup (offline / KMS / hardware vault):**
   Store every `KEK_V<n>` (both active and historical versions needed for retained DB dumps) in an offline encrypted vault or secret manager separate from the DB host and backup storage.
@@ -74,7 +71,7 @@ API instances load `KEK_V*` at startup. Caddy is configured with `health_uri /he
    docker compose -f docker/docker-compose.yml --env-file docker/.env exec -T api \
      node apps/api/dist/cli/rewrap-all-deks.js --actor-email admin@example.com
    ```
-   - The CLI runs **without** schema migrations by default (pass `--migrate` only if explicitly desired).
+   - Run schema upgrades with the Compose migration service. The restricted runtime role can rewrap DEKs after migrations have completed.
    - Inspect the JSON output:
      - `failureCount` MUST be `0`. (If partial failures occurred, fix the cause and re-run with both `KEK_V1` and `KEK_V2`; already-rotated secrets are cleanly skipped.)
      - `referencedKekVersions` MUST NOT contain `1` (`[2]` on a populated DB, or `[]` on an empty DB).

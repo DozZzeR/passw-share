@@ -6,17 +6,11 @@ import {
   createSecretBody, deleteSecretQuery, idParams, listSecretsQuery, moveSecretBody, updateSecretBody,
 } from './schemas.js';
 
-export function secretRoutes(app: FastifyInstance, { vault, agents, limiter, config }: Services): void {
+export function secretRoutes(app: FastifyInstance, { vault, limiter, config }: Services): void {
   app.get('/secrets', async (request) => {
     const auth = requireAuth(request);
     const { projectId, domain } = listSecretsQuery.parse(request.query);
-    const secrets = await vault.listSecrets(auth.user.id, projectId, domain);
-    if (auth.via !== 'agent_key') return secrets;
-    const filtered = [];
-    for (const secret of secrets) {
-      if (!await agents.isPersonalProject(secret.projectId)) filtered.push(secret);
-    }
-    return filtered;
+    return vault.listSecrets(auth.user.id, projectId, domain, auth.via === 'agent_key');
   });
 
   app.post('/secrets', async (request, reply) => {
@@ -43,18 +37,18 @@ export function secretRoutes(app: FastifyInstance, { vault, agents, limiter, con
     const auth = requireAuth(request);
     const { id } = idParams.parse(request.params);
     if (auth.via === 'agent_key') {
-      limiter.consume(`agent-reveal:${auth.agentId}`, config.agentRevealLimit);
-      const visibleSecrets = await vault.listSecrets(auth.user.id);
-      const match = visibleSecrets.find((s) => s.id === id);
-      if (!match || await agents.isPersonalProject(match.projectId)) throw new DomainError('FORBIDDEN');
+      await limiter.consume(`agent-reveal:${auth.agentId}`, config.agentRevealLimit);
     } else {
-      limiter.consume(`reveal:${auth.user.id}`, config.revealLimit);
+      await limiter.consume(`reveal:${auth.user.id}`, config.revealLimit);
     }
-    return vault.revealSecret(
-      auth.user.id,
-      id,
-      auth.via === 'agent_key' ? { keyId: auth.keyId } : undefined,
-    );
+    try {
+      return await vault.revealSecret(auth.user.id, id, auth.via === 'agent_key' ? { keyId: auth.keyId } : undefined);
+    } catch (error) {
+      if (auth.via === 'agent_key' && error instanceof DomainError && error.code === 'NOT_FOUND') {
+        throw new DomainError('FORBIDDEN');
+      }
+      throw error;
+    }
   });
 
   app.post('/secrets/:id/move', async (request) => {

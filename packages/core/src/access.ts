@@ -1,6 +1,6 @@
 import { accessLevels, projectRoles } from './types.js';
 import type {
-  AccessGrant, AccessLevel, GrantRequest, GrantTarget, Id, Project, Secret, VaultSnapshot, Workspace,
+  AccessGrant, AccessLevel, GrantRequest, GrantTarget, Id, Project, Secret, SecretDirectory, User, VaultSnapshot, Workspace,
 } from './types.js';
 
 export function hasAccess(actual: AccessLevel, required: AccessLevel): boolean {
@@ -8,11 +8,11 @@ export function hasAccess(actual: AccessLevel, required: AccessLevel): boolean {
   return requiredRank >= 0 && accessLevels.indexOf(actual) >= requiredRank;
 }
 
-function privateScope(snapshot: VaultSnapshot, project: Project): boolean {
+function privateScope(snapshot: SecretDirectory, project: Project): boolean {
   return project.isPersonal || snapshot.workspaces.get(project.workspaceId)?.kind === 'personal';
 }
 
-function personalOwner(snapshot: VaultSnapshot, project: Project): Id | undefined {
+function personalOwner(snapshot: SecretDirectory, project: Project): Id | undefined {
   const workspace = snapshot.workspaces.get(project.workspaceId);
   return project.isPersonal && workspace?.kind === 'personal' ? workspace.ownerUserId : undefined;
 }
@@ -43,7 +43,7 @@ function matchesRole(projectId: Id, roleId: Id): boolean {
 }
 
 function matchesPrincipal(
-  snapshot: VaultSnapshot, userId: Id, projectId: Id, grant: AccessGrant,
+  snapshot: SecretDirectory, userId: Id, projectId: Id, grant: AccessGrant,
 ): boolean {
   switch (grant.principalType) {
     case 'user':
@@ -58,7 +58,7 @@ function matchesPrincipal(
 }
 
 function evaluateScope(
-  snapshot: VaultSnapshot, userId: Id, project: Project, categoryId?: Id, secretId?: Id,
+  snapshot: SecretDirectory, userId: Id, project: Project, categoryId?: Id, secretId?: Id,
 ): AccessLevel {
   const user = snapshot.users.get(userId);
   if (user?.status !== 'active') return 'none';
@@ -104,7 +104,7 @@ export function evaluateCategoryAccess(snapshot: VaultSnapshot, userId: Id, cate
   return project ? evaluateScope(snapshot, userId, project, category.id) : 'none';
 }
 
-export function evaluateSecretAccess(snapshot: VaultSnapshot, userId: Id, secretId: Id): AccessLevel {
+export function evaluateSecretAccess(snapshot: SecretDirectory, userId: Id, secretId: Id): AccessLevel {
   const secret = snapshot.secrets.get(secretId);
   const project = secret && snapshot.projects.get(secret.projectId);
   if (!secret || !project) return 'none';
@@ -242,7 +242,10 @@ export function canManageAgentCredentials(snapshot: VaultSnapshot, actorId: Id, 
   return true;
 }
 
-export function canRotateDeks(snapshot: VaultSnapshot, actorId: Id): boolean {
-  const actor = snapshot.users.get(actorId);
+export function canRotateDeksForUser(actor: User | undefined): boolean {
   return actor?.status === 'active' && actor.systemRole === 'super_admin';
+}
+
+export function canRotateDeks(snapshot: VaultSnapshot, actorId: Id): boolean {
+  return canRotateDeksForUser(snapshot.users.get(actorId));
 }

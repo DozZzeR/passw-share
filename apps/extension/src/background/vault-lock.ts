@@ -68,7 +68,7 @@ export function createVaultLockManager(
 
   const ensureUnlocked = async (): Promise<boolean> => {
     const state = await settings.load();
-    if (state.unlockMode === 'master_password' && state.encryptedVault !== null && ramKey === null) {
+    if (state.unlockMode === 'master_password' && ramKey === null) {
       return false;
     }
     if (state.unlockMode !== 'idle_lock') return true;

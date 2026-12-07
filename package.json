@@ -11,7 +11,8 @@
     "node": ">=22"
   },
   "scripts": {
-    "build": "tsc -b && tsc -p apps/web/test && tsc -p apps/extension/test && vite build apps/web && node apps/extension/scripts/build.mjs",
+    "build": "tsc -b && npm run typecheck:tests && vite build apps/web && node apps/extension/scripts/build.mjs",
+    "typecheck:tests": "tsc -p packages/core/test && tsc -p packages/mcp/test && tsc -p apps/api/test && tsc -p apps/web/test && tsc -p apps/extension/test",
     "test": "vitest run packages/core/test packages/mcp/test apps/api/test apps/web/test apps/extension/test",
     "lint": "eslint . --max-warnings=0",
     "start:api": "node apps/api/dist/server.js",
@@ -24,7 +25,7 @@
     "globals": "^15.14.0",
     "typescript": "^5.8.0",
     "typescript-eslint": "^8.24.0",
-    "vitest": "^3.0.0",
+    "vitest": "^4.1.12",
     "@testing-library/jest-dom": "^6.6.3",
     "@testing-library/react": "^16.2.0",
     "@testing-library/user-event": "^14.6.1",
@@ -37,7 +38,7 @@
   },
   "dependencies": {
     "fastify": "^5.2.1",
-    "zod": "^3.24.2",
+    "zod": "^4.6.6",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
   }

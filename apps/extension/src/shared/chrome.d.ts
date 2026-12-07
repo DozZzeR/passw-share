@@ -35,6 +35,13 @@ export interface ChromeApi {
   };
   tabs?: {
     query(queryInfo: { active?: boolean; currentWindow?: boolean }): Promise<{ id?: number; url?: string }[]>;
+    onRemoved?: {
+      addListener(listener: (tabId: number) => void): void;
+    };
+  };
+  action?: {
+    setBadgeText(details: { text: string; tabId?: number }): Promise<void> | void;
+    setBadgeBackgroundColor?(details: { color: string; tabId?: number }): Promise<void> | void;
   };
   permissions?: {
     request(permissions: { origins: string[] }): Promise<boolean>;

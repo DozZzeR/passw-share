@@ -1,5 +1,5 @@
 import type {
-  AccessGrant, AuditEvent, Category, EncryptedEnvelope, Group, Id, Project, ProjectMember, Secret, SecretPayload,
+  AccessGrant, AuditEvent, Category, EncryptedEnvelope, Group, Id, Project, ProjectMember, Secret, SecretDirectory, SecretPayload,
   User, VaultSnapshot, Workspace,
 } from './types.js';
 
@@ -46,6 +46,10 @@ export interface VaultStore {
   /** Returns a consistent snapshot detached from persisted records. */
   read(): Promise<VaultSnapshot>;
   /** Optional targeted lookups avoiding full-vault reads on authentication hot paths. */
+  readSecretDirectory?(actorId: Id, projectId?: Id, domain?: string): Promise<SecretDirectory>;
+  secretIds?(): AsyncIterable<Id>;
+  findSecret?(id: Id): Promise<Secret | undefined>;
+  referencedKekVersions?(): Promise<number[]>;
   findUserById?(id: Id): Promise<User | undefined>;
   findUserByEmail?(email: string): Promise<User | undefined>;
   /** Acquires all keys in canonical order. Callers must not nest acquisitions. */

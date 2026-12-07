@@ -1,7 +1,6 @@
-import { DomainError } from '@passw-share/core';
+import { DomainError, makeAuditEvent } from '@passw-share/core';
 import type { Id, ManagedUserStatus, User, VaultService } from '@passw-share/core';
 import { hashPassword, hashToken, newId, newToken } from '../security/auth-crypto.js';
-import { InMemoryAgentStore } from './agent-stores.js';
 import type { AgentAccountRecord, AgentKeyRecord, AgentStore } from './agent-stores.js';
 import { toPublicUser } from './auth-service.js';
 import type { PublicUser } from './auth-service.js';
@@ -58,25 +57,14 @@ function toPublicKey(k: AgentKeyRecord): PublicAgentKey {
  * Agents authenticate strictly with `pws_ag_...` Bearer keys and can never log in with passwords.
  */
 export class AgentService {
-  readonly #store: AgentStore;
-  readonly #checkPersonalProject: (projectId: Id) => Promise<boolean>;
-
   constructor(
     private readonly vault: VaultService,
-    private readonly now: () => number = Date.now,
-    store?: AgentStore,
-    isPersonalProject?: (projectId: Id) => Promise<boolean>,
-  ) {
-    this.#store = store ?? new InMemoryAgentStore();
-    this.#checkPersonalProject = isPersonalProject ?? (async () => false);
-  }
-
-  isPersonalProject(projectId: Id): Promise<boolean> {
-    return this.#checkPersonalProject(projectId);
-  }
+    private readonly now: () => number,
+    private readonly store: AgentStore,
+  ) {}
 
   async isAgentUser(userId: Id): Promise<boolean> {
-    return (await this.#store.getAgentByUserId(userId)) !== null;
+    return (await this.store.getAgentByUserId(userId)) !== null;
   }
 
   async createAgent(
@@ -102,7 +90,7 @@ export class AgentService {
       createdAt: this.now(),
     };
     try {
-      await this.#store.saveAgent(record);
+      await this.store.saveAgent(record);
     } catch (error) {
       await this.vault.setUserStatus(actorId, userId, 'disabled').catch(() => undefined);
       throw error;
@@ -112,7 +100,7 @@ export class AgentService {
 
   async listAgents(actorId: Id): Promise<PublicAgent[]> {
     if (!isAdmin(await this.vault.getUser(actorId))) throw new DomainError('FORBIDDEN');
-    const records = await this.#store.listAgents();
+    const records = await this.store.listAgents();
     const out: PublicAgent[] = [];
     for (const record of records) {
       const user = await this.vault.getUser(record.userId);
@@ -127,20 +115,20 @@ export class AgentService {
     status: ManagedUserStatus,
   ): Promise<PublicAgent> {
     if (!isAdmin(await this.vault.getUser(actorId))) throw new DomainError('FORBIDDEN');
-    const record = await this.#store.getAgent(agentId);
+    const record = await this.store.getAgent(agentId);
     if (!record) throw new DomainError('NOT_FOUND');
     // Update user status and bump persistent revocationEpoch first so pre-disable keys are immediately invalid across replicas.
     const updated = await this.vault.setUserStatus(actorId, record.userId, status);
     if (updated.status !== 'active') {
-      await this.revokeAllKeysForUser(record.userId);
+      await this.revokeAllKeysForUser(record.userId, updated.revocationEpoch!);
     }
     return this.#toPublicAgent(record, updated.status);
   }
 
-  async revokeAllKeysForUser(userId: Id): Promise<void> {
-    const agent = await this.#store.getAgentByUserId(userId);
+  async revokeAllKeysForUser(userId: Id, beforeEpoch: number): Promise<void> {
+    const agent = await this.store.getAgentByUserId(userId);
     if (!agent) return;
-    await this.#store.revokeAllKeysForAgent(agent.id, this.now());
+    await this.store.revokeAllKeysForAgent(agent.id, this.now(), beforeEpoch);
   }
 
   async createKey(
@@ -149,7 +137,7 @@ export class AgentService {
     input: { label: string; ttlDays?: number },
   ): Promise<{ key: string; record: PublicAgentKey }> {
     if (!isAdmin(await this.vault.getUser(actorId))) throw new DomainError('FORBIDDEN');
-    const agent = await this.#store.getAgent(agentId);
+    const agent = await this.store.getAgent(agentId);
     if (!agent) throw new DomainError('NOT_FOUND');
     if (!await this.vault.canManageAgentCredentials(actorId, agent.userId)) {
       throw new DomainError('FORBIDDEN');
@@ -171,9 +159,10 @@ export class AgentService {
       revokedAt: null,
       userRevocationEpoch: epochBefore,
     };
-    const saved = await this.#store.saveKeyIfActive(
+    const saved = await this.store.saveKeyIfActive(
       hashToken(rawKey),
       keyRecord,
+      this.#keyEvent(actorId, agentId, keyRecord.id, 'agent.key_issued'),
       async () => {
         const live = await this.vault.getUser(agent.userId);
         return live?.status === 'active' && (live.revocationEpoch ?? 0) === epochBefore;
@@ -185,11 +174,11 @@ export class AgentService {
     // Re-check persistent revocation epoch, live status, and actor privilege dominance to close concurrent races.
     const live = await this.vault.getUser(agent.userId);
     if (live?.status !== 'active' || (live.revocationEpoch ?? 0) !== epochBefore) {
-      await this.#store.revokeKey(agent.id, keyRecord.id, this.now());
+      await this.#revokeKey(actorId, agent.id, keyRecord.id);
       throw new DomainError('CONFLICT');
     }
     if (!await this.vault.canManageAgentCredentials(actorId, agent.userId)) {
-      await this.#store.revokeKey(agent.id, keyRecord.id, this.now());
+      await this.#revokeKey(actorId, agent.id, keyRecord.id);
       throw new DomainError('FORBIDDEN');
     }
 
@@ -198,23 +187,23 @@ export class AgentService {
 
   async listKeys(actorId: Id, agentId: Id): Promise<PublicAgentKey[]> {
     if (!isAdmin(await this.vault.getUser(actorId))) throw new DomainError('FORBIDDEN');
-    const agent = await this.#store.getAgent(agentId);
+    const agent = await this.store.getAgent(agentId);
     if (!agent) throw new DomainError('NOT_FOUND');
-    return (await this.#store.listKeys(agentId)).map(toPublicKey);
+    return (await this.store.listKeys(agentId)).map(toPublicKey);
   }
 
   async revokeKey(actorId: Id, agentId: Id, keyId: Id): Promise<{ revoked: boolean }> {
     if (!isAdmin(await this.vault.getUser(actorId))) throw new DomainError('FORBIDDEN');
-    const agent = await this.#store.getAgent(agentId);
+    const agent = await this.store.getAgent(agentId);
     if (!agent) throw new DomainError('NOT_FOUND');
-    const revoked = await this.#store.revokeKey(agentId, keyId, this.now());
+    const revoked = await this.#revokeKey(actorId, agentId, keyId);
     return { revoked };
   }
 
   /** Resolves an `pws_ag_...` API key on every request and re-checks live user status and revocation epoch. */
   async authenticateKey(rawKey: string): Promise<AgentAuthContext | null> {
     if (!rawKey.startsWith(AGENT_KEY_PREFIX)) return null;
-    const found = await this.#store.findKeyByHash(hashToken(rawKey));
+    const found = await this.store.findKeyByHash(hashToken(rawKey));
     if (!found || found.revokedAt !== null || found.expiresAt <= this.now()) return null;
     const user = await this.vault.getUser(found.userId);
     if (user?.status !== 'active' || (user.revocationEpoch ?? 0) !== found.userRevocationEpoch) return null;
@@ -224,6 +213,16 @@ export class AgentService {
       userId: user.id,
       user: toPublicUser(user),
     };
+  }
+
+  #keyEvent(actorId: Id, agentId: Id, keyId: Id, action: 'agent.key_issued' | 'agent.key_revoked') {
+    return makeAuditEvent({
+      id: newId(), occurredAt: new Date(this.now()).toISOString(), actorId, action, targetId: keyId, meta: { agentId },
+    });
+  }
+
+  #revokeKey(actorId: Id, agentId: Id, keyId: Id) {
+    return this.store.revokeKey(agentId, keyId, this.now(), this.#keyEvent(actorId, agentId, keyId, 'agent.key_revoked'));
   }
 
   #toPublicAgent(record: AgentAccountRecord, status: User['status']): PublicAgent {

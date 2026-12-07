@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { ROOT, setup } from './helpers.js';
 
 describe('AI Agent accounts, scoped API keys & read-only route ceiling', () => {
@@ -89,7 +89,10 @@ describe('AI Agent accounts, scoped API keys & read-only route ceiling', () => {
       },
     })).json<{ id: string }>();
 
+    const reads = vi.spyOn(t.store, 'read');
     const listedSee = await t.call({ method: 'GET', url: '/secrets', bearer: apiKey });
+    expect(reads).toHaveBeenCalledTimes(1);
+    reads.mockRestore();
     expect(listedSee.json<{ id: string }[]>().map((s) => s.id)).toEqual([allowedSecret.id]);
     expect((await t.call({ method: 'POST', url: `/secrets/${allowedSecret.id}/reveal`, bearer: apiKey })).statusCode).toBe(403);
     expect((await t.call({ method: 'POST', url: `/secrets/${hiddenSecret.id}/reveal`, bearer: apiKey })).statusCode).toBe(403);
@@ -133,9 +136,17 @@ describe('AI Agent accounts, scoped API keys & read-only route ceiling', () => {
     expect((await t.call({ method: 'POST', url: '/auth/connect-codes', bearer: apiKey })).statusCode).toBe(403);
     expect((await t.call({ method: 'GET', url: '/grants', bearer: apiKey })).statusCode).toBe(403);
 
-    // Revoking a specific key kills access immediately.
+    // Revoking a specific key kills access immediately, and re-revoking emits no duplicate audit event.
     await t.call({ method: 'DELETE', url: `/admin/agents/${agent.id}/keys/${keyRec.id}`, cookie: root.cookie });
     expect((await t.call({ method: 'GET', url: '/me', bearer: apiKey })).statusCode).toBe(401);
+    const auditCountAfterRevoke = t.store.readAudit().length;
+    await t.call({ method: 'DELETE', url: `/admin/agents/${agent.id}/keys/${keyRec.id}`, cookie: root.cookie });
+    expect(t.store.readAudit()).toHaveLength(auditCountAfterRevoke);
+
+    const audit = t.store.readAudit();
+    expect(audit).toEqual(expect.arrayContaining(['agent.key_issued', 'agent.key_revoked'].map((action) =>
+      expect.objectContaining({ action, targetId: keyRec.id, actorId: root.userId, meta: { agentId: agent.id } }))));
+    expect(JSON.stringify(audit)).not.toContain(apiKey);
 
     // Issue a second key, then disable via /admin/users/:id/status -> re-enable: old key stays revoked!
     const key2 = (await t.call({
@@ -148,12 +159,44 @@ describe('AI Agent accounts, scoped API keys & read-only route ceiling', () => {
       method: 'PATCH', url: `/admin/users/${agent.userId}/status`, cookie: root.cookie,
       payload: { status: 'disabled' },
     });
+    // Issuing a key while agent is disabled fails and writes no audit event.
+    const auditBeforeDisabledKey = t.store.readAudit().length;
+    expect((await t.call({
+      method: 'POST', url: `/admin/agents/${agent.id}/keys`, cookie: root.cookie,
+      payload: { label: 'while-disabled' },
+    })).statusCode).toBe(409);
+    expect(t.store.readAudit()).toHaveLength(auditBeforeDisabledKey);
+
     expect((await t.call({ method: 'GET', url: '/me', bearer: key2 })).statusCode).toBe(401);
     await t.call({
       method: 'PATCH', url: `/admin/agents/${agent.id}/status`, cookie: root.cookie,
       payload: { status: 'active' },
     });
     expect((await t.call({ method: 'GET', url: '/me', bearer: key2 })).statusCode).toBe(401);
+
+    const statusAudit = t.store.readAudit().filter((e) => e.action === 'user.status_changed' && e.targetId === agent.userId);
+    expect(statusAudit).toEqual([
+      expect.objectContaining({ actorId: root.userId, meta: { previous: 'active', current: 'disabled' } }),
+      expect.objectContaining({ actorId: root.userId, meta: { previous: 'disabled', current: 'active' } }),
+    ]);
+
+    // Listing N visible secrets performs O(1) store reads regardless of list size.
+    const extraKey = (await t.call({
+      method: 'POST', url: `/admin/agents/${agent.id}/keys`, cookie: root.cookie,
+      payload: { label: 'batch-reader' },
+    })).json<{ key: string }>().key;
+    await t.call({
+      method: 'POST', url: '/grants', cookie: root.cookie,
+      payload: { targetType: 'project', targetId: teamProj.id, principalType: 'user', principalId: agent.userId, level: 'see' },
+    });
+    for (let i = 0; i < 4; i += 1) {
+      await t.createSecret(root, teamProj.id, `pw-${i}`);
+    }
+    const multiReads = vi.spyOn(t.store, 'read');
+    const multiListed = await t.call({ method: 'GET', url: '/secrets', bearer: extraKey });
+    expect(multiListed.json<unknown[]>()).toHaveLength(6);
+    expect(multiReads).toHaveBeenCalledTimes(1);
+    multiReads.mockRestore();
   }, 15_000);
 
   it('enforces dedicated agentRevealLimit with 429 and Retry-After', async () => {

@@ -88,7 +88,7 @@ export function VaultView({ user }: { user?: PublicUser } = {}) {
                 await vault.updateSecret(id, input);
                 reveal.hide(); // the revealed payload is now outdated
               }}
-              onDone={close} onReload={reload}
+              onDone={() => setDialog((active) => active === dialog ? null : active)} onReload={reload}
             />
           </Modal>
         ) : null}
@@ -100,7 +100,7 @@ export function VaultView({ user }: { user?: PublicUser } = {}) {
                 await vault.moveSecret(id, input);
                 reveal.hideIf(id);
               }}
-              onDone={close} onReload={reload}
+              onDone={() => setDialog((active) => active === dialog ? null : active)} onReload={reload}
             />
           </Modal>
         ) : null}

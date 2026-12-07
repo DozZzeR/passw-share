@@ -204,4 +204,15 @@ export const migrations: readonly Migration[] = Object.freeze([
       ALTER TABLE agent_keys ADD COLUMN IF NOT EXISTS user_revocation_epoch INTEGER NOT NULL DEFAULT 0;
     `,
   },
+  {
+    version: '006_rate_limits',
+    sql: `
+      CREATE TABLE rate_limits (
+        bucket TEXT PRIMARY KEY,
+        hits INTEGER NOT NULL,
+        expires_at TIMESTAMPTZ NOT NULL
+      );
+      CREATE INDEX rate_limits_expiry_idx ON rate_limits (expires_at);
+    `,
+  },
 ]);

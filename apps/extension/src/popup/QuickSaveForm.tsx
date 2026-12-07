@@ -1,6 +1,6 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
-import type { CreateSecretInput, Id, Project, SecretSummary } from '../shared/types.js';
+import type { CreateSecretInput, Id, PendingSaveSummary, Project, SecretSummary } from '../shared/types.js';
 import { extractSafeTabOrigin, validateSecretUrl } from '../shared/url.js';
 import { formatPopupError, PopupError } from './messenger.js';
 import type { ActiveTabInfo, PopupTransport } from './messenger.js';
@@ -11,6 +11,7 @@ interface QuickSaveFormProps {
   projects: readonly Project[];
   defaultProjectId: Id;
   activeTab: ActiveTabInfo;
+  initialDraft?: PendingSaveSummary | null;
   onSaved: (secret: SecretSummary) => void;
   onCancel: () => void;
 }
@@ -21,16 +22,31 @@ interface QuickSaveFormProps {
  * projects and retry without re-entering the credential.
  */
 export function QuickSaveForm({
-  transport, profileId, projects, defaultProjectId, activeTab, onSaved, onCancel,
+  transport, profileId, projects, defaultProjectId, activeTab, initialDraft, onSaved, onCancel,
 }: QuickSaveFormProps) {
   const [projectId, setProjectId] = useState<Id>(defaultProjectId);
-  const [title, setTitle] = useState(activeTab.hostname ?? '');
-  const [domain, setDomain] = useState(activeTab.hostname ?? '');
-  const [url, setUrl] = useState(extractSafeTabOrigin(activeTab.url) ?? '');
-  const [username, setUsername] = useState('');
-  const [password, setPassword] = useState('');
+  const [title, setTitle] = useState(initialDraft?.domain ?? activeTab.hostname ?? '');
+  const [domain, setDomain] = useState(initialDraft?.domain ?? activeTab.hostname ?? '');
+  const [url, setUrl] = useState(initialDraft?.origin ?? extractSafeTabOrigin(activeTab.url) ?? '');
+  const [username, setUsername] = useState(initialDraft?.username ?? '');
+  const [password, setPassword] = useState(initialDraft?.password ?? '');
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (!initialDraft) return;
+    const remaining = initialDraft.expiresAt - Date.now();
+    if (remaining <= 0) {
+      setPassword('');
+      onCancel();
+      return;
+    }
+    const timer = setTimeout(() => {
+      setPassword('');
+      onCancel();
+    }, remaining);
+    return () => clearTimeout(timer);
+  }, [initialDraft, onCancel]);
 
   const submit = async (event: FormEvent) => {
     event.preventDefault();
@@ -50,6 +66,13 @@ export function QuickSaveForm({
         type: 'CREATE_SECRET',
         input,
         ...(profileId ? { profileId } : {}),
+        ...(initialDraft
+          ? {
+            pendingSaveId: initialDraft.id,
+            ...(typeof activeTab.tabId === 'number' ? { pendingSaveTabId: activeTab.tabId } : {}),
+            pendingSaveOrigin: initialDraft.origin,
+          }
+          : {}),
       });
       setPassword('');
       onSaved(created);

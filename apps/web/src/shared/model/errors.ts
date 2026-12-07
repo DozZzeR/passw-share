@@ -19,8 +19,10 @@ const issueMessages: Record<string, string> = {
   too_small: 'Value is too short or missing.',
   too_big: 'Value is too long.',
   invalid_string: 'Invalid format.',
+  invalid_format: 'Invalid format.',
   invalid_type: 'This field is required.',
   invalid_enum_value: 'Unsupported value.',
+  invalid_value: 'Unsupported value.',
   unrecognized_keys: 'Unexpected field.',
 };
 

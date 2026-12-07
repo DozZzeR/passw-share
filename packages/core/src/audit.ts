@@ -15,6 +15,7 @@ const scope: Validator = (value) => value === 'project' || value === 'category' 
 const reason: Validator = (value) => value === 'manual' || value === 'moved' || value === 'deleted';
 const teamWorkspaceKind: Validator = (value) => value === 'company' || value === 'client';
 const role: Validator = (value) => projectRoles.some((candidate) => candidate === value);
+const userStatus: Validator = (value) => value === 'active' || value === 'disabled' || value === 'invited';
 const secretMeta = { projectId: id, categoryId: nullableId, version };
 const secretRevealMeta = { ...secretMeta, keyId: optionalId };
 const grantMeta = { targetType: scope, targetId: id, level };
@@ -49,6 +50,9 @@ const schemas: {
   },
   'grant.created': { target: 'grant', fields: grantMeta },
   'grant.revoked': { target: 'grant', fields: { ...grantMeta, reason } },
+  'user.status_changed': { target: 'user', fields: { previous: userStatus, current: userStatus } },
+  'agent.key_issued': { target: 'agent_key', fields: { agentId: id } },
+  'agent.key_revoked': { target: 'agent_key', fields: { agentId: id } },
   'auth.login': { target: 'user', fields: {} },
   'auth.login_failed': { target: 'user', fields: {} },
   'user.invited': { target: 'user', fields: {} },

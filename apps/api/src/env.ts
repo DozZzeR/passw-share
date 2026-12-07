@@ -43,7 +43,7 @@ const trustProxySchema = z.string().trim().default('false').transform((value, ct
   if (value === 'true') return true;
   if (/^[1-9][0-9]*$/.test(value)) return Number.parseInt(value, 10);
   if (/^[0-9a-fA-F.:/,a-z,\s-]+$/.test(value)) return value;
-  ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'invalid TRUST_PROXY setting' });
+  ctx.addIssue({ code: 'custom', message: 'invalid TRUST_PROXY setting' });
   return z.NEVER;
 });
 

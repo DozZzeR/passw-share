@@ -1,4 +1,4 @@
-import type { Id } from '@passw-share/core';
+import type { AuditEvent, Id } from '@passw-share/core';
 import type { Pool } from 'pg';
 import type {
   AgentAccountRecord, AgentKeyLookup, AgentKeyRecord, AgentStore,
@@ -90,6 +90,7 @@ export class PostgresAgentStore implements AgentStore {
   async saveKeyIfActive(
     keyHash: string,
     key: AgentKeyRecord,
+    event: AuditEvent,
     _isUserActive?: () => Promise<boolean>,
     expectedEpoch?: number,
   ): Promise<boolean> {
@@ -117,6 +118,10 @@ export class PostgresAgentStore implements AgentStore {
          VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
         [keyHash, key.id, key.agentId, key.label, key.prefix, key.expiresAt, key.createdAt, key.revokedAt, userRow.revocation_epoch],
       );
+      await client.query(`
+        INSERT INTO audit_logs (id, occurred_at, actor_id, action, target_type, target_id, meta)
+        VALUES ($1, $2, $3, $4, $5, $6, $7::jsonb)
+      `, [event.id, event.occurredAt, event.actorId, event.action, event.targetType, event.targetId, JSON.stringify(event.meta)]);
       await client.query('COMMIT');
       return true;
     } catch (error) {
@@ -153,15 +158,19 @@ export class PostgresAgentStore implements AgentStore {
     return res.rows.map(toKey);
   }
 
-  async revokeKey(agentId: Id, keyId: Id, revokedAt: number): Promise<boolean> {
+  async revokeKey(agentId: Id, keyId: Id, revokedAt: number, event: AuditEvent): Promise<boolean> {
     const res = await this.pool.query(
-      'UPDATE agent_keys SET revoked_at = $3 WHERE agent_id = $1 AND id = $2 AND revoked_at IS NULL',
-      [agentId, keyId, revokedAt],
+      `WITH revoked AS (
+        UPDATE agent_keys SET revoked_at = $3 WHERE agent_id = $1 AND id = $2 AND revoked_at IS NULL RETURNING id
+      )
+      INSERT INTO audit_logs (id, occurred_at, actor_id, action, target_type, target_id, meta)
+      SELECT $4, $5, $6, $7, $8, revoked.id, $9::jsonb FROM revoked`,
+      [agentId, keyId, revokedAt, event.id, event.occurredAt, event.actorId, event.action, event.targetType, JSON.stringify(event.meta)],
     );
     return (res.rowCount ?? 0) > 0;
   }
 
-  async revokeAllKeysForAgent(agentId: Id, revokedAt: number): Promise<void> {
+  async revokeAllKeysForAgent(agentId: Id, revokedAt: number, beforeEpoch: number): Promise<void> {
     const client = await this.pool.connect();
     let broken = false;
     try {
@@ -172,8 +181,8 @@ export class PostgresAgentStore implements AgentStore {
         [agentId],
       );
       await client.query(
-        'UPDATE agent_keys SET revoked_at = $2 WHERE agent_id = $1 AND revoked_at IS NULL',
-        [agentId, revokedAt],
+        'UPDATE agent_keys SET revoked_at = $2 WHERE agent_id = $1 AND revoked_at IS NULL AND user_revocation_epoch < $3',
+        [agentId, revokedAt, beforeEpoch],
       );
       await client.query('COMMIT');
     } catch (error) {

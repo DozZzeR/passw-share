@@ -295,4 +295,82 @@ describe('Extension Popup UI', () => {
     await user.click(within(screen.getByTestId('ext-secret-s-direct')).getByRole('button', { name: 'Reveal' }));
     expect(await screen.findByTestId('ext-revealed-password')).toHaveTextContent('shared-db-password');
   });
+
+  it('shows pending-save banner with prefilled Quick Save and lets user disable save badge or manage excluded domains', async () => {
+    let savePromptEnabled = true;
+    let neverSaveDomains = ['skip.example.test'];
+    let pendingDraft: { id: string; domain: string; origin: string; username: string; password: string; expiresAt: number } | null = {
+      id: 'ps_1',
+      domain: 'github.com',
+      origin: 'https://github.com',
+      username: 'new-dana',
+      password: 'new-typed-password',
+      expiresAt: Date.now() + 60_000,
+    };
+
+    const { transport, sent } = makeTransport(async (msg) => {
+      switch (msg.type) {
+        case 'GET_STATUS':
+          return {
+            apiBaseUrl: 'https://vault.test/api',
+            user: userProfile,
+            savePromptEnabled,
+            neverSaveDomains,
+          };
+        case 'LIST_PROJECTS':
+          return [{ id: 'p1', workspaceId: 'w1', name: 'Personal', createdBy: 'u1', isPersonal: true }];
+        case 'LIST_CATEGORIES':
+          return [];
+        case 'LIST_SECRETS':
+          return [];
+        case 'GET_PENDING_SAVE':
+          return pendingDraft;
+        case 'CREATE_SECRET':
+          pendingDraft = null;
+          return { id: 's-saved', projectId: msg.input.projectId, title: msg.input.title, domain: msg.input.domain, username: msg.input.username, version: 1 };
+        case 'SET_SAVE_PROMPT_SETTINGS':
+          if (msg.enabled !== undefined) savePromptEnabled = msg.enabled;
+          if (msg.removeNeverDomain) neverSaveDomains = neverSaveDomains.filter((d) => d !== msg.removeNeverDomain);
+          return {
+            apiBaseUrl: 'https://vault.test/api',
+            user: userProfile,
+            savePromptEnabled,
+            neverSaveDomains,
+          };
+        default:
+          return null;
+      }
+    }, { tabId: 42, url: 'https://github.com', hostname: 'github.com' });
+
+    const user = userEvent.setup();
+    render(<PopupApp transport={transport} />);
+
+    // Banner surfaces the pending save draft and opens prefilled Quick Save form.
+    expect(await screen.findByText(/Save new login for/i)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Save…' }));
+    expect(screen.getByLabelText('Username')).toHaveValue('new-dana');
+    expect(screen.getByLabelText('Password')).toHaveValue('new-typed-password');
+    await user.click(screen.getByRole('button', { name: 'Save secret' }));
+
+    expect(await screen.findByTestId('ext-secret-s-saved')).toBeInTheDocument();
+    expect(sent).toContainEqual(expect.objectContaining({
+      type: 'CREATE_SECRET',
+      pendingSaveId: 'ps_1',
+      pendingSaveTabId: 42,
+      pendingSaveOrigin: 'https://github.com',
+    }));
+
+    // Security settings let user disable the badge 100% and remove excluded domains.
+    await user.click(screen.getByRole('button', { name: 'Security' }));
+    const checkbox = await screen.findByRole('checkbox', { name: /Show .* badge on icon/i });
+    expect(checkbox).toBeChecked();
+    await user.click(checkbox);
+    expect(sent).toContainEqual({ type: 'SET_SAVE_PROMPT_SETTINGS', enabled: false });
+    expect(checkbox).not.toBeChecked();
+
+    expect(screen.getByText('skip.example.test')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Remove' }));
+    expect(sent).toContainEqual({ type: 'SET_SAVE_PROMPT_SETTINGS', removeNeverDomain: 'skip.example.test' });
+    expect(screen.queryByText('skip.example.test')).not.toBeInTheDocument();
+  }, 15_000);
 });

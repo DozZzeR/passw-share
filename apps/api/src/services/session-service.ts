@@ -81,9 +81,9 @@ export class SessionService implements SessionStore {
     this.#revokeSync(sessionId);
   }
 
-  async revokeUser(userId: Id): Promise<void> {
+  async revokeUser(userId: Id, beforeEpoch: number): Promise<void> {
     for (const session of [...this.#sessions.values()]) {
-      if (session.userId === userId) this.#revokeSync(session.id);
+      if (session.userId === userId && session.userRevocationEpoch < beforeEpoch) this.#revokeSync(session.id);
     }
   }
 

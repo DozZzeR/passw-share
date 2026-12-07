@@ -17,17 +17,20 @@ import { secretRoutes } from './routes/secrets.js';
 import { userRoutes } from './routes/users.js';
 import { workspaceRoutes } from './routes/workspaces.js';
 import { AgentService } from './services/agent-service.js';
+import { InMemoryAgentStore } from './services/agent-stores.js';
 import type { AgentStore } from './services/agent-stores.js';
 import { AuditService } from './services/audit-service.js';
 import type { AuditReader } from './services/audit-service.js';
 import { AuthService } from './services/auth-service.js';
 import type { ConnectCodeStore, InviteStore, SessionStore } from './services/auth-stores.js';
+import type { RequestLimiter } from './services/rate-limiter.js';
 import { RateLimiter } from './services/rate-limiter.js';
 import { SessionService } from './services/session-service.js';
 
 export interface AppDeps {
   store: VaultStore & AuditReader;
   crypto: VaultCrypto;
+  limiter?: RequestLimiter;
   sessions?: SessionStore;
   invites?: InviteStore;
   connectCodes?: ConnectCodeStore;
@@ -46,7 +49,7 @@ export interface Services {
   auth: AuthService;
   agents: AgentService;
   audit: AuditService;
-  limiter: RateLimiter;
+  limiter: RequestLimiter;
 }
 
 export type { ApiConfig } from './config.js';
@@ -59,15 +62,13 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   const config = resolveConfig(deps.config);
   const now = deps.now ?? Date.now;
   const vault = new VaultService(deps.store, deps.crypto);
-  const limiter = new RateLimiter(now);
+  const limiter = deps.limiter ?? new RateLimiter(now);
   const sessions = deps.sessions ?? new SessionService(config, now);
-  const agents = new AgentService(vault, now, deps.agents, async (projectId) => {
-    const snapshot = await deps.store.read();
-    return snapshot.projects.get(projectId)?.isPersonal === true;
-  });
+  const agentStore = deps.agents ?? new InMemoryAgentStore((event) => deps.store.commit({ audit: [event] }));
+  const agents = new AgentService(vault, now, agentStore);
   const auth = new AuthService(vault, sessions, limiter, config, now, deps.invites, deps.connectCodes, {
     isAgentUser: (userId) => agents.isAgentUser(userId),
-    onUserDisabled: (userId) => agents.revokeAllKeysForUser(userId),
+    onUserDisabled: (userId, epoch) => agents.revokeAllKeysForUser(userId, epoch),
   });
   const services: Services = {
     config, vault, limiter, auth, agents,

@@ -32,6 +32,7 @@ export function SecretForm({
 }: SecretFormProps) {
   const [title, setTitle] = useState(secret?.title ?? '');
   const [url, setUrl] = useState('');
+  const [clearUrl, setClearUrl] = useState(false);
   const [domain, setDomain] = useState(secret?.domain ?? '');
   const [username, setUsername] = useState(secret?.username ?? '');
   const [categoryId, setCategoryId] = useState('');
@@ -57,10 +58,10 @@ export function SecretForm({
   const submit = (event: FormEvent) => {
     event.preventDefault();
     if (!loaded) return;
-    const metadata = compact({ title: title.trim(), url: url.trim(), domain: domain.trim(), username });
+    const metadata = compact({ title: title.trim(), url: clearUrl ? '' : url.trim(), domain: domain.trim(), username });
     const payload: SecretPayload = { password, ...compact({ notes }), ...(keptFields ? { fields: keptFields } : {}) };
     void run(async () => {
-      if (secret) await onUpdate(secret.id, { ...metadata, expectedVersion: secret.version, payload });
+      if (secret) await onUpdate(secret.id, { ...metadata, ...(!clearUrl && !url.trim() ? { preserveUrl: true } : {}), expectedVersion: secret.version, payload });
       else await onCreate({ ...metadata, ...compact({ categoryId: categoryId.trim() }), projectId, payload });
       setPassword('');
       onDone();
@@ -79,9 +80,9 @@ export function SecretForm({
         </p>
       ) : null}
       <Field label="Title" required value={title} onValueChange={setTitle} error={fields.title} />
-      <Field label="URL" type="url" value={url} onValueChange={setUrl} error={fields.url} />
+      <Field label="URL" type="url" disabled={clearUrl} value={url} onValueChange={setUrl} error={fields.url} />
       {secret ? (
-        <p className="pws-hint" role="note">The stored URL is not shown here and is cleared on save unless you re-enter it.</p>
+        <label><input type="checkbox" checked={clearUrl} onChange={(event) => setClearUrl(event.target.checked)} /> Clear stored URL</label>
       ) : null}
       <Field label="Domain" value={domain} onValueChange={setDomain} error={fields.domain} />
       <Field

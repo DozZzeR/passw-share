@@ -6,6 +6,11 @@ const bare = ['cry', 'pto'].join('');
 const prefixed = ['node', bare].join(':');
 const confinementId = 'critic/crypto-confinement';
 const routeId = 'critic/api-route-boundary';
+// These text-based boundary rules use the real file globs and need no TypeScript project.
+const eslint = new ESLint({
+  ruleFilter: ({ ruleId }) => ruleId === confinementId || ruleId === routeId,
+  overrideConfig: { languageOptions: { parserOptions: { projectService: false } } },
+});
 
 function fixturesFor(specifier: string): string[] {
   return [
@@ -17,7 +22,7 @@ function fixturesFor(specifier: string): string[] {
   ];
 }
 
-async function ruleIds(eslint: ESLint, text: string, filePath: string) {
+async function ruleIds(text: string, filePath: string) {
   const [result] = await eslint.lintText(text, { filePath });
   expect(result?.fatalErrorCount).toBe(0);
   return result?.messages.map(({ ruleId }) => ruleId) ?? [];
@@ -49,23 +54,21 @@ it('declares both boundary rules in the scope checker format', () => {
 });
 
 it('confines both crypto specifiers to the two allowed modules', async () => {
-  const eslint = new ESLint();
   for (const fixture of [...fixturesFor(prefixed), ...fixturesFor(bare)]) {
     for (const outside of ['packages/core/src/fixture.js', 'apps/api/src/services/fixture.js', 'apps/api/test/fixture.js']) {
-      expect(await ruleIds(eslint, fixture, outside)).toContain(confinementId);
+      expect(await ruleIds(fixture, outside)).toContain(confinementId);
     }
     for (const allowed of ['packages/core/src/crypto.ts', 'apps/api/src/security/auth-crypto.ts']) {
-      expect(await ruleIds(eslint, fixture, allowed)).not.toContain(confinementId);
+      expect(await ruleIds(fixture, allowed)).not.toContain(confinementId);
     }
   }
 
   for (const safe of ["import './crypto.js';", "import '../security/auth-crypto.js';", "const cryptography = 1;"]) {
-    expect(await ruleIds(eslint, safe, 'packages/core/src/fixture.js')).not.toContain(confinementId);
+    expect(await ruleIds(safe, 'packages/core/src/fixture.js')).not.toContain(confinementId);
   }
 }, 30_000);
 
 it('keeps routes away from the store and every crypto module', async () => {
-  const eslint = new ESLint();
   const route = 'apps/api/src/routes/fixture.js';
   const forbidden = [
     ...fixturesFor(prefixed),
@@ -74,9 +77,9 @@ it('keeps routes away from the store and every crypto module', async () => {
     "import { hashToken } from '../security/auth-" + bare + ".js';",
   ];
   for (const fixture of forbidden) {
-    expect(await ruleIds(eslint, fixture, route)).toContain(routeId);
+    expect(await ruleIds(fixture, route)).toContain(routeId);
   }
-  expect(await ruleIds(eslint, "import { z } from 'zod';", route)).not.toContain(routeId);
-  expect(await ruleIds(eslint, "import { InMemoryVaultStore } from '@passw-share/core';",
+  expect(await ruleIds("import { z } from 'zod';", route)).not.toContain(routeId);
+  expect(await ruleIds("import { InMemoryVaultStore } from '@passw-share/core';",
     'apps/api/src/app-fixture.js')).not.toContain(routeId);
 }, 30_000);

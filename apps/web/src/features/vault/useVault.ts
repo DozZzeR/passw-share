@@ -64,7 +64,7 @@ export function useVault() {
   const secrets = useMemo(
     () => (projectId === SHARED_PROJECT_ID
       ? rawSecrets.filter((item) => !knownProjectIds.has(item.projectId))
-      : rawSecrets),
+      : rawSecrets.filter((item) => item.projectId === projectId)),
     [projectId, rawSecrets, knownProjectIds],
   );
 
@@ -90,9 +90,14 @@ export function useVault() {
   }, []);
 
   const createSecret = useCallback(async (input: CreateSecretInput) => {
+    const ticket = generation.current;
     const created = await secretApi.create(input);
-    if (created.projectId === projectId) setRawSecrets((list) => [...list, created]);
-  }, [projectId]);
+    const wantedDomain = domain.trim().toLowerCase();
+    if (ticket === generation.current && created.projectId === projectId &&
+        (!wantedDomain || created.domain?.trim().toLowerCase() === wantedDomain)) {
+      setRawSecrets((list) => [...list.filter((item) => item.id !== created.id), created]);
+    }
+  }, [projectId, domain]);
 
   const updateSecret = useCallback(async (id: Id, input: UpdateSecretInput) => {
     replace(await secretApi.update(id, input));

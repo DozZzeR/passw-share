@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AUTO_HIDE_MS, CLIPBOARD_CLEAR_MS } from '../shared/types.js';
-import type { Category, Id, Project, SecretPayload, SecretSummary } from '../shared/types.js';
+import type { Category, Id, PendingSaveSummary, Project, SecretPayload, SecretSummary } from '../shared/types.js';
 import { formatPopupError, PopupError } from './messenger.js';
 import type { ActiveTabInfo, PopupTransport } from './messenger.js';
 import { QuickSaveForm } from './QuickSaveForm.js';
@@ -12,9 +12,10 @@ interface VaultPopupProps {
   profileId?: Id;
   activeTab: ActiveTabInfo;
   onUnauthorized: () => void;
+  onSettingsChanged?: () => void;
 }
 
-export function VaultPopup({ transport, profileId, activeTab, onUnauthorized }: VaultPopupProps) {
+export function VaultPopup({ transport, profileId, activeTab, onUnauthorized, onSettingsChanged }: VaultPopupProps) {
   const [projects, setProjects] = useState<Project[]>([]);
   const [projectId, setProjectId] = useState<Id>('');
   const [categories, setCategories] = useState<Category[]>([]);
@@ -24,6 +25,8 @@ export function VaultPopup({ transport, profileId, activeTab, onUnauthorized }: 
   const [revealed, setRevealed] = useState<{ secretId: Id; password: string } | null>(null);
   const [copiedId, setCopiedId] = useState<Id | null>(null);
   const [showQuickSave, setShowQuickSave] = useState(false);
+  const [pendingSave, setPendingSave] = useState<PendingSaveSummary | null>(null);
+  const [quickSaveDraft, setQuickSaveDraft] = useState<PendingSaveSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const revealTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -47,6 +50,47 @@ export function VaultPopup({ transport, profileId, activeTab, onUnauthorized }: 
   }, [hideReveal, onUnauthorized]);
 
   useEffect(() => () => hideReveal(), [hideReveal]);
+
+  useEffect(() => {
+    if (typeof activeTab.tabId !== 'number') return;
+    let active = true;
+    transport.send<PendingSaveSummary | null>({
+      type: 'GET_PENDING_SAVE',
+      tabId: activeTab.tabId,
+      ...(activeTab.url ? { origin: activeTab.url } : {}),
+    }).then(
+      (draft) => {
+        if (active && draft) setPendingSave(draft);
+      },
+      () => undefined,
+    );
+    return () => {
+      active = false;
+    };
+  }, [transport, activeTab.tabId, activeTab.url]);
+
+  useEffect(() => {
+    if (!pendingSave) return;
+    const remaining = pendingSave.expiresAt - Date.now();
+    if (remaining <= 0) {
+      setPendingSave(null);
+      return;
+    }
+    const timer = setTimeout(() => setPendingSave(null), remaining);
+    return () => clearTimeout(timer);
+  }, [pendingSave]);
+
+  const discardPendingSave = async (neverForDomain: boolean) => {
+    if (!pendingSave) return;
+    const target = pendingSave;
+    setPendingSave(null);
+    await transport.send({
+      type: 'DISCARD_PENDING_SAVE',
+      pendingSaveId: target.id,
+      ...(neverForDomain ? { neverForDomain: true, domain: target.domain } : {}),
+    }).catch(() => undefined);
+    if (neverForDomain) onSettingsChanged?.();
+  };
 
   useEffect(() => {
     let active = true;
@@ -146,12 +190,18 @@ export function VaultPopup({ transport, profileId, activeTab, onUnauthorized }: 
         projects={projects}
         defaultProjectId={(projectId && projectId !== SHARED_PROJECT_ID ? projectId : '') || personal?.id || ''}
         activeTab={activeTab}
+        initialDraft={quickSaveDraft}
         onSaved={(created) => {
           setShowQuickSave(false);
+          if (quickSaveDraft && pendingSave?.id === quickSaveDraft.id) setPendingSave(null);
+          setQuickSaveDraft(null);
           if (created.projectId === projectId) setSecrets((list) => [...list, created]);
           else setProjectId(created.projectId);
         }}
-        onCancel={() => setShowQuickSave(false)}
+        onCancel={() => {
+          setShowQuickSave(false);
+          setQuickSaveDraft(null);
+        }}
       />
     );
   }
@@ -159,6 +209,32 @@ export function VaultPopup({ transport, profileId, activeTab, onUnauthorized }: 
   return (
     <section aria-label="Extension vault" className="pws-vault">
       {error ? <p role="alert" className="pws-alert">{error}</p> : null}
+      {pendingSave ? (
+        <div role="status" className="pws-banner">
+          <div>
+            Save new login for <strong>{pendingSave.domain}</strong>
+            {pendingSave.username ? ` (${pendingSave.username})` : ''}?
+          </div>
+          <div className="pws-row" style={{ marginTop: '6px' }}>
+            <button
+              type="button"
+              className="pws-btn pws-btn--primary"
+              onClick={() => {
+                setQuickSaveDraft(pendingSave);
+                setShowQuickSave(true);
+              }}
+            >
+              Save…
+            </button>
+            <button type="button" className="pws-btn" onClick={() => void discardPendingSave(false)}>
+              Dismiss
+            </button>
+            <button type="button" className="pws-btn" onClick={() => void discardPendingSave(true)}>
+              Never for this site
+            </button>
+          </div>
+        </div>
+      ) : null}
       <div className="pws-controls">
         <label className="pws-field">
           <span>Project</span>
@@ -223,7 +299,7 @@ export function VaultPopup({ transport, profileId, activeTab, onUnauthorized }: 
                       className="pws-btn"
                       onClick={() => void handleCopy(secret.id, revealed.password)}
                     >
-                      {copiedId === secret.id ? 'Copied (45s)' : 'Copy'}
+                      {copiedId === secret.id ? 'Copied · clear requested' : 'Copy'}
                     </button>
                     <button type="button" className="pws-btn" onClick={hideReveal}>Hide</button>
                   </div>

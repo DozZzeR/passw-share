@@ -20,6 +20,8 @@ const emptyStatus: SessionStatus = {
   idleLockMinutes: 15,
   locked: false,
   hasEncryptedVault: false,
+  savePromptEnabled: true,
+  neverSaveDomains: [],
 };
 
 function normalizeStatus(raw: Partial<SessionStatus>): SessionStatus {
@@ -38,6 +40,8 @@ function normalizeStatus(raw: Partial<SessionStatus>): SessionStatus {
     idleLockMinutes: raw.idleLockMinutes ?? 15,
     locked: raw.locked ?? false,
     hasEncryptedVault: raw.hasEncryptedVault ?? false,
+    savePromptEnabled: raw.savePromptEnabled ?? true,
+    neverSaveDomains: Array.isArray(raw.neverSaveDomains) ? raw.neverSaveDomains : [],
   };
 }
 
@@ -224,6 +228,8 @@ export function PopupApp({ transport }: PopupAppProps = {}) {
           transport={client}
           currentMode={status.unlockMode}
           currentIdleMinutes={status.idleLockMinutes}
+          savePromptEnabled={status.savePromptEnabled ?? true}
+          neverSaveDomains={status.neverSaveDomains ?? []}
           onUpdated={(next) => setStatus(normalizeStatus(next))}
           onClose={() => setShowSecurity(false)}
         />
@@ -243,6 +249,9 @@ export function PopupApp({ transport }: PopupAppProps = {}) {
           activeTab={activeTab}
           onUnauthorized={() => {
             setStatus((prev) => ({ ...prev, user: null }));
+            void refreshStatus().catch(() => undefined);
+          }}
+          onSettingsChanged={() => {
             void refreshStatus().catch(() => undefined);
           }}
         />
