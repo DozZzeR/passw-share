@@ -20,7 +20,17 @@ export interface Registration {
   email: string;
   name: string;
   passwordHash: string;
+  /** Server-level right to create shared projects (the server's default for new users). */
+  canCreateProjects?: boolean;
 }
+
+/** A shared project as server admins see it: metadata and members, never secrets. */
+export interface ManagedProject extends Project {
+  members: ProjectMember[];
+}
+
+/** Workspace that holds shared projects created without an explicit workspace. */
+export const SHARED_WORKSPACE_ID = 'shared-projects';
 
 export interface RegistrationResult {
   userId: Id;
@@ -164,6 +174,20 @@ function liveSecretGrants(snapshot: VaultSnapshot, secretId: Id): AccessGrant[] 
     grant.targetType === 'secret' && grant.targetId === secretId && grant.revokedAt == null);
 }
 
+/** Projects (with membership or a personal vault) and groups a user appears in. */
+function userFootprint(snapshot: VaultSnapshot, userId: Id): { projects: Id[]; groups: Id[] } {
+  const projects = new Set(snapshot.projectMembers.filter((m) => m.userId === userId).map((m) => m.projectId));
+  for (const project of snapshot.projects.values()) {
+    if (project.isPersonal && snapshot.workspaces.get(project.workspaceId)?.ownerUserId === userId) projects.add(project.id);
+  }
+  const groups = [...snapshot.groups.values()].filter((g) => g.memberUserIds.includes(userId)).map((g) => g.id);
+  return { projects: [...projects].sort(), groups: groups.sort() };
+}
+
+function sameIds(left: readonly Id[], right: readonly Id[]): boolean {
+  return left.length === right.length && left.every((id, index) => id === right[index]);
+}
+
 export class VaultService {
   constructor(private readonly store: VaultStore, private readonly crypto: VaultCrypto) {}
 
@@ -171,7 +195,7 @@ export class VaultService {
     const email = normalizeEmail(input.email);
     const user: User = {
       id: this.crypto.generateId(), email, name: required(input.name), passwordHash: required(input.passwordHash),
-      systemRole: 'user', status: 'active', revocationEpoch: 0,
+      systemRole: 'user', status: 'active', revocationEpoch: 0, canCreateProjects: input.canCreateProjects === true,
     };
     const workspace: Workspace = {
       id: this.crypto.generateId(), kind: 'personal', name: 'Personal', ownerUserId: user.id,
@@ -180,7 +204,7 @@ export class VaultService {
       id: this.crypto.generateId(), workspaceId: workspace.id, name: 'Personal', createdBy: user.id, isPersonal: true,
     };
     return this.store.withLocks(['system:bootstrap', `email:${email}`], async () => {
-      const snapshot = await this.store.read();
+      const snapshot = await this.store.read({ projects: [] });
       if ([...snapshot.users.values()].some((existing) => existing.email.trim().toLowerCase() === email)) {
         throw new DomainError('DUPLICATE_EMAIL');
       }
@@ -206,7 +230,7 @@ export class VaultService {
       id: this.crypto.generateId(), workspaceId: workspace.id, name: 'Personal', createdBy: user.id, isPersonal: true,
     };
     return this.store.withLocks(['system:bootstrap', `email:${email}`], async () => {
-      const snapshot = await this.store.read();
+      const snapshot = await this.store.read({ projects: [] });
       if (snapshot.users.size > 0) throw new DomainError('CONFLICT');
       await this.commit({
         users: [user], workspaces: [workspace], projects: [project],
@@ -234,12 +258,12 @@ export class VaultService {
   async createProject(actorId: Id, input: CreateProject): Promise<Project> {
     const name = required(input.name);
     const requestedWorkspace = input.workspaceId;
-    const workspaceId = requestedWorkspace ?? this.crypto.generateId();
+    const workspaceId = requestedWorkspace ?? SHARED_WORKSPACE_ID;
     const project: Project = {
       id: this.crypto.generateId(), workspaceId, name, createdBy: actorId, isPersonal: false,
     };
     return this.store.withLocks([`workspace:${workspaceId}`], async () => {
-      const snapshot = await this.store.read();
+      const snapshot = await this.store.read({ projects: 'all' });
       const workspace = snapshot.workspaces.get(workspaceId);
       approve(canCreateProject(snapshot, actorId, workspace));
       if (requestedWorkspace !== undefined) {
@@ -251,7 +275,7 @@ export class VaultService {
         approve(canUseWorkspace);
       }
       await this.commit({
-        workspaces: workspace ? [] : [{ id: workspaceId, name, kind: 'company' }],
+        workspaces: workspace ? [] : [{ id: workspaceId, name: 'Shared projects', kind: 'company' }],
         projects: [project],
         projectMembers: [{ userId: actorId, projectId: project.id, role: 'project_admin' }],
         audit: [this.event(actorId, 'project.created', project.id, { workspaceId })],
@@ -363,11 +387,168 @@ export class VaultService {
   }
 
   async listGroups(actorId: Id): Promise<Group[]> {
-    return queryGroups(await this.store.read(), actorId);
+    return queryGroups(await this.store.read({ projects: [] }), actorId);
   }
 
+  /** Deleted accounts are tombstones for the audit trail and are not listed. */
   async listUsers(actorId: Id): Promise<User[]> {
-    return queryUsers(await this.store.read(), actorId);
+    return queryUsers(await this.store.read({ projects: [] }), actorId).filter((user) => user.status !== 'deleted');
+  }
+
+  /** Admins and super admins: grant or withdraw the right to create shared projects. */
+  async setUserPermissions(actorId: Id, userId: Id, input: { canCreateProjects: boolean }): Promise<User> {
+    if (typeof input.canCreateProjects !== 'boolean') throw new DomainError('INVALID_INPUT');
+    const target = await this.getUser(userId);
+    if (!target || target.status === 'deleted') throw new DomainError('NOT_FOUND');
+    return this.store.withLocks([`email:${normalizeEmail(target.email)}`], async () => {
+      const snapshot = await this.store.read({ projects: [] });
+      const actor = snapshot.users.get(actorId);
+      const current = snapshot.users.get(userId);
+      approve(isAdmin(actor));
+      if (!current || current.status === 'deleted') throw new DomainError('NOT_FOUND');
+      approve(current.systemRole === 'user' || actor?.systemRole === 'super_admin');
+      const updated: User = { ...current, canCreateProjects: input.canCreateProjects };
+      await this.commit({
+        users: [updated],
+        audit: [this.event(actorId, 'user.permissions_changed', userId, { canCreateProjects: input.canCreateProjects })],
+      });
+      return updated;
+    });
+  }
+
+  /** Server admins see every shared project and its members (never secrets) so they can manage ownership. */
+  async listManagedProjects(actorId: Id): Promise<ManagedProject[]> {
+    const snapshot = await this.store.read({ projects: 'all' });
+    approve(isAdmin(snapshot.users.get(actorId)));
+    return [...snapshot.projects.values()]
+      .filter((project) => !isPrivateProject(snapshot, project))
+      .map((project) => ({
+        ...project, members: snapshot.projectMembers.filter((member) => member.projectId === project.id),
+      }));
+  }
+
+  /**
+   * Hands a shared project to another user: they become project_admin and every other project_admin
+   * becomes lead. A plain admin cannot hand a project to themselves (that would be reading by the
+   * back door); a super admin may, and it is audited.
+   */
+  async transferProject(actorId: Id, projectId: Id, toUserId: Id): Promise<ManagedProject> {
+    const newOwnerId = required(toUserId);
+    return this.store.withLocks([`project:${projectId}`], async () => {
+      const snapshot = await this.store.read({ projects: [projectId] });
+      const actor = snapshot.users.get(actorId);
+      approve(isAdmin(actor));
+      const project = snapshot.projects.get(projectId);
+      if (!project) throw new DomainError('NOT_FOUND');
+      approve(!isPrivateProject(snapshot, project));
+      approve(newOwnerId !== actorId || actor?.systemRole === 'super_admin');
+      if (snapshot.users.get(newOwnerId)?.status !== 'active') throw new DomainError('INVALID_INPUT');
+      const members = snapshot.projectMembers.filter((member) => member.projectId === projectId);
+      const demoted = members
+        .filter((member) => member.role === 'project_admin' && member.userId !== newOwnerId)
+        .map((member): ProjectMember => ({ ...member, role: 'lead' }));
+      const owner: ProjectMember = { projectId, userId: newOwnerId, role: 'project_admin' };
+      await this.commit({
+        projectMembers: [...demoted, owner],
+        audit: [this.event(actorId, 'project.transferred', projectId, {
+          toUserId: newOwnerId, demotedUserIds: demoted.map((member) => member.userId),
+        })],
+      });
+      const changed = new Set([newOwnerId, ...demoted.map((member) => member.userId)]);
+      return {
+        ...project,
+        members: [...members.filter((member) => !changed.has(member.userId)), ...demoted, owner],
+      };
+    });
+  }
+
+  /** Server admins destroy a shared project with all its secrets. Personal vaults go only with their user. */
+  async deleteProject(actorId: Id, projectId: Id): Promise<void> {
+    return this.store.withLocks([`project:${projectId}`], async () => {
+      const snapshot = await this.store.read({ projects: [projectId], secrets: {}, envelopes: false });
+      approve(isAdmin(snapshot.users.get(actorId)));
+      const project = snapshot.projects.get(projectId);
+      if (!project) throw new DomainError('NOT_FOUND');
+      approve(!isPrivateProject(snapshot, project));
+      await this.commit({
+        removedProjects: [projectId],
+        audit: [this.event(actorId, 'project.deleted', projectId, { secretsDestroyed: snapshot.secrets.size })],
+      });
+    });
+  }
+
+  /**
+   * Deletes a user: their personal vault is destroyed, memberships and group seats are dropped,
+   * grants to them are revoked, and the account becomes a tombstone (its email is freed). Refused
+   * with CONFLICT while the user is the only project_admin of a shared project: transfer it first.
+   */
+  async deleteUser(actorId: Id, userId: Id): Promise<User> {
+    const target = await this.getUser(userId);
+    if (!target || target.status === 'deleted') throw new DomainError('NOT_FOUND');
+    for (let attempt = 0; attempt < MAX_ROUTING_RETRIES; attempt += 1) {
+      const touched = userFootprint(await this.store.read({ projects: 'all' }), userId);
+      const keys: VaultLock[] = [
+        `email:${normalizeEmail(target.email)}`,
+        ...touched.projects.map((id): VaultLock => `project:${id}`),
+        ...touched.groups.map((id): VaultLock => `group:${id}`),
+      ];
+      const result = await this.store.withLocks(keys, async () => {
+        const snapshot = await this.store.read({ projects: 'all', secrets: {}, envelopes: false });
+        const footprint = userFootprint(snapshot, userId);
+        if (!sameIds(footprint.projects, touched.projects) || !sameIds(footprint.groups, touched.groups)) return retry;
+
+        const actor = snapshot.users.get(actorId);
+        const current = snapshot.users.get(userId);
+        approve(isAdmin(actor) && actorId !== userId);
+        if (!current || current.status === 'deleted') throw new DomainError('NOT_FOUND');
+        approve(current.systemRole === 'user' || actor?.systemRole === 'super_admin');
+
+        const personal = [...snapshot.projects.values()].filter((project) =>
+          project.isPersonal && snapshot.workspaces.get(project.workspaceId)?.ownerUserId === userId);
+        const personalIds = new Set(personal.map((project) => project.id));
+        const memberships = snapshot.projectMembers.filter((member) =>
+          member.userId === userId && !personalIds.has(member.projectId));
+        for (const membership of memberships) {
+          if (membership.role !== 'project_admin') continue;
+          const otherAdmin = snapshot.projectMembers.some((member) => member.projectId === membership.projectId &&
+            member.userId !== userId && member.role === 'project_admin' &&
+            snapshot.users.get(member.userId)?.status !== 'deleted');
+          if (!otherAdmin) throw new DomainError('CONFLICT');
+        }
+
+        const personalTargets = new Set([...personalIds,
+          ...[...snapshot.categories.values()].filter((c) => personalIds.has(c.projectId)).map((c) => c.id),
+          ...[...snapshot.secrets.values()].filter((s) => personalIds.has(s.projectId)).map((s) => s.id)]);
+        const grantsToUser = [...snapshot.grants.values()].filter((grant) => grant.revokedAt == null &&
+          grant.principalType === 'user' && grant.principalId === userId && !personalTargets.has(grant.targetId));
+        const revoked = this.revoke(grantsToUser, actorId, 'deleted');
+        const groups = [...snapshot.groups.values()]
+          .filter((group) => group.memberUserIds.includes(userId))
+          .map((group) => ({ ...group, memberUserIds: group.memberUserIds.filter((id) => id !== userId) }));
+        const secretsDestroyed = [...snapshot.secrets.values()].filter((s) => personalIds.has(s.projectId)).length;
+        const tombstone: User = {
+          ...current,
+          email: `deleted+${current.id}@deleted.invalid`,
+          status: 'deleted',
+          canCreateProjects: false,
+          revocationEpoch: (current.revocationEpoch ?? 0) + 1,
+        };
+        await this.commit({
+          users: [tombstone],
+          groups,
+          removedProjectMembers: memberships.map(({ projectId }) => ({ projectId, userId })),
+          grants: revoked.grants,
+          removedProjects: [...personalIds],
+          removedWorkspaces: [...new Set(personal.map((project) => project.workspaceId))],
+          audit: [...revoked.audit, this.event(actorId, 'user.deleted', userId, {
+            personalProjectId: personal[0]?.id ?? null, secretsDestroyed,
+          })],
+        });
+        return tombstone;
+      });
+      if (result !== retry) return result;
+    }
+    throw new DomainError('CONFLICT');
   }
 
   async createCategory(actorId: Id, projectId: Id, input: CreateCategory): Promise<Category> {

@@ -58,6 +58,7 @@ const baseEnvSchema = z.object({
   KEK_ACTIVE_VERSION: z.coerce.number().int().positive(),
   ALLOWED_ORIGINS: z.preprocess(blankToUndefined, z.string().optional()),
   SECURE_COOKIES: boolFlag,
+  NEW_USERS_CAN_CREATE_PROJECTS: boolFlag,
   RUN_MIGRATIONS: z.preprocess(
     blankToUndefined,
     z.enum(['true', 'false']).default('true').transform((value) => value === 'true'),
@@ -122,6 +123,9 @@ export function parseServerEnv(env: Readonly<Record<string, string | undefined>>
   }
   if (parsed.SECURE_COOKIES !== undefined) {
     apiConfig.secureCookies = parsed.SECURE_COOKIES;
+  }
+  if (parsed.NEW_USERS_CAN_CREATE_PROJECTS !== undefined) {
+    apiConfig.newUsersCanCreateProjects = parsed.NEW_USERS_CAN_CREATE_PROJECTS;
   }
 
   const bootstrapCount = [

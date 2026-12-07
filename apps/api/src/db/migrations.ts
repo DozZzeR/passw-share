@@ -218,4 +218,17 @@ export const migrations: readonly Migration[] = Object.freeze([
       CREATE INDEX IF NOT EXISTS session_tokens_expires_idx ON session_tokens (expires_at);
     `,
   },
+  {
+    version: '007_project_ownership',
+    sql: `
+      -- Server-level right to create shared projects. Existing users keep the old behaviour (everyone could).
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS can_create_projects BOOLEAN NOT NULL DEFAULT true;
+      ALTER TABLE users ALTER COLUMN can_create_projects SET DEFAULT false;
+
+      -- 'deleted' is a terminal tombstone: audit rows and authorship keep pointing at the account.
+      ALTER TABLE users DROP CONSTRAINT IF EXISTS users_status_check;
+      ALTER TABLE users ADD CONSTRAINT users_status_check
+        CHECK (status IN ('invited', 'active', 'disabled', 'deleted'));
+    `,
+  },
 ]);

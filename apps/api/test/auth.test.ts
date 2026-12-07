@@ -18,6 +18,7 @@ describe('auth lifecycle', () => {
     expect(me.headers['cache-control']).toBe('no-store');
     expect(me.json()).toStrictEqual({
       id: ROOT.id, email: ROOT.email, name: 'Root', systemRole: 'super_admin', status: 'active',
+      canCreateProjects: true,
     });
 
     const inviteToken = await invite(admin, 'Dana@Example.test');

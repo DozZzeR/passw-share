@@ -73,8 +73,9 @@ function evaluateScope(
   if (personal) {
     if (owner === userId) return 'share';
     if (owner === undefined || secretId === undefined) return 'none';
-  } else if (user.systemRole === 'super_admin' || snapshot.projectMembers.some((member) =>
+  } else if (snapshot.projectMembers.some((member) =>
     member.projectId === project.id && member.userId === userId && member.role === 'project_admin')) {
+    // Server admins (super_admin included) manage projects but read secrets only as members or grantees.
     return 'share';
   }
 
@@ -160,8 +161,11 @@ export interface MoveDestination {
   preserveSecretGrants?: boolean;
 }
 
+/** Shared projects need the server-level right; admins always hold it. Personal workspaces hold only the vault. */
 export function canCreateProject(snapshot: VaultSnapshot, actorId: Id, workspace?: Workspace): boolean {
-  return snapshot.users.get(actorId)?.status === 'active' && workspace?.kind !== 'personal';
+  const actor = snapshot.users.get(actorId);
+  return actor?.status === 'active' && workspace?.kind !== 'personal' &&
+    (actor.systemRole !== 'user' || actor.canCreateProjects === true);
 }
 
 export function canCreateSecret(

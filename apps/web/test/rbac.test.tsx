@@ -83,6 +83,7 @@ describe('RBAC / admin isolation', () => {
     const api = mockApi({
       ...sessionRoutes(adminUser),
       'GET /admin/users': reply([adminUser, otherAdmin, regularUser, invitedUser]),
+      'GET /admin/projects': reply([]),
       'GET /audit-logs': reply([]),
       'PATCH /admin/users/:id/status': (call) => {
         const targetId = call.path.split('/')[3] ?? '';

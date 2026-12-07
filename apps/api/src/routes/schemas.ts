@@ -23,6 +23,8 @@ export const loginBody = z.object({
 export const refreshBody = z.object({ refreshToken: z.string().min(16).max(256) }).strict();
 export const connectCodeExchangeBody = z.object({ code: z.string().min(16).max(256) }).strict();
 export const statusBody = z.object({ status: z.enum(['active', 'disabled']) }).strict();
+export const permissionsBody = z.object({ canCreateProjects: z.boolean() }).strict();
+export const transferBody = z.object({ userId: id }).strict();
 
 export const createWorkspaceBody = z.object({ name: text, kind: z.enum(['company', 'client']) }).strict();
 export const createProjectBody = z.object({ name: text, workspaceId: id.optional() }).strict();

@@ -15,6 +15,7 @@ interface UserRow {
   system_role: User['systemRole'];
   status: User['status'];
   revocation_epoch: number;
+  can_create_projects: boolean;
 }
 
 interface WorkspaceRow {
@@ -106,6 +107,7 @@ function toUser(row: UserRow): User {
   return {
     id: row.id, email: row.email, name: row.name, passwordHash: row.password_hash,
     systemRole: row.system_role, status: row.status, revocationEpoch: row.revocation_epoch,
+    canCreateProjects: row.can_create_projects,
   };
 }
 
@@ -137,7 +139,7 @@ async function readSnapshot(client: PoolClient, scope?: SnapshotScope): Promise<
 
   // Single PoolClient executes queries sequentially on one connection (pg@9 deprecates concurrent client.query calls).
   const usersRes = await client.query<Omit<UserRow, 'password_hash'>>(
-    'SELECT id, email, name, system_role, status, revocation_epoch FROM users',
+    'SELECT id, email, name, system_role, status, revocation_epoch, can_create_projects FROM users',
   );
   const projectsRes = pids
     ? await client.query<ProjectRow>(
@@ -234,14 +236,18 @@ async function readSnapshot(client: PoolClient, scope?: SnapshotScope): Promise<
 async function applyChange(client: PoolClient, change: VaultChange, audit: readonly AuditEvent[]): Promise<void> {
   for (const user of change.users ?? []) {
     await client.query(`
-      INSERT INTO users (id, email, name, password_hash, system_role, status, revocation_epoch)
-      VALUES ($1, $2, $3, $4, $5, $6, $7)
+      INSERT INTO users (id, email, name, password_hash, system_role, status, revocation_epoch, can_create_projects)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
       ON CONFLICT (id) DO UPDATE SET
         -- password_hash is deliberately absent: snapshots carry none, so a commit never changes it.
         email = EXCLUDED.email, name = EXCLUDED.name,
         system_role = EXCLUDED.system_role, status = EXCLUDED.status,
-        revocation_epoch = GREATEST(users.revocation_epoch, EXCLUDED.revocation_epoch)
-    `, [user.id, user.email, user.name, user.passwordHash, user.systemRole, user.status, user.revocationEpoch ?? 0]);
+        revocation_epoch = GREATEST(users.revocation_epoch, EXCLUDED.revocation_epoch),
+        can_create_projects = EXCLUDED.can_create_projects
+    `, [
+      user.id, user.email, user.name, user.passwordHash, user.systemRole, user.status, user.revocationEpoch ?? 0,
+      user.canCreateProjects === true,
+    ]);
   }
   for (const workspace of change.workspaces ?? []) {
     await client.query(`
@@ -336,6 +342,22 @@ async function applyChange(client: PoolClient, change: VaultChange, audit: reado
       grant.grantedBy, grant.createdAt, grant.revokedAt ?? null,
     ]);
   }
+  if (change.removedProjects?.length) {
+    const ids = [...change.removedProjects];
+    // Grants have no FK to their target; drop those on the projects, their categories and their secrets first.
+    await client.query(`
+      DELETE FROM access_grants
+      WHERE (target_type = 'project' AND target_id = ANY($1))
+         OR (target_type = 'category' AND target_id IN (SELECT id FROM categories WHERE project_id = ANY($1)))
+         OR (target_type = 'secret' AND target_id IN (SELECT id FROM secrets WHERE project_id = ANY($1)))
+    `, [ids]);
+    await client.query('DELETE FROM secrets WHERE project_id = ANY($1)', [ids]);
+    await client.query('DELETE FROM categories WHERE project_id = ANY($1)', [ids]);
+    await client.query('DELETE FROM projects WHERE id = ANY($1)', [ids]); // project_members cascade
+  }
+  if (change.removedWorkspaces?.length) {
+    await client.query('DELETE FROM workspaces WHERE id = ANY($1)', [[...change.removedWorkspaces]]);
+  }
   for (const event of audit) {
     await client.query(`
       INSERT INTO audit_logs (id, occurred_at, actor_id, action, target_type, target_id, meta)
@@ -368,7 +390,7 @@ export class PostgresVaultStore implements VaultStore, AuditReader {
   async findUserById(id: Id): Promise<User | undefined> {
     const executor = this.#tx.getStore()?.client ?? this.pool;
     const res = await executor.query<UserRow>(
-      'SELECT id, email, name, password_hash, system_role, status, revocation_epoch FROM users WHERE id = $1',
+      'SELECT id, email, name, password_hash, system_role, status, revocation_epoch, can_create_projects FROM users WHERE id = $1',
       [id],
     );
     return res.rows[0] ? toUser(res.rows[0]) : undefined;
@@ -378,7 +400,7 @@ export class PostgresVaultStore implements VaultStore, AuditReader {
   async findUserByEmail(email: string): Promise<User | undefined> {
     const executor = this.#tx.getStore()?.client ?? this.pool;
     const res = await executor.query<UserRow>(
-      'SELECT id, email, name, password_hash, system_role, status, revocation_epoch FROM users WHERE lower(email) = $1',
+      'SELECT id, email, name, password_hash, system_role, status, revocation_epoch, can_create_projects FROM users WHERE lower(email) = $1',
       [email.trim().toLowerCase()],
     );
     return res.rows[0] ? toUser(res.rows[0]) : undefined;
