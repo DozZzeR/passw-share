@@ -1,4 +1,4 @@
-import { VaultService } from '@passw-share/core';
+import { isPrivateProject, VaultService } from '@passw-share/core';
 import type { VaultCrypto, VaultStore } from '@passw-share/core';
 import Fastify from 'fastify';
 import type { FastifyInstance, FastifyServerOptions } from 'fastify';
@@ -62,8 +62,9 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   const limiter = new RateLimiter(now);
   const sessions = deps.sessions ?? new SessionService(config, now);
   const agents = new AgentService(vault, now, deps.agents, async (projectId) => {
-    const snapshot = await deps.store.read();
-    return snapshot.projects.get(projectId)?.isPersonal === true;
+    const snapshot = await deps.store.read({ projects: [projectId] });
+    const project = snapshot.projects.get(projectId);
+    return project !== undefined && isPrivateProject(snapshot, project);
   });
   const auth = new AuthService(vault, sessions, limiter, config, now, deps.invites, deps.connectCodes, {
     isAgentUser: (userId) => agents.isAgentUser(userId),

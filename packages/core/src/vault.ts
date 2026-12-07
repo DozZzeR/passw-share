@@ -1,11 +1,11 @@
 import {
   canCreateProject, canCreateSecret, canGrantAccess, canManageAgentCredentials, canManageProjectMembers,
   canMoveSecret, canPreserveSecretGrant, canRevokeAccess, canRotateDeks, evaluateProjectAccess,
-  evaluateSecretAccess, hasAccess, resolveTargetProject,
+  evaluateSecretAccess, hasAccess, isPrivateProject, resolveTargetProject,
 } from './access.js';
 import type { MoveDestination } from './access.js';
 import { makeAuditEvent } from './audit.js';
-import type { VaultChange, VaultCrypto, VaultLock, VaultStore } from './ports.js';
+import type { SnapshotScope, VaultChange, VaultCrypto, VaultLock, VaultStore } from './ports.js';
 import { DomainError } from './types.js';
 import type {
   AccessGrant, AuditAction, AuditEvent, AuditMeta, Category, DomainErrorCode, GrantFilter, GrantRequest,
@@ -265,7 +265,7 @@ export class VaultService {
     const details = metadata(input);
     const id = this.crypto.generateId();
     return this.store.withLocks([`project:${projectId}`, `secret:${id}`], async () => {
-      const snapshot = await this.store.read();
+      const snapshot = await this.store.read({ projects: [projectId] });
       approve(canCreateSecret(snapshot, actorId, { projectId, categoryId }));
       const secret: Secret = {
         ...details, id, projectId, categoryId, envelope: this.crypto.encryptSecret(id, payload),
@@ -279,13 +279,21 @@ export class VaultService {
     });
   }
 
-  async listSecrets(actorId: Id, projectId?: Id, domain?: string): Promise<SecretSummary[]> {
-    const snapshot = await this.store.read();
+  /** `excludePrivate` hides personal-vault secrets (AI agent keys never see them). */
+  async listSecrets(
+    actorId: Id, projectId?: Id, domain?: string, options: { excludePrivate?: boolean } = {},
+  ): Promise<SecretSummary[]> {
     const wanted = domain?.trim().toLowerCase();
+    const snapshot = await this.store.read({
+      projects: projectId === undefined ? 'all' : [projectId],
+      secrets: wanted === undefined ? {} : { domain: wanted },
+      envelopes: false,
+    });
     return [...snapshot.secrets.values()]
       .filter((secret) => (projectId === undefined || secret.projectId === projectId) &&
         (wanted === undefined || secret.domain?.trim().toLowerCase() === wanted) &&
-        hasAccess(evaluateSecretAccess(snapshot, actorId, secret.id), 'see'))
+        hasAccess(evaluateSecretAccess(snapshot, actorId, secret.id), 'see') &&
+        !(options.excludePrivate && this.isPrivate(snapshot, secret.projectId)))
       .map(summary);
   }
 
@@ -329,11 +337,11 @@ export class VaultService {
   }
 
   async listWorkspaces(actorId: Id): Promise<Workspace[]> {
-    return queryWorkspaces(await this.store.read(), actorId);
+    return queryWorkspaces(await this.store.read({ projects: 'all' }), actorId);
   }
 
   async listProjects(actorId: Id): Promise<Project[]> {
-    const snapshot = await this.store.read();
+    const snapshot = await this.store.read({ projects: 'all' });
     const active = snapshot.users.get(actorId)?.status === 'active';
     return [...snapshot.projects.values()].filter((project) =>
       hasAccess(evaluateProjectAccess(snapshot, actorId, project.id), 'see') ||
@@ -342,15 +350,16 @@ export class VaultService {
   }
 
   async listCategories(actorId: Id, projectId: Id): Promise<Category[]> {
-    return queryCategories(await this.store.read(), actorId, projectId);
+    return queryCategories(await this.store.read({ projects: [projectId] }), actorId, projectId);
   }
 
   async listProjectMembers(actorId: Id, projectId: Id): Promise<ProjectMember[]> {
-    return queryProjectMembers(await this.store.read(), actorId, projectId);
+    return queryProjectMembers(await this.store.read({ projects: [projectId] }), actorId, projectId);
   }
 
   async listGrants(actorId: Id, filter?: GrantFilter): Promise<AccessGrant[]> {
-    return queryGrants(await this.store.read(), actorId, filter);
+    const projects = filter?.projectId === undefined ? 'all' : [filter.projectId];
+    return queryGrants(await this.store.read({ projects, secrets: {}, envelopes: false }), actorId, filter);
   }
 
   async listGroups(actorId: Id): Promise<Group[]> {
@@ -366,7 +375,7 @@ export class VaultService {
     const slug = slugify(input.slug ?? name);
     const category: Category = { id: this.crypto.generateId(), projectId, name, slug };
     return this.store.withLocks([`project:${projectId}`], async () => {
-      const snapshot = await this.store.read();
+      const snapshot = await this.store.read({ projects: [projectId] });
       if (!snapshot.projects.has(projectId)) throw new DomainError('NOT_FOUND');
       approve(hasAccess(evaluateProjectAccess(snapshot, actorId, projectId), 'share'));
       if ([...snapshot.categories.values()].some((existing) =>
@@ -382,7 +391,7 @@ export class VaultService {
   async addProjectMember(actorId: Id, projectId: Id, input: AddProjectMember): Promise<ProjectMember> {
     const member: ProjectMember = { projectId, userId: required(input.userId), role: input.role };
     return this.store.withLocks([`project:${projectId}`], async () => {
-      const snapshot = await this.store.read();
+      const snapshot = await this.store.read({ projects: [projectId] });
       const project = snapshot.projects.get(projectId);
       if (!project) throw new DomainError('NOT_FOUND');
       approve(canManageProjectMembers(snapshot, actorId, projectId));
@@ -401,7 +410,7 @@ export class VaultService {
   async removeProjectMember(actorId: Id, projectId: Id, userId: Id): Promise<void> {
     const targetUserId = required(userId);
     return this.store.withLocks([`project:${projectId}`], async () => {
-      const snapshot = await this.store.read();
+      const snapshot = await this.store.read({ projects: [projectId] });
       const project = snapshot.projects.get(projectId);
       if (!project) throw new DomainError('NOT_FOUND');
       approve(canManageProjectMembers(snapshot, actorId, projectId));
@@ -487,17 +496,19 @@ export class VaultService {
     await this.commit({ audit: [event] });
   }
 
+  /** `context.keyId` marks an AI agent key: it is audited and can never open the personal vault. */
   async revealSecret(actorId: Id, secretId: Id, context?: { keyId?: Id }): Promise<SecretPayload> {
     return this.withTarget(secretTarget(secretId), [], async (snapshot) => {
       const secret = secretRecord(snapshot, secretId);
       approve(hasAccess(evaluateSecretAccess(snapshot, actorId, secret.id), 'read'));
+      approve(context?.keyId === undefined || !this.isPrivate(snapshot, secret.projectId));
       const payload = this.crypto.decryptSecret(secret.id, secret.envelope);
       const meta: AuditMeta['secret.revealed'] = context?.keyId !== undefined
         ? { ...secretMeta(secret), keyId: context.keyId }
         : secretMeta(secret);
       await this.commit({ audit: [this.event(actorId, 'secret.revealed', secret.id, meta)] });
       return payload;
-    });
+    }, { envelopes: true });
   }
 
   async updateSecret(actorId: Id, secretId: Id, input: UpdateSecret): Promise<SecretSummary> {
@@ -552,7 +563,7 @@ export class VaultService {
   }
 
   async revokeAccess(actorId: Id, grantId: Id): Promise<boolean> {
-    const grant = (await this.store.read()).grants.get(grantId);
+    const grant = this.store.findGrant ? await this.store.findGrant(grantId) : (await this.store.read()).grants.get(grantId);
     if (!grant) throw new DomainError('NOT_FOUND');
     return this.withTarget(grant, [], async (snapshot) => {
       const current = snapshot.grants.get(grantId);
@@ -570,6 +581,7 @@ export class VaultService {
       throw new DomainError('INVALID_INPUT');
     }
     const destination = { projectId, categoryId, preserveSecretGrants };
+    // Envelopes are loaded because the moved record is written back whole.
     return this.withTarget(secretTarget(secretId), [`project:${projectId}`], async (snapshot) => {
       const current = secretRecord(snapshot, secretId);
       approve(canMoveSecret(snapshot, actorId, current.id, destination));
@@ -591,11 +603,11 @@ export class VaultService {
         })],
       });
       return summary(moved);
-    });
+    }, { envelopes: true, projects: [projectId] });
   }
 
   async rotateAllDeks(actorId: Id): Promise<RotationReport> {
-    const initial = await this.store.read();
+    const initial = await this.store.read({ projects: 'all', secrets: {}, envelopes: false });
     approve(canRotateDeks(initial, actorId));
     const report: RotationReport = { rotated: [], skipped: [], failures: [], referencedKekVersions: [] };
     for (const id of initial.secrets.keys()) {
@@ -613,7 +625,7 @@ export class VaultService {
             })],
           });
           return true;
-        });
+        }, { envelopes: true });
         (rotated ? report.rotated : report.skipped).push(id);
       } catch (error) {
         if (error instanceof DomainError && error.code === 'NOT_FOUND') {
@@ -623,7 +635,7 @@ export class VaultService {
         }
       }
     }
-    const remaining = await this.store.read();
+    const remaining = await this.store.read({ projects: 'all', secrets: {}, envelopes: false });
     report.referencedKekVersions = [...new Set([...remaining.secrets.values()]
       .map((secret) => secret.envelope.kekVersion))].sort((left, right) => left - right);
     return report;
@@ -656,21 +668,47 @@ export class VaultService {
     }
   }
 
+  private isPrivate(snapshot: VaultSnapshot, projectId: Id): boolean {
+    const project = snapshot.projects.get(projectId);
+    return project !== undefined && isPrivateProject(snapshot, project);
+  }
+
+  /** The project a target lives in right now (honouring a `projectId` assertion), without a full read. */
+  private async locate(target: GrantTarget): Promise<Id | undefined> {
+    if (this.store.locateTarget) {
+      const located = await this.store.locateTarget(target);
+      return target.projectId !== undefined && located !== target.projectId ? undefined : located;
+    }
+    const snapshot = await this.store.read({
+      projects: 'all', ...(target.targetType === 'secret' ? { secrets: { ids: [target.targetId] } } : {}),
+    });
+    return resolveTargetProject(snapshot, target)?.id;
+  }
+
+  /**
+   * Locks the target's project (and secret), then reads only that slice. If the target moved to
+   * another project between locating and locking, the slice no longer contains it and we retry.
+   */
   private async withTarget<Result>(
     target: GrantTarget, extra: readonly VaultLock[], operation: (snapshot: VaultSnapshot) => Promise<Result>,
+    options: { envelopes?: boolean; projects?: readonly Id[] } = {},
   ): Promise<Result> {
     for (let attempt = 0; attempt < MAX_ROUTING_RETRIES; attempt += 1) {
-      const before = await this.store.read();
-      const source = resolveTargetProject(before, target);
-      if (!source) throw new DomainError('NOT_FOUND');
+      const sourceId = await this.locate(target);
+      if (!sourceId) throw new DomainError('NOT_FOUND');
       // Category and project grants serialize on their resolved project.
-      const keys: VaultLock[] = [...extra, `project:${source.id}`];
+      const keys: VaultLock[] = [...extra, `project:${sourceId}`];
       if (target.targetType === 'secret') keys.push(`secret:${target.targetId}`);
+      const scope: SnapshotScope = {
+        projects: [...new Set([sourceId, ...(options.projects ?? [])])],
+        envelopes: options.envelopes ?? false,
+        ...(target.targetType === 'secret' ? { secrets: { ids: [target.targetId] } } : {}),
+      };
 
       const result = await this.store.withLocks(keys, async () => {
-        const current = await this.store.read();
+        const current = await this.store.read(scope);
         const routed = resolveTargetProject(current, target);
-        if (routed?.id !== source.id) return retry;
+        if (routed?.id !== sourceId) return retry;
         return operation(current);
       });
       if (result !== retry) return result;
