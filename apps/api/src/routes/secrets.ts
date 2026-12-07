@@ -37,9 +37,9 @@ export function secretRoutes(app: FastifyInstance, { vault, limiter, config }: S
     const { id } = idParams.parse(request.params);
     if (auth.via === 'agent_key') {
       // The personal-vault wall for agent keys is enforced inside revealSecret (keyId context).
-      limiter.consume(`agent-reveal:${auth.agentId}`, config.agentRevealLimit);
+      await limiter.consume(`agent-reveal:${auth.agentId}`, config.agentRevealLimit);
     } else {
-      limiter.consume(`reveal:${auth.user.id}`, config.revealLimit);
+      await limiter.consume(`reveal:${auth.user.id}`, config.revealLimit);
     }
     return vault.revealSecret(
       auth.user.id,
