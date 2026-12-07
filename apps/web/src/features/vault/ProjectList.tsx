@@ -51,7 +51,7 @@ export function ProjectList({ user, workspaces = [], projects, selectedId, onSel
           const workspace = workspaceById.get(project.workspaceId);
           return (
             <li key={project.id}>
-              <Button aria-pressed={project.id === selectedId} onClick={() => onSelect(project.id)}>
+              <Button aria-pressed={project.id === selectedId} title={project.name} onClick={() => onSelect(project.id)}>
                 {project.name}
               </Button>
               {project.isPersonal ? (

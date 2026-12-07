@@ -52,18 +52,16 @@ function SecretRow({ secret, reveal, copy, onEdit, onMove, onDelete }: SecretRow
     <li data-testid={`secret-${secret.id}`} className="pws-secret">
       <div className="pws-secret__meta">
         <strong>{secret.title}</strong>
-        {secret.domain ? <span className="pws-secret__domain">{secret.domain}</span> : null}
-        {secret.username ? <span className="pws-secret__username">{secret.username}</span> : null}
         <Badge>v{secret.version}</Badge>
       </div>
+      {secret.domain || secret.username ? (
+        <div className="pws-secret__details">
+          {secret.domain ? <span className="pws-secret__domain">{secret.domain}</span> : null}
+          {secret.username ? <span className="pws-secret__username">{secret.username}</span> : null}
+        </div>
+      ) : null}
       <div className="pws-secret__actions">
-        {shown ? (
-          <>
-            <code data-testid="revealed-password">{shown.password}</code>
-            <Button onClick={() => copyPassword(shown.password)}>Copy</Button>
-            <Button onClick={reveal.hide}>Hide</Button>
-          </>
-        ) : (
+        {shown ? null : (
           <Button disabled={reveal.pendingId === secret.id} onClick={() => void reveal.reveal(secret.id)}>
             Reveal
           </Button>
@@ -79,7 +77,16 @@ function SecretRow({ secret, reveal, copy, onEdit, onMove, onDelete }: SecretRow
           <Button variant="danger" onClick={() => setConfirmDelete(true)}>Delete</Button>
         )}
       </div>
-      {shown?.notes ? <p className="pws-secret__notes">{shown.notes}</p> : null}
+      {shown ? (
+        <div className="pws-secret-value">
+          <code data-testid="revealed-password">{shown.password}</code>
+          <div className="pws-actions">
+            <Button onClick={() => copyPassword(shown.password)}>Copy</Button>
+            <Button onClick={reveal.hide}>Hide</Button>
+          </div>
+          {shown.notes ? <p className="pws-secret__notes">{shown.notes}</p> : null}
+        </div>
+      ) : null}
       {copyState === 'copied' ? <small role="status">Copied. The clipboard is cleared in 45 s.</small> : null}
       {copyState === 'failed' ? <small role="status">Copy failed: clipboard unavailable.</small> : null}
       <ErrorBanner error={failure} />

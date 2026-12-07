@@ -3,6 +3,7 @@ import type { FormEvent } from 'react';
 import type { SessionStatus } from '../shared/types.js';
 import { formatPopupError } from './messenger.js';
 import type { PopupTransport } from './messenger.js';
+import { PasswordInput } from './PasswordInput.js';
 
 interface UnlockViewProps {
   transport: PopupTransport;
@@ -52,8 +53,7 @@ export function UnlockView({ transport, serverCount, onUnlocked, onReset }: Unlo
       {error ? <p role="alert" className="pws-alert">{error}</p> : null}
       <label className="pws-field">
         <span>Master password</span>
-        <input
-          type="password"
+        <PasswordInput
           required
           autoComplete="current-password"
           value={masterPassword}

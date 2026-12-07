@@ -99,8 +99,10 @@ export function SecretForm({
         value={notes} onValueChange={setNotes} error={fields['payload.notes']}
       />
       {fieldCount > 0 ? <p className="pws-hint">{fieldCount} custom field(s) are kept unchanged.</p> : null}
-      <Button type="submit" variant="primary" disabled={pending || !loaded}>{secret ? 'Save changes' : 'Create secret'}</Button>
-      <Button onClick={onDone}>Cancel</Button>
+      <div className="pws-actions">
+        <Button type="submit" variant="primary" disabled={pending || !loaded}>{secret ? 'Save changes' : 'Create secret'}</Button>
+        <Button onClick={onDone}>Cancel</Button>
+      </div>
     </form>
   );
 }
