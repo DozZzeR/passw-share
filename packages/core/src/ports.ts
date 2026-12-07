@@ -37,6 +37,13 @@ export interface VaultChange {
   groups?: readonly Group[];
   projectMembers?: readonly ProjectMember[];
   removedProjectMembers?: readonly ProjectMemberKey[];
+  /**
+   * Projects to destroy, with everything inside: secrets, categories, members and every grant
+   * on the project, its categories or its secrets. Applied after the upserts above.
+   */
+  removedProjects?: readonly Id[];
+  /** Workspaces to delete once their projects are gone (a deleted user's personal workspace). */
+  removedWorkspaces?: readonly Id[];
   secret?: SecretChange;
   grants?: readonly AccessGrant[];
   audit: readonly AuditEvent[];

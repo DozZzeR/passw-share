@@ -18,6 +18,8 @@ export interface ApiConfig {
   loginEmailLimit: RateLimit;
   revealLimit: RateLimit;
   agentRevealLimit: RateLimit;
+  /** Whether users who accept an invite may create shared projects; admins can change it per user. */
+  newUsersCanCreateProjects: boolean;
 }
 
 export const defaultConfig: ApiConfig = Object.freeze({
@@ -34,6 +36,7 @@ export const defaultConfig: ApiConfig = Object.freeze({
   loginEmailLimit: { max: 50, windowMs: 15 * 60 * 1000 },
   revealLimit: { max: 60, windowMs: 60 * 1000 },
   agentRevealLimit: { max: 30, windowMs: 60 * 1000 },
+  newUsersCanCreateProjects: false,
 });
 
 export function resolveConfig(overrides: Partial<ApiConfig> = {}): ApiConfig {

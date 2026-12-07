@@ -16,14 +16,15 @@ export interface PublicUser {
   name: string;
   systemRole: User['systemRole'];
   status: User['status'];
+  canCreateProjects: boolean;
 }
 
 export interface AuthContext extends SessionInfo {
   user: PublicUser;
 }
 
-export function toPublicUser({ id, email, name, systemRole, status }: User): PublicUser {
-  return { id, email, name, systemRole, status };
+export function toPublicUser({ id, email, name, systemRole, status, canCreateProjects }: User): PublicUser {
+  return { id, email, name, systemRole, status, canCreateProjects: systemRole !== 'user' || canCreateProjects === true };
 }
 
 function isAdmin(user: User | undefined): user is User {
@@ -78,7 +79,9 @@ export class AuthService {
     if (!await this.#invites.peek(digest, this.now())) throw new DomainError('INVALID_INPUT');
     const passwordHash = await hashPassword(input.password);
     return this.#invites.consumeAndRun(digest, this.now(), async (invite) => {
-      const { userId } = await this.vault.registerUser({ email: invite.email, name: input.name, passwordHash });
+      const { userId } = await this.vault.registerUser({
+        email: invite.email, name: input.name, passwordHash, canCreateProjects: this.config.newUsersCanCreateProjects,
+      });
       return { userId };
     });
   }
@@ -240,6 +243,18 @@ export class AuthService {
       await this.sessions.revokeUser(userId);
     }
     return toPublicUser(updated);
+  }
+
+  async setUserPermissions(actorId: Id, userId: Id, input: { canCreateProjects: boolean }): Promise<PublicUser> {
+    return toPublicUser(await this.vault.setUserPermissions(actorId, userId, input));
+  }
+
+  /** Destroys the personal vault and memberships, then cuts every credential the user still holds. */
+  async deleteUser(actorId: Id, userId: Id): Promise<void> {
+    await this.vault.deleteUser(actorId, userId);
+    await this.#onUserDisabled(userId);
+    await this.#connectCodes.revokeUser(userId);
+    await this.sessions.revokeUser(userId);
   }
 }
 

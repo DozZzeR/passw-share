@@ -21,6 +21,8 @@ export interface PublicUser {
   name: string;
   systemRole: SystemRole;
   status: UserStatus;
+  /** Server-level right to create shared projects (always true for admins). */
+  canCreateProjects?: boolean;
 }
 
 export interface ConnectCode {

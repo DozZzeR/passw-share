@@ -4,7 +4,7 @@ import type { User } from '../src/index.js';
 
 const crypto = createVaultCrypto(new KeyRing({ 1: Buffer.alloc(32, 7) }, 1));
 const user = (id: string, systemRole: User['systemRole'] = 'user'): User =>
-  ({ id, email: `${id}@example.test`, name: id, passwordHash: 'hash', systemRole, status: 'active' });
+  ({ id, email: `${id}@example.test`, name: id, passwordHash: 'hash', systemRole, status: 'active', canCreateProjects: true });
 
 describe('narrowSnapshot via scoped store reads', () => {
   it('returns only the projects, secrets and grants a scope names', async () => {

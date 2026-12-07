@@ -31,6 +31,8 @@ const clientType: Validator = (value) => value === undefined ||
 const email: Validator = (value) => typeof value === 'string' && value.length <= 254 &&
   /^[^\s@]+@[^\s@]+$/.test(value);
 const authMeta = { ip, clientType };
+const bool: Validator = (value) => typeof value === 'boolean';
+const ids: Validator = (value) => Array.isArray(value) && value.length <= 1000 && value.every(id);
 
 const schemas: {
   [Action in AuditAction]: {
@@ -74,6 +76,10 @@ const schemas: {
   'auth.connect_code_issued': { target: 'user', fields: {} },
   'auth.refresh_replayed': { target: 'user', fields: {} },
   'user.invited': { target: 'user', fields: { email } },
+  'user.permissions_changed': { target: 'user', fields: { canCreateProjects: bool } },
+  'user.deleted': { target: 'user', fields: { personalProjectId: nullableId, secretsDestroyed: epoch } },
+  'project.transferred': { target: 'project', fields: { toUserId: id, demotedUserIds: ids } },
+  'project.deleted': { target: 'project', fields: { secretsDestroyed: epoch } },
 };
 
 /** Events that may have no authenticated actor (the credential itself is what failed). */
