@@ -2,7 +2,7 @@ import type { ChromeApi } from '../shared/chrome.d.ts';
 import type { Id, UnlockMode } from '../shared/types.js';
 import type { SessionStore, StoredSession } from './session-store.js';
 import type { SettingsStore } from './settings-store.js';
-import { decryptTokenBundle, encryptTokenBundle, encryptWithKey } from './vault-crypto.js';
+import { decryptTokenBundle, encryptTokenBundle, encryptWithKey, exportVaultKey, importVaultKey } from './vault-crypto.js';
 import type { PersistedRefreshEntry } from './vault-crypto.js';
 
 export const IDLE_LOCK_ALARM_NAME = 'passwshare_idle_lock';
@@ -52,6 +52,29 @@ export function createVaultLockManager(
   let lockGeneration = 0;
   let ramKey: { key: CryptoKey; salt: Uint8Array<ArrayBuffer> } | null = null;
 
+  /*
+   * Chrome stops an idle MV3 service worker after ~30 s, which wipes `ramKey`. The key is therefore
+   * mirrored into RAM-only `chrome.storage.session` (trusted contexts only, cleared on browser exit and
+   * on every lock), so only an explicit lock, idle lock or browser restart asks for the master password.
+   */
+  const rememberKey = async (next: { key: CryptoKey; salt: Uint8Array<ArrayBuffer> } | null) => {
+    ramKey = next;
+    await sessions.setVaultKey(next ? await exportVaultKey(next.key, next.salt) : null);
+  };
+
+  const restoreKey = async (): Promise<void> => {
+    if (ramKey) return;
+    const stored = await sessions.getVaultKey();
+    if (!stored) return;
+    const startGen = lockGeneration;
+    try {
+      const restored = await importVaultKey(stored);
+      if (startGen === lockGeneration && !ramKey) ramKey = restored;
+    } catch {
+      await sessions.setVaultKey(null);
+    }
+  };
+
   const scheduleIdleAlarm = async (delayMs: number) => {
     if (!deps.alarms) return;
     await deps.alarms.clear(IDLE_LOCK_ALARM_NAME);
@@ -68,6 +91,7 @@ export function createVaultLockManager(
 
   const ensureUnlocked = async (): Promise<boolean> => {
     const state = await settings.load();
+    if (state.unlockMode === 'master_password') await restoreKey();
     if (state.unlockMode === 'master_password' && state.encryptedVault !== null && ramKey === null) {
       return false;
     }
@@ -121,6 +145,7 @@ export function createVaultLockManager(
     },
 
     async syncEncryptedVault(currentSessions: Record<Id, StoredSession>): Promise<void> {
+      await restoreKey();
       const state = await settings.load();
       if (state.unlockMode !== 'master_password' || !ramKey) return;
       const bundle = toBundle(currentSessions);
@@ -129,6 +154,7 @@ export function createVaultLockManager(
     },
 
     async persistRefreshEntries(entries: PersistedRefreshEntry[]): Promise<void> {
+      await restoreKey();
       const state = await settings.load();
       if (state.unlockMode !== 'master_password' || !ramKey) return;
       const vault = await encryptWithKey(ramKey.key, ramKey.salt, { entries });
@@ -139,13 +165,13 @@ export function createVaultLockManager(
       if (mode === 'master_password') {
         const masterPassword = options.masterPassword ?? '';
         const { vault, key, salt } = await encryptTokenBundle(masterPassword, toBundle(currentSessions));
-        ramKey = { key, salt };
+        await rememberKey({ key, salt });
         await deps.alarms?.clear(IDLE_LOCK_ALARM_NAME);
         await settings.setUnlockSettings({ unlockMode: 'master_password', encryptedVault: vault });
         return;
       }
 
-      ramKey = null;
+      await rememberKey(null);
       await settings.setUnlockSettings({
         unlockMode: mode,
         ...(options.idleLockMinutes !== undefined ? { idleLockMinutes: options.idleLockMinutes } : {}),
@@ -166,7 +192,7 @@ export function createVaultLockManager(
       if (!state.encryptedVault) throw new Error('NO_ENCRYPTED_VAULT');
       const { bundle, key, salt } = await decryptTokenBundle(masterPassword, state.encryptedVault);
       if (lockGeneration !== expectedLockGen) throw new Error('LOCKED');
-      ramKey = { key, salt };
+      await rememberKey({ key, salt });
       return bundle.entries;
     },
 

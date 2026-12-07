@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 import type { CreateSecretInput, Id, Project, SecretSummary } from '../shared/types.js';
-import { extractSafeTabOrigin, validateSecretUrl } from '../shared/url.js';
+import { extractSafeTabOrigin, normalizeDomain, validateSecretUrl } from '../shared/url.js';
 import { formatPopupError, PopupError } from './messenger.js';
 import type { ActiveTabInfo, PopupTransport } from './messenger.js';
 import { PasswordInput } from './PasswordInput.js';
@@ -26,7 +26,7 @@ export function QuickSaveForm({
 }: QuickSaveFormProps) {
   const [projectId, setProjectId] = useState<Id>(defaultProjectId);
   const [title, setTitle] = useState(activeTab.hostname ?? '');
-  const [domain, setDomain] = useState(activeTab.hostname ?? '');
+  const [domain, setDomain] = useState(activeTab.hostname ? normalizeDomain(activeTab.hostname) : '');
   const [url, setUrl] = useState(extractSafeTabOrigin(activeTab.url) ?? '');
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
@@ -43,7 +43,7 @@ export function QuickSaveForm({
         projectId,
         title: title.trim(),
         ...(normalizedUrl ? { url: normalizedUrl } : {}),
-        ...(domain.trim() ? { domain: domain.trim().toLowerCase() } : {}),
+        ...(normalizeDomain(domain) ? { domain: normalizeDomain(domain) } : {}),
         ...(username.trim() ? { username: username.trim() } : {}),
         payload: { password },
       };

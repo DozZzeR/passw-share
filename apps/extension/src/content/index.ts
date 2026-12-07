@@ -32,7 +32,10 @@ export function initContentScript(doc: Document, sendMessage: SendMessage): Cont
   };
 
   const onKeyDown = (event: KeyboardEvent) => {
-    if (!(event.altKey && event.shiftKey && event.key.toLowerCase() === 'p')) return;
+    // Only a real key press: a page script must not be able to pop our menu open with a synthetic event.
+    if (!event.isTrusted) return;
+    // `code`, not `key`: on macOS Alt+Shift+P types "∏".
+    if (!(event.altKey && event.shiftKey && (event.code === 'KeyP' || event.key.toLowerCase() === 'p'))) return;
     const active = doc.activeElement;
     if (active instanceof HTMLInputElement) {
       const overlay = overlays.get(active);
@@ -43,7 +46,17 @@ export function initContentScript(doc: Document, sendMessage: SendMessage): Cont
     }
   };
 
+  // Login fields often already exist but are hidden (modal, tab, step 2) and get shown by a class or
+  // style change that the MutationObserver below does not watch: attach on first focus instead.
+  const onFocusIn = (event: FocusEvent) => {
+    const target = event.target;
+    if (target instanceof HTMLInputElement && target.type.toLowerCase() === 'password' && !overlays.has(target)) {
+      scan();
+    }
+  };
+
   doc.addEventListener('keydown', onKeyDown);
+  doc.addEventListener('focusin', onFocusIn, true);
   // Coalesce bursts of DOM mutations (SPAs re-render a lot) into one scan per frame.
   let pending: ReturnType<typeof setTimeout> | null = null;
   const scheduleScan = () => {
@@ -68,6 +81,7 @@ export function initContentScript(doc: Document, sendMessage: SendMessage): Cont
       if (pending !== null) clearTimeout(pending);
       pending = null;
       doc.removeEventListener('keydown', onKeyDown);
+      doc.removeEventListener('focusin', onFocusIn, true);
       for (const overlay of overlays.values()) overlay.destroy();
       overlays.clear();
     },

@@ -52,9 +52,27 @@ export async function deriveVaultKey(masterPassword: string, salt: Uint8Array<Ar
     { name: 'PBKDF2', hash: 'SHA-256', salt, iterations: PBKDF2_ITERATIONS },
     baseKey,
     { name: 'AES-GCM', length: 256 },
-    false,
+    // Extractable only so the background can park the raw key in RAM-only `chrome.storage.session`
+    // (next to the plaintext session tokens it protects) and survive idle service-worker restarts.
+    true,
     ['encrypt', 'decrypt'],
   );
+}
+
+/** Serializes a vault key for RAM-only session storage. */
+export async function exportVaultKey(key: CryptoKey, salt: Uint8Array): Promise<{ keyB64: string; saltB64: string }> {
+  const subtle = globalThis.crypto?.subtle;
+  if (!subtle) throw new Error('CRYPTO_UNAVAILABLE');
+  const raw = new Uint8Array(await subtle.exportKey('raw', key));
+  return { keyB64: toBase64(raw), saltB64: toBase64(salt) };
+}
+
+/** Restores a vault key parked by `exportVaultKey`; the restored key is not extractable again. */
+export async function importVaultKey(stored: { keyB64: string; saltB64: string }): Promise<{ key: CryptoKey; salt: Uint8Array<ArrayBuffer> }> {
+  const subtle = globalThis.crypto?.subtle;
+  if (!subtle) throw new Error('CRYPTO_UNAVAILABLE');
+  const key = await subtle.importKey('raw', fromBase64(stored.keyB64), { name: 'AES-GCM' }, true, ['encrypt', 'decrypt']);
+  return { key, salt: fromBase64(stored.saltB64) };
 }
 
 export async function encryptWithKey(

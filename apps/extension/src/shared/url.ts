@@ -109,3 +109,27 @@ export function parseConnectString(raw: string): { apiBaseUrl: string; code: str
   const apiBaseUrl = validateApiBaseUrl(rawApi);
   return { apiBaseUrl, code };
 }
+
+/**
+ * Turns whatever a user typed into the "Domain" field (`https://www.GitHub.com/login`, `github.com:443`…)
+ * into the bare hostname the autofill lookup compares against. A leading `www.` is dropped.
+ */
+export function normalizeDomain(raw: string): string {
+  let value = raw.trim().toLowerCase();
+  if (!value) return '';
+  if (!/^[a-z][a-z0-9+.-]*:\/\//.test(value)) value = `https://${value}`;
+  let host: string;
+  try {
+    host = new URL(value).hostname;
+  } catch {
+    return raw.trim().toLowerCase();
+  }
+  host = host.replace(/\.$/, '');
+  return host.startsWith('www.') ? host.slice(4) : host;
+}
+
+/** Hostnames a page's saved logins may be stored under: the page host itself and, for `www.x`, `x`. */
+export function candidateDomains(hostname: string): string[] {
+  const host = hostname.toLowerCase();
+  return host.startsWith('www.') && host.length > 4 ? [host, host.slice(4)] : [host];
+}

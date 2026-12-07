@@ -1,6 +1,6 @@
 import type { ChromeMessageSender } from '../shared/chrome.d.ts';
 import type { DomainCandidate, ExtRequest, ExtResponse, Id, SecretSummary } from '../shared/types.js';
-import { extractFillableHostname } from '../shared/url.js';
+import { candidateDomains, extractFillableHostname } from '../shared/url.js';
 import { ExtensionApiError } from './api-client.js';
 import type { BackgroundApiClient } from './api-client.js';
 import type { ClipboardManager } from './clipboard-manager.js';
@@ -47,6 +47,17 @@ export function createMessageRouter(
     return secret.username !== undefined
       ? { id: handle, title: secret.title, username: secret.username }
       : { id: handle, title: secret.title };
+  };
+
+  /** Saved logins for a page: exact host plus the bare domain for `www.` hosts, deduplicated. */
+  const listForHost = async (hostname: string, profileId: Id): Promise<SecretSummary[]> => {
+    const seen = new Map<Id, SecretSummary>();
+    for (const domain of candidateDomains(hostname)) {
+      for (const secret of await client.listSecrets({ domain }, profileId)) {
+        if (!seen.has(secret.id)) seen.set(secret.id, secret);
+      }
+    }
+    return [...seen.values()];
   };
 
   const requireExpectedProfile = async (expectedProfileId?: Id): Promise<Id | undefined> => {
@@ -106,16 +117,13 @@ export function createMessageRouter(
         }
         case 'LOGOUT':
           await clipboard.flushNow();
-          fillHandles.clear();
           await client.logout(message.profileId);
           return { ok: true, data: null };
         case 'SWITCH_PROFILE':
           await clipboard.flushNow();
-          fillHandles.clear();
           return { ok: true, data: await client.switchProfile(message.profileId) };
         case 'REMOVE_PROFILE':
           await clipboard.flushNow();
-          fillHandles.clear();
           return { ok: true, data: await client.removeProfile(message.profileId) };
         case 'SET_UNLOCK_MODE':
           return {
@@ -129,11 +137,9 @@ export function createMessageRouter(
           return { ok: true, data: await client.unlockVault(message.masterPassword) };
         case 'LOCK_NOW':
           await clipboard.flushNow();
-          fillHandles.clear();
           return { ok: true, data: await client.lockNow() };
         case 'RESET_ENCRYPTED_VAULT':
           await clipboard.flushNow();
-          fillHandles.clear();
           return { ok: true, data: await client.resetEncryptedVault() };
         case 'LIST_PROJECTS': {
           const profileId = await requireExpectedProfile(message.profileId);
@@ -168,7 +174,7 @@ export function createMessageRouter(
           const profileId = await client.activeProfileId();
           if (!profileId) return { ok: true, data: [] };
           const selectionGeneration = client.selectionGeneration();
-          const secrets = await client.listSecrets({ domain: hostname }, profileId);
+          const secrets = await listForHost(hostname, profileId);
           if (selectionGeneration !== client.selectionGeneration()) {
             return { ok: true, data: [] };
           }
@@ -180,8 +186,12 @@ export function createMessageRouter(
           const hostname = extractFillableHostname(sender.url);
           if (!hostname || !sender.url) return { ok: false, error: 'FORBIDDEN' };
           const handle = fillHandles.get(message.secretId);
+          // Handles live in service-worker RAM; Chrome stops an idle worker after ~30 s. The content
+          // script answers FILL_EXPIRED by fetching a fresh list instead of showing an error.
+          // Profile switches, logout and lock do not drop handles: they bump the selection generation,
+          // so such handles still exist and fail below with PROFILE_CHANGED.
+          if (!handle) return { ok: false, error: 'FILL_EXPIRED' };
           if (
-            !handle ||
             handle.tabId !== sender.tab?.id ||
             handle.url !== sender.url ||
             handle.selectionGeneration !== client.selectionGeneration()
@@ -189,7 +199,7 @@ export function createMessageRouter(
             return { ok: false, error: 'PROFILE_CHANGED' };
           }
 
-          const before = await client.listSecrets({ domain: hostname }, handle.profileId);
+          const before = await listForHost(hostname, handle.profileId);
           const match = before.find((secret) => secret.id === handle.secretId);
           if (!match) return { ok: false, error: 'DOMAIN_MISMATCH' };
 
@@ -201,7 +211,7 @@ export function createMessageRouter(
           if (handle.selectionGeneration !== client.selectionGeneration()) {
             return { ok: false, error: 'PROFILE_CHANGED' };
           }
-          const after = await client.listSecrets({ domain: hostname }, handle.profileId);
+          const after = await listForHost(hostname, handle.profileId);
           if (handle.selectionGeneration !== client.selectionGeneration()) {
             return { ok: false, error: 'PROFILE_CHANGED' };
           }

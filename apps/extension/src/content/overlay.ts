@@ -1,4 +1,4 @@
-import type { DomainCandidate, ExtRequest, ExtResponse, Id } from '../shared/types.js';
+import type { DomainCandidate, ExtRequest, ExtResponse } from '../shared/types.js';
 import { captureFormTarget, isFillableInput, setInputValue, verifyFormTarget } from './form-detector.js';
 
 export type SendMessage = <T = unknown>(message: ExtRequest) => Promise<ExtResponse<T>>;
@@ -54,6 +54,15 @@ const OVERLAY_STYLES = `
   .pws-status { margin: 4px 6px; font-size: 12px; color: #475569; }
 `;
 
+const HOST_LOCKED_STYLES: readonly (readonly [string, string])[] = [
+  ['position', 'fixed'], ['top', '0'], ['left', '0'], ['width', '0'], ['height', '0'],
+  ['display', 'block'], ['z-index', '2147483646'], ['opacity', '1'], ['visibility', 'visible'],
+  ['filter', 'none'], ['transform', 'none'], ['clip-path', 'none'], ['mix-blend-mode', 'normal'],
+  ['zoom', '1'], ['content-visibility', 'visible'], ['pointer-events', 'auto'],
+];
+/** A fill item must have been really visible this long before a click on it counts. */
+const MIN_VISIBLE_MS = 400;
+
 type Rect = Pick<DOMRect, 'left' | 'top' | 'right' | 'bottom' | 'width' | 'height'>;
 
 /**
@@ -88,6 +97,10 @@ export function attachFillOverlay(
   const win = doc.defaultView;
   const host = doc.createElement('span');
   host.setAttribute('data-passwshare-host', '1');
+  // Inline !important beats any page stylesheet: a page cannot fade, hide or shrink our UI with CSS
+  // to make a user click a fill item they cannot see. Script tampering is caught by the
+  // visibility check in `fillCandidate`.
+  for (const [prop, value] of HOST_LOCKED_STYLES) host.style.setProperty(prop, value, 'important');
   const shadow = host.attachShadow({ mode: 'closed' });
 
   const style = doc.createElement('style');
@@ -113,6 +126,33 @@ export function attachFillOverlay(
 
   let openTicket = 0;
   let frame: number | null = null;
+  let filling = false;
+
+  /*
+   * Clickjacking guard. IntersectionObserver v2 (`trackVisibility`) reports whether the menu is really
+   * painted unobscured: not covered by a page element, not transparent, not filtered. Where it is not
+   * available we fall back to `checkVisibility()` on the menu.
+   */
+  let visibleSince: number | null = null;
+  const supportsTrackVisibility = typeof IntersectionObserver !== 'undefined'
+    && typeof IntersectionObserverEntry !== 'undefined'
+    && 'isVisible' in IntersectionObserverEntry.prototype;
+  const visibilityObserver = supportsTrackVisibility
+    ? new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        const visible = (entry as IntersectionObserverEntry & { isVisible?: boolean }).isVisible === true;
+        visibleSince = visible ? (visibleSince ?? Date.now()) : null;
+      }
+    }, { trackVisibility: true, delay: 100 } as IntersectionObserverInit)
+    : null;
+
+  const menuReallyVisible = (): boolean => {
+    if (visibilityObserver) return visibleSince !== null && Date.now() - visibleSince >= MIN_VISIBLE_MS;
+    const check = (menu as HTMLElement & { checkVisibility?: (o?: object) => boolean }).checkVisibility;
+    return typeof check === 'function'
+      ? check.call(menu, { opacityProperty: true, visibilityProperty: true, contentVisibilityAuto: true })
+      : true;
+  };
 
   const raf = (cb: () => void): number =>
     win?.requestAnimationFrame ? win.requestAnimationFrame(cb) : (setTimeout(cb, 16) as unknown as number);
@@ -165,6 +205,7 @@ export function attachFillOverlay(
 
   const close = () => {
     openTicket += 1;
+    visibleSince = null;
     menu.hidden = true;
     menu.textContent = '';
     trigger.setAttribute('aria-expanded', 'false');
@@ -180,19 +221,43 @@ export function attachFillOverlay(
     schedule();
   };
 
-  const fillCandidate = async (secretId: Id) => {
+  const fillCandidate = async (item: DomainCandidate): Promise<void> => {
+    if (filling) return;
+    if (!menuReallyVisible()) {
+      renderStatus('PasswShare menu is covered by the page. Use the PasswShare popup instead.');
+      return;
+    }
     // Capture exact target inputs at the moment of explicit click and re-verify before writing.
     const target = captureFormTarget(passwordInput);
     if (!verifyFormTarget(target)) {
       close();
       return;
     }
-    renderStatus('Revealing…');
-    const response = await sendMessage<{ username: string; password: string }>({
-      type: 'REVEAL_FOR_FILL',
-      secretId,
-    });
+    // Removing the clicked item below would blur it and close the menu (cancelling this fill):
+    // hand focus back to the field first.
+    if (doc.activeElement !== passwordInput) passwordInput.focus({ preventScroll: true });
+    const mine = openTicket;
+    filling = true;
+    let response: ExtResponse<{ username: string; password: string }>;
+    try {
+      renderStatus('Revealing…');
+      response = await sendMessage<{ username: string; password: string }>({
+        type: 'REVEAL_FOR_FILL',
+        secretId: item.id,
+      });
+    } finally {
+      filling = false;
+    }
+    // Closed (Escape, click outside, profile change) while the reveal was in flight: do not fill.
+    if (mine !== openTicket) return;
     if (!response.ok) {
+      if (response.error === 'FILL_EXPIRED') {
+        // The background was restarted and forgot this menu's handles: show a fresh list right away
+        // instead of an error. Never auto-fill from it: the active server may differ from the old list.
+        const fresh = await loadCandidates(mine);
+        if (fresh) renderCandidates(fresh, 'List refreshed. Pick the login again.');
+        return;
+      }
       renderStatus(response.error === 'AUTHENTICATION_FAILED' ? 'Sign in via PasswShare popup.' : `Fill failed: ${response.error}`);
       return;
     }
@@ -215,23 +280,30 @@ export function attachFillOverlay(
 
   const items = () => [...menu.querySelectorAll<HTMLButtonElement>('.pws-item')];
 
-  const open = async () => {
-    const mine = ++openTicket;
-    menu.hidden = false;
-    trigger.setAttribute('aria-expanded', 'true');
-    renderStatus('Loading…');
+  /** Fetches candidates for this page; null when the menu was closed or reopened meanwhile. */
+  const loadCandidates = async (mine: number): Promise<DomainCandidate[] | null> => {
     const response = await sendMessage<DomainCandidate[]>({ type: 'GET_DOMAIN_CANDIDATES' });
-    if (mine !== openTicket) return;
+    if (mine !== openTicket) return null;
     if (!response.ok) {
       renderStatus(response.error === 'AUTHENTICATION_FAILED' ? 'Sign in via PasswShare popup.' : `Error: ${response.error}`);
-      return;
+      return null;
     }
-    if (response.data.length === 0) {
+    return response.data;
+  };
+
+  const renderCandidates = (list: DomainCandidate[], note?: string) => {
+    if (list.length === 0) {
       renderStatus('No saved logins for this site.');
       return;
     }
     menu.textContent = '';
-    for (const item of response.data) {
+    if (note) {
+      const p = doc.createElement('p');
+      p.className = 'pws-status';
+      p.textContent = note;
+      menu.appendChild(p);
+    }
+    for (const item of list) {
       const btn = doc.createElement('button');
       btn.type = 'button';
       btn.className = 'pws-item';
@@ -247,15 +319,25 @@ export function attachFillOverlay(
         btn.appendChild(meta);
       }
       btn.addEventListener('click', () => {
-        void fillCandidate(item.id);
+        void fillCandidate(item);
       });
       menu.appendChild(btn);
     }
     schedule();
   };
 
+  const open = async () => {
+    const mine = ++openTicket;
+    menu.hidden = false;
+    trigger.setAttribute('aria-expanded', 'true');
+    renderStatus('Loading…');
+    const list = await loadCandidates(mine);
+    if (list) renderCandidates(list);
+  };
+
   // Keep focus in the page field while clicking our UI, so the trigger does not vanish mid-click.
   trigger.addEventListener('mousedown', (event) => event.preventDefault());
+  menu.addEventListener('mousedown', (event) => event.preventDefault());
   trigger.addEventListener('click', () => {
     if (menu.hidden) void open();
     else close();
@@ -312,6 +394,7 @@ export function attachFillOverlay(
   win?.addEventListener('resize', schedule, { passive: true });
   const resizeObserver = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(schedule) : null;
   resizeObserver?.observe(passwordInput);
+  visibilityObserver?.observe(menu);
 
   (doc.documentElement ?? doc.body).appendChild(host);
   schedule();
@@ -333,6 +416,7 @@ export function attachFillOverlay(
       win?.removeEventListener('scroll', schedule, { capture: true });
       win?.removeEventListener('resize', schedule);
       resizeObserver?.disconnect();
+      visibilityObserver?.disconnect();
       host.remove();
     },
   };

@@ -182,7 +182,7 @@ describe('Background Service Worker isolation, refresh mutex & domain binding', 
     const fillHandle = issued[0]!.id;
 
     // Raw unissued secretId and cross-domain reveal attempt from evil tab are rejected
-    expect(await router({ type: 'REVEAL_FOR_FILL', secretId: 's1' }, appTabSender)).toEqual({ ok: false, error: 'PROFILE_CHANGED' });
+    expect(await router({ type: 'REVEAL_FOR_FILL', secretId: 's1' }, appTabSender)).toEqual({ ok: false, error: 'FILL_EXPIRED' });
     expect(await router({ type: 'REVEAL_FOR_FILL', secretId: fillHandle }, evilTabSender)).toEqual({ ok: false, error: 'PROFILE_CHANGED' });
 
     // Matching domain reveal with issued handle succeeds
@@ -485,11 +485,20 @@ describe('Background Service Worker isolation, refresh mutex & domain binding', 
     expect(unlocked.user).toEqual(sampleUser);
     expect(JSON.stringify(local.dump())).not.toContain('rotated-rt');
 
-    // Simulate SW restart (new lock manager with null ramKey): master_password vault must require unlock again.
+    // Idle SW restart (new lock manager, same RAM-only session storage) keeps the vault unlocked…
     const restartedLock = createVaultLockManager(settingsStore, sessionStore, { now: () => clock });
     const restartedClient = new BackgroundApiClient(settingsStore, sessionStore, restartedLock);
-    expect((await restartedClient.getStatus()).locked).toBe(true);
-    await expect(restartedClient.listProjects()).rejects.toMatchObject({ code: 'LOCKED' });
+    expect((await restartedClient.getStatus()).locked).toBe(false);
+    expect(JSON.stringify(local.dump())).not.toContain('passwshare_vault_key');
+
+    // …while a browser restart (session storage wiped) or an explicit lock asks for the master password again.
+    await session.remove(['passwshare_vault_key']);
+    const coldLock = createVaultLockManager(settingsStore, sessionStore, { now: () => clock });
+    const coldClient = new BackgroundApiClient(settingsStore, sessionStore, coldLock);
+    expect((await coldClient.getStatus()).locked).toBe(true);
+    await expect(coldClient.listProjects()).rejects.toMatchObject({ code: 'LOCKED' });
+    await restartedClient.lockNow();
+    expect(await session.get('passwshare_vault_key')).toEqual({});
   }, 15_000);
 
   it('rejects REVEAL_FOR_FILL if the active profile switches during the final post-reveal domain verification', async () => {
