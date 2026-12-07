@@ -49,10 +49,14 @@ export async function setup(config: Partial<ApiConfig> = {}) {
   }
 
   async function login(email: string, password: string): Promise<Client & { userId: string }> {
+    // Web logins get only a cookie and extension logins only tokens, so a test client holds one of each.
+    const web = await call({ method: 'POST', url: '/auth/login', payload: { email, password, clientType: 'web' } });
+    expect(web.statusCode).toBe(200);
     const response = await call({ method: 'POST', url: '/auth/login', payload: { email, password, clientType: 'extension' } });
     expect(response.statusCode).toBe(200);
+    expect(response.headers['set-cookie']).toBeUndefined();
     const body = response.json<{ user: { id: string }; accessToken: string; refreshToken: string }>();
-    return { userId: body.user.id, cookie: cookieFrom(response), bearer: body.accessToken, refreshToken: body.refreshToken };
+    return { userId: body.user.id, cookie: cookieFrom(web), bearer: body.accessToken, refreshToken: body.refreshToken };
   }
 
   async function invite(admin: Client, email: string): Promise<string> {
@@ -94,6 +98,11 @@ export function cookieFrom(response: LightMyRequestResponse): string {
   const value = Array.isArray(header) ? header[0] : header;
   if (!value) throw new Error('no cookie set');
   return value.split(';')[0] ?? '';
+}
+
+/** A fresh random 32-byte KEK as hex (tests may not import node:crypto, see .critic.json). */
+export function randomKekHex(): string {
+  return Buffer.from(Array.from({ length: 32 }, () => Math.floor(Math.random() * 256))).toString('hex');
 }
 
 export function statuses(responses: readonly LightMyRequestResponse[]): number[] {

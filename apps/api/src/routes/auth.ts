@@ -38,7 +38,7 @@ export function authRoutes(app: FastifyInstance, { auth, config }: Services): vo
 
   app.post('/auth/logout', async (request, reply) => {
     const session = requireHumanAuth(request);
-    await auth.logout(session.sessionId);
+    await auth.logout(session);
     return clearCookie(reply).status(204).send();
   });
 

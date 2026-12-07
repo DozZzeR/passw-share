@@ -67,7 +67,9 @@ export class AuthService {
       id: newId(), email: email.trim().toLowerCase(), expiresAt: this.now() + this.config.inviteTtlMs,
     };
     await this.#invites.save(hashToken(inviteToken), invite);
-    await this.vault.recordAuditEvent({ actorId, action: 'user.invited', targetId: invite.id });
+    await this.vault.recordAuditEvent({
+      actorId, action: 'user.invited', targetId: invite.id, meta: { email: invite.email },
+    });
     return { inviteToken, expiresAt: new Date(invite.expiresAt).toISOString() };
   }
 
@@ -89,17 +91,20 @@ export class AuthService {
     this.limiter.consume(`login:ip:${clientIp}`, this.config.loginIpLimit);
     this.limiter.consume(`login:${clientIp}:${email}`, this.config.loginLimit);
     this.limiter.consume(`login:email:${email}`, this.config.loginEmailLimit);
+    const meta = auditIp(clientIp, input.clientType);
     const user = await this.vault.getUserByEmail(email);
     const epochBefore = user?.revocationEpoch ?? 0;
     const valid = await verifyPassword(input.password, user?.passwordHash ?? await decoyPasswordHash());
     const agentAccount = email.endsWith(AGENT_EMAIL_DOMAIN) || (user ? await this.#isAgentUser(user.id) : false);
     if (!user || !valid || user.status !== 'active' || agentAccount) {
-      await this.vault.recordAuditEvent({ actorId: null, action: 'auth.login_failed', targetId: user?.id ?? 'unknown' });
+      await this.vault.recordAuditEvent({
+        actorId: null, action: 'auth.login_failed', targetId: user?.id ?? 'unknown', meta,
+      });
       unauthenticated();
     }
     const issued = await this.sessions.create(user.id, input.clientType, epochBefore);
     if (!issued) {
-      await this.vault.recordAuditEvent({ actorId: null, action: 'auth.login_failed', targetId: user.id });
+      await this.vault.recordAuditEvent({ actorId: null, action: 'auth.login_failed', targetId: user.id, meta });
       unauthenticated();
     }
     const live = await this.vault.getUser(user.id);
@@ -108,7 +113,7 @@ export class AuthService {
       unauthenticated();
     }
     try {
-      await this.vault.recordAuditEvent({ actorId: user.id, action: 'auth.login', targetId: user.id });
+      await this.vault.recordAuditEvent({ actorId: user.id, action: 'auth.login', targetId: user.id, meta });
     } catch (error) {
       await this.sessions.revoke(issued.sessionId);
       throw error;
@@ -117,7 +122,13 @@ export class AuthService {
   }
 
   async refresh(refreshToken: string): Promise<IssuedTokens> {
-    const rotated = await this.sessions.refresh(refreshToken) ?? unauthenticated();
+    const result = await this.sessions.refresh(refreshToken) ?? unauthenticated();
+    if (result.kind === 'replayed') {
+      // A retired refresh token came back: someone holds a copy. The store already killed the session.
+      await this.vault.recordAuditEvent({ actorId: null, action: 'auth.refresh_replayed', targetId: result.userId });
+      unauthenticated();
+    }
+    const rotated = result;
     const user = await this.vault.getUser(rotated.userId);
     if (user?.status !== 'active' || (user.revocationEpoch ?? 0) !== rotated.userRevocationEpoch) {
       await this.sessions.revoke(rotated.sessionId);
@@ -126,8 +137,9 @@ export class AuthService {
     return { sessionId: rotated.sessionId, accessToken: rotated.accessToken, refreshToken: rotated.refreshToken };
   }
 
-  async logout(sessionId: Id): Promise<void> {
-    await this.sessions.revoke(sessionId);
+  async logout(session: { sessionId: Id; userId: Id }): Promise<void> {
+    await this.sessions.revoke(session.sessionId);
+    await this.vault.recordAuditEvent({ actorId: session.userId, action: 'auth.logout', targetId: session.userId });
   }
 
   /** Issues a short-lived single-use connect code for pairing an extension or desktop client. */
@@ -153,6 +165,7 @@ export class AuthService {
       await this.#connectCodes.deleteByHash(digest);
       unauthenticated();
     }
+    await this.vault.recordAuditEvent({ actorId: user.id, action: 'auth.connect_code_issued', targetId: user.id });
     return { code, expiresAt: new Date(record.expiresAt).toISOString() };
   }
 
@@ -162,21 +175,22 @@ export class AuthService {
     clientIp: string,
   ): Promise<{ user: PublicUser; accessToken: string; refreshToken: string }> {
     this.limiter.consume(`connect:${clientIp}`, this.config.loginLimit);
+    const meta = auditIp(clientIp, 'connect_code');
     const record = await this.#connectCodes.consume(hashToken(code), this.now());
     if (!record) {
-      await this.vault.recordAuditEvent({ actorId: null, action: 'auth.login_failed', targetId: 'unknown' });
+      await this.vault.recordAuditEvent({ actorId: null, action: 'auth.login_failed', targetId: 'unknown', meta });
       unauthenticated();
     }
 
     const user = await this.vault.getUser(record.userId);
     if (user?.status !== 'active' || (user.revocationEpoch ?? 0) !== record.userRevocationEpoch) {
-      await this.vault.recordAuditEvent({ actorId: null, action: 'auth.login_failed', targetId: record.userId });
+      await this.vault.recordAuditEvent({ actorId: null, action: 'auth.login_failed', targetId: record.userId, meta });
       unauthenticated();
     }
 
     const issued = await this.sessions.create(user.id, 'extension', record.userRevocationEpoch);
     if (!issued) {
-      await this.vault.recordAuditEvent({ actorId: null, action: 'auth.login_failed', targetId: user.id });
+      await this.vault.recordAuditEvent({ actorId: null, action: 'auth.login_failed', targetId: user.id, meta });
       unauthenticated();
     }
     if (!issued.accessToken || !issued.refreshToken) {
@@ -192,7 +206,7 @@ export class AuthService {
     }
 
     try {
-      await this.vault.recordAuditEvent({ actorId: user.id, action: 'auth.login', targetId: user.id });
+      await this.vault.recordAuditEvent({ actorId: user.id, action: 'auth.login', targetId: user.id, meta });
     } catch (error) {
       await this.sessions.revoke(issued.sessionId);
       throw error;
@@ -227,6 +241,13 @@ export class AuthService {
     }
     return toPublicUser(updated);
   }
+}
+
+/** Only a well-formed IP reaches the journal; anything else (unit tests, odd proxies) is dropped. */
+function auditIp(
+  clientIp: string, clientType: 'web' | 'extension' | 'connect_code',
+): { ip?: string; clientType: 'web' | 'extension' | 'connect_code' } {
+  return /^[0-9A-Fa-f.:]{2,45}$/.test(clientIp) ? { ip: clientIp, clientType } : { clientType };
 }
 
 function approve(allowed: boolean): void {

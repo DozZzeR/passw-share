@@ -629,11 +629,13 @@ export class BackgroundApiClient {
           if (startLockGen !== this.#lock.generation() || failedSession.generation !== this.#generationOf(profileId)) {
             return null;
           }
-          if (!response.ok) {
+          if (response.status === 401 || response.status === 403) {
             await this.sessions.delete(profileId);
             await this.#lock.syncEncryptedVault(await this.sessions.getAll());
             return null;
           }
+          // 5xx, 429 or a proxy error page says nothing about the token: keep it and let the next call retry.
+          if (!response.ok) return null;
           const tokens = typeof data === 'object' && data !== null ? (data as Record<string, unknown>) : null;
           if (!tokens || !isNonEmptyString(tokens.accessToken) || !isNonEmptyString(tokens.refreshToken)) {
             return null;

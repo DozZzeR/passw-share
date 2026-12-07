@@ -3,6 +3,8 @@
 
 	header {
 		-Server
+		# Browsers ignore HSTS over plain HTTP, so the local :80 preview is unaffected.
+		Strict-Transport-Security "max-age=63072000; includeSubDomains"
 		X-Content-Type-Options "nosniff"
 		X-Frame-Options "DENY"
 		Referrer-Policy "same-origin"

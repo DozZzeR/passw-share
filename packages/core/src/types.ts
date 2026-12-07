@@ -187,13 +187,22 @@ export interface AuditMeta {
     level: GrantLevel;
     reason: 'manual' | 'moved' | 'deleted';
   };
-  'auth.login': Record<string, never>;
-  'auth.login_failed': Record<string, never>;
-  'user.invited': Record<string, never>;
+  'category.created': { projectId: Id; slug: string };
+  'user.status_changed': { status: 'active' | 'disabled'; revocationEpoch: number };
+  'agent.created': { userId: Id };
+  'agent.status_changed': { status: 'active' | 'disabled' };
+  'agent.key_created': { keyId: Id; expiresAt: string };
+  'agent.key_revoked': { keyId: Id };
+  'auth.login': { ip?: string; clientType?: 'web' | 'extension' | 'connect_code' };
+  'auth.login_failed': { ip?: string; clientType?: 'web' | 'extension' | 'connect_code' };
+  'auth.logout': Record<string, never>;
+  'auth.connect_code_issued': Record<string, never>;
+  'auth.refresh_replayed': Record<string, never>;
+  'user.invited': { email: string };
 }
 
 export type AuditAction = keyof AuditMeta;
-export type AuditTargetType = 'user' | 'project' | 'secret' | 'grant' | 'workspace' | 'group';
+export type AuditTargetType = 'user' | 'project' | 'category' | 'secret' | 'grant' | 'workspace' | 'group' | 'agent';
 
 export type AuditEvent = {
   [Action in AuditAction]: {

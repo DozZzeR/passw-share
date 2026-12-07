@@ -4,8 +4,9 @@ import { runRewrapAllDeks } from '../src/cli/rewrap-all-deks.js';
 import { runMigrations } from '../src/db/migrate.js';
 import { startServer } from '../src/server.js';
 import type { RunningServer } from '../src/server.js';
-import { cookieFrom, ORIGIN, PASSWORD, statuses } from './helpers.js';
+import { cookieFrom, ORIGIN, PASSWORD, randomKekHex, statuses } from './helpers.js';
 
+const kekV1Hex = randomKekHex();
 const PG_TEST_URL = process.env.PG_TEST_URL;
 
 function withSearchPath(rawUrl: string, schema: string): string {
@@ -24,7 +25,7 @@ describe.skipIf(!PG_TEST_URL)('PostgreSQL integration, persistence & concurrency
     DATABASE_URL: schemaUrl,
     HOST: '127.0.0.1',
     PORT: '0',
-    KEK_V1: '11'.repeat(32),
+    KEK_V1: kekV1Hex,
     KEK_ACTIVE_VERSION: '1',
     ALLOWED_ORIGINS: ORIGIN,
     SECURE_COOKIES: 'false',
@@ -101,7 +102,11 @@ describe.skipIf(!PG_TEST_URL)('PostgreSQL integration, persistence & concurrency
       });
       expect(login.statusCode).toBe(200);
       bearer = login.json<{ accessToken: string }>().accessToken;
-      cookie = cookieFrom(login);
+      const webLogin = await first.app.inject({
+        method: 'POST', url: '/auth/login',
+        payload: { email: env.BOOTSTRAP_ADMIN_EMAIL, password: env.BOOTSTRAP_ADMIN_PASSWORD, clientType: 'web' },
+      });
+      cookie = cookieFrom(webLogin);
 
       const project = (await first.app.inject({
         method: 'POST', url: '/projects', headers: { authorization: `Bearer ${bearer}` },
@@ -236,8 +241,8 @@ describe.skipIf(!PG_TEST_URL)('PostgreSQL integration, persistence & concurrency
   }, 45_000);
 
   it('rotates all DEKs from KEK V1 to V2 via runRewrapAllDeks and decrypts with V2 only', async () => {
-    const kekV1 = '11'.repeat(32);
-    const kekV2 = '22'.repeat(32);
+    const kekV1 = kekV1Hex;
+    const kekV2 = randomKekHex();
     const env = envFor();
     let secretId: string;
 

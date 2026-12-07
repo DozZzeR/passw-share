@@ -37,5 +37,11 @@ export const defaultConfig: ApiConfig = Object.freeze({
 });
 
 export function resolveConfig(overrides: Partial<ApiConfig> = {}): ApiConfig {
-  return { ...defaultConfig, ...overrides };
+  const merged = { ...defaultConfig, ...overrides };
+  // `__Host-` makes the browser refuse the cookie unless it is Secure, Path=/ and host-only,
+  // so a sibling subdomain cannot plant or overwrite the session. Plain HTTP previews keep the bare name.
+  if (overrides.cookieName === undefined) {
+    merged.cookieName = merged.secureCookies ? `__Host-${defaultConfig.cookieName}` : defaultConfig.cookieName;
+  }
+  return merged;
 }

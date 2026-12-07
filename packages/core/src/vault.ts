@@ -68,13 +68,19 @@ export interface AddProjectMember {
 }
 
 /** Audit actions that callers outside the vault (the auth layer) may record. */
-export type ExternalAuditAction = 'auth.login' | 'auth.login_failed' | 'user.invited';
+export type ExternalAuditAction =
+  | 'auth.login' | 'auth.login_failed' | 'auth.logout' | 'auth.connect_code_issued' | 'auth.refresh_replayed'
+  | 'user.invited'
+  | 'agent.created' | 'agent.status_changed' | 'agent.key_created' | 'agent.key_revoked';
 
-export interface ExternalAuditEvent {
-  actorId: Id | null;
-  action: ExternalAuditAction;
-  targetId: Id;
-}
+export type ExternalAuditEvent = {
+  [Action in ExternalAuditAction]: {
+    actorId: Id | null;
+    action: Action;
+    targetId: Id;
+    meta?: AuditMeta[Action];
+  }
+}[ExternalAuditAction];
 
 export type ManagedUserStatus = Extract<UserStatus, 'active' | 'disabled'>;
 
@@ -87,6 +93,7 @@ export interface RotationReport {
 }
 
 const retry = Symbol('routing changed');
+const MAX_ROUTING_RETRIES = 5;
 
 function required(value: unknown): string {
   if (typeof value !== 'string' || value.trim().length === 0) {
@@ -121,7 +128,10 @@ function isAdmin(user: User | undefined): user is User {
   return user?.status === 'active' && (user.systemRole === 'admin' || user.systemRole === 'super_admin');
 }
 
-const externalAuditActions: readonly AuditAction[] = ['auth.login', 'auth.login_failed', 'user.invited'];
+const externalAuditActions: readonly AuditAction[] = [
+  'auth.login', 'auth.login_failed', 'auth.logout', 'auth.connect_code_issued', 'auth.refresh_replayed',
+  'user.invited', 'agent.created', 'agent.status_changed', 'agent.key_created', 'agent.key_revoked',
+];
 
 function secretMeta(secret: Secret): AuditMeta['secret.created'] {
   return { projectId: secret.projectId, categoryId: secret.categoryId ?? null, version: secret.version };
@@ -310,7 +320,10 @@ export class VaultService {
       const currentEpoch = current.revocationEpoch ?? 0;
       const revocationEpoch = status !== 'active' ? currentEpoch + 1 : currentEpoch;
       const updated: User = { ...current, status, revocationEpoch };
-      await this.commit({ users: [updated], audit: [] });
+      await this.commit({
+        users: [updated],
+        audit: [this.event(actorId, 'user.status_changed', userId, { status, revocationEpoch })],
+      });
       return updated;
     });
   }
@@ -358,7 +371,10 @@ export class VaultService {
       approve(hasAccess(evaluateProjectAccess(snapshot, actorId, projectId), 'share'));
       if ([...snapshot.categories.values()].some((existing) =>
         existing.projectId === projectId && existing.slug === slug)) throw new DomainError('CONFLICT');
-      await this.commit({ categories: [category], audit: [] });
+      await this.commit({
+        categories: [category],
+        audit: [this.event(actorId, 'category.created', category.id, { projectId, slug })],
+      });
       return category;
     });
   }
@@ -424,7 +440,11 @@ export class VaultService {
     const targetUserId = required(userId);
     return this.store.withLocks([`group:${groupId}`], async () => {
       const snapshot = await this.store.read();
-      approve(isAdmin(snapshot.users.get(actorId)));
+      const actor = snapshot.users.get(actorId);
+      approve(isAdmin(actor));
+      // Admins manage people, not data: joining a group grants its data access, so only a
+      // super_admin may add themselves; a plain admin needs another admin to do it (audited).
+      approve(targetUserId !== actorId || actor?.systemRole === 'super_admin');
       const group = snapshot.groups.get(groupId);
       if (!group) throw new DomainError('NOT_FOUND');
       if (snapshot.users.get(targetUserId)?.status !== 'active') throw new DomainError('INVALID_INPUT');
@@ -462,7 +482,7 @@ export class VaultService {
     if (!externalAuditActions.includes(input.action)) throw new DomainError('INVALID_INPUT');
     const event = makeAuditEvent({
       id: this.crypto.generateId(), occurredAt: new Date().toISOString(),
-      actorId: input.actorId, action: input.action, targetId: input.targetId, meta: {},
+      actorId: input.actorId, action: input.action, targetId: input.targetId, meta: input.meta ?? {},
     });
     await this.commit({ audit: [event] });
   }
@@ -639,7 +659,7 @@ export class VaultService {
   private async withTarget<Result>(
     target: GrantTarget, extra: readonly VaultLock[], operation: (snapshot: VaultSnapshot) => Promise<Result>,
   ): Promise<Result> {
-    for (;;) {
+    for (let attempt = 0; attempt < MAX_ROUTING_RETRIES; attempt += 1) {
       const before = await this.store.read();
       const source = resolveTargetProject(before, target);
       if (!source) throw new DomainError('NOT_FOUND');
@@ -655,5 +675,7 @@ export class VaultService {
       });
       if (result !== retry) return result;
     }
+    // The target kept moving between projects; give up instead of spinning forever.
+    throw new DomainError('CONFLICT');
   }
 }

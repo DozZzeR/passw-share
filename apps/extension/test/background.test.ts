@@ -109,6 +109,29 @@ describe('Background Service Worker isolation, refresh mutex & domain binding', 
     }
   });
 
+  it('keeps the session when /auth/refresh fails with 5xx and drops it only on 401', async () => {
+    const local = memoryStorage();
+    const session = memoryStorage();
+    const client = new BackgroundApiClient(createSettingsStore(local), createSessionStore(session));
+    let refreshStatus = 503;
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith('/auth/login')) return jsonResponse({ user: sampleUser, accessToken: 'at-1', refreshToken: 'rt-1' });
+      if (url.endsWith('/auth/refresh')) return jsonResponse({ error: 'X' }, refreshStatus);
+      const auth = (init?.headers as Record<string, string> | undefined)?.Authorization;
+      return auth === 'Bearer at-1' ? jsonResponse({ error: 'AUTHENTICATION_FAILED' }, 401) : jsonResponse([]);
+    }));
+    await client.setApiBaseUrl('https://vault.example.test/api');
+    await client.login('alice@example.test', 'pw');
+
+    await expect(client.listProjects()).rejects.toMatchObject({ code: 'AUTHENTICATION_FAILED' });
+    expect(JSON.stringify(session.dump())).toContain('rt-1');
+
+    refreshStatus = 401;
+    await expect(client.listProjects()).rejects.toMatchObject({ code: 'AUTHENTICATION_FAILED' });
+    expect(JSON.stringify(session.dump())).not.toContain('rt-1');
+  });
+
   it('blocks popup-only actions from content script tabs and enforces sender.url domain binding with TOCTOU re-check', async () => {
     const local = memoryStorage();
     const session = memoryStorage();
