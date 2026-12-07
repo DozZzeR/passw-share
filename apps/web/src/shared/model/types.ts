@@ -89,6 +89,11 @@ export interface ProjectMember {
   role: ProjectRole;
 }
 
+/** A shared project as server admins see it: metadata and members, never secrets. */
+export interface ManagedProject extends Project {
+  members: ProjectMember[];
+}
+
 export interface SecretSummary {
   id: Id;
   projectId: Id;
