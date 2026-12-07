@@ -2,7 +2,8 @@ import { deserialize, serialize } from 'node:v8';
 import { makeAuditEvent } from './audit.js';
 import { DomainError } from './types.js';
 import type { AuditEvent, Id, User, VaultSnapshot } from './types.js';
-import type { VaultChange, VaultLock, VaultStore } from './ports.js';
+import type { SnapshotScope, VaultChange, VaultLock, VaultStore } from './ports.js';
+import { narrowSnapshot } from './snapshot-scope.js';
 
 function copy<T>(value: T): T {
   // V8 serialization preserves Buffer and Map types while copying their contents.
@@ -44,8 +45,8 @@ export class InMemoryVaultStore implements VaultStore {
     };
   }
 
-  async read(): Promise<VaultSnapshot> {
-    return copy(this.#state);
+  async read(scope?: SnapshotScope): Promise<VaultSnapshot> {
+    return copy(scope ? narrowSnapshot(this.#state, scope) : this.#state);
   }
 
   async findUserById(id: Id): Promise<User | undefined> {
@@ -123,7 +124,10 @@ export class InMemoryVaultStore implements VaultStore {
 
     const next: VaultSnapshot = {
       ...state,
-      users: writeRecords(state.users, change.users),
+      // Committing a user never changes its stored password hash (snapshots may carry none).
+      users: writeRecords(state.users, change.users?.map((user) => ({
+        ...user, passwordHash: state.users.get(user.id)?.passwordHash ?? user.passwordHash,
+      }))),
       workspaces: writeRecords(state.workspaces, change.workspaces),
       projects: writeRecords(state.projects, change.projects),
       categories: writeRecords(state.categories, change.categories),

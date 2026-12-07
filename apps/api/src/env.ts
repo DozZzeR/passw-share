@@ -28,6 +28,8 @@ export interface ServerEnv {
   keyRing: KeyRing;
   apiConfig: Partial<ApiConfig>;
   bootstrapAdmin?: BootstrapAdminConfig;
+  /** Server-side limits so a stuck lock or query fails fast instead of pinning pool connections. */
+  dbTimeouts: { statementMs: number; lockMs: number; idleInTransactionMs: number };
 }
 
 const blankToUndefined = (value: unknown) =>
@@ -61,6 +63,8 @@ const baseEnvSchema = z.object({
     z.enum(['true', 'false']).default('true').transform((value) => value === 'true'),
   ),
   TRUST_PROXY: trustProxySchema,
+  DB_STATEMENT_TIMEOUT_MS: z.preprocess(blankToUndefined, z.coerce.number().int().min(0).default(15_000)),
+  DB_LOCK_TIMEOUT_MS: z.preprocess(blankToUndefined, z.coerce.number().int().min(0).default(5_000)),
   BOOTSTRAP_ADMIN_EMAIL: z.preprocess(blankToUndefined, z.string().trim().email().optional()),
   BOOTSTRAP_ADMIN_NAME: z.preprocess(blankToUndefined, z.string().trim().min(1).max(200).optional()),
   BOOTSTRAP_ADMIN_PASSWORD: z.preprocess(blankToUndefined, z.string().min(12).max(1024).optional()),
@@ -138,6 +142,11 @@ export function parseServerEnv(env: Readonly<Record<string, string | undefined>>
     databaseUrl: parsed.DATABASE_URL,
     runMigrations: parsed.RUN_MIGRATIONS,
     trustProxy: parsed.TRUST_PROXY,
+    dbTimeouts: {
+      statementMs: parsed.DB_STATEMENT_TIMEOUT_MS,
+      lockMs: parsed.DB_LOCK_TIMEOUT_MS,
+      idleInTransactionMs: Math.max(parsed.DB_STATEMENT_TIMEOUT_MS, 30_000),
+    },
     keyRing,
     apiConfig,
     ...(bootstrapAdmin ? { bootstrapAdmin } : {}),

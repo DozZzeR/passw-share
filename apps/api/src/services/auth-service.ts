@@ -88,9 +88,9 @@ export class AuthService {
   ): Promise<IssuedTokens & { user: PublicUser }> {
     const email = input.email.trim().toLowerCase();
     // Enforce independent per-IP, per-(IP,email), and distributed per-email limits before any DB lookup or scrypt work.
-    this.limiter.consume(`login:ip:${clientIp}`, this.config.loginIpLimit);
-    this.limiter.consume(`login:${clientIp}:${email}`, this.config.loginLimit);
-    this.limiter.consume(`login:email:${email}`, this.config.loginEmailLimit);
+    await this.limiter.consume(`login:ip:${clientIp}`, this.config.loginIpLimit);
+    await this.limiter.consume(`login:${clientIp}:${email}`, this.config.loginLimit);
+    await this.limiter.consume(`login:email:${email}`, this.config.loginEmailLimit);
     const meta = auditIp(clientIp, input.clientType);
     const user = await this.vault.getUserByEmail(email);
     const epochBefore = user?.revocationEpoch ?? 0;
@@ -144,7 +144,7 @@ export class AuthService {
 
   /** Issues a short-lived single-use connect code for pairing an extension or desktop client. */
   async createConnectCode(actorId: Id): Promise<{ code: string; expiresAt: string }> {
-    this.limiter.consume(`connect-create:${actorId}`, this.config.loginLimit);
+    await this.limiter.consume(`connect-create:${actorId}`, this.config.loginLimit);
     const user = await this.vault.getUser(actorId);
     if (user?.status !== 'active') unauthenticated();
     const epochBefore = user.revocationEpoch ?? 0;
@@ -174,7 +174,7 @@ export class AuthService {
     code: string,
     clientIp: string,
   ): Promise<{ user: PublicUser; accessToken: string; refreshToken: string }> {
-    this.limiter.consume(`connect:${clientIp}`, this.config.loginLimit);
+    await this.limiter.consume(`connect:${clientIp}`, this.config.loginLimit);
     const meta = auditIp(clientIp, 'connect_code');
     const record = await this.#connectCodes.consume(hashToken(code), this.now());
     if (!record) {

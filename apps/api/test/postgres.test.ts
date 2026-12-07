@@ -1,7 +1,10 @@
 import { Pool } from 'pg';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { runRewrapAllDeks } from '../src/cli/rewrap-all-deks.js';
+import { pruneExpired } from '../src/db/maintenance.js';
 import { runMigrations } from '../src/db/migrate.js';
+import { PostgresRateLimitStore } from '../src/db/postgres-rate-limit-store.js';
+import { RateLimiter } from '../src/services/rate-limiter.js';
 import { startServer } from '../src/server.js';
 import type { RunningServer } from '../src/server.js';
 import { cookieFrom, ORIGIN, PASSWORD, randomKekHex, statuses } from './helpers.js';
@@ -52,7 +55,7 @@ describe.skipIf(!PG_TEST_URL)('PostgreSQL integration, persistence & concurrency
     // Runs strictly inside the ephemeral test schema; never touches public or audit_logs.
     await pool.query(`
       TRUNCATE TABLE
-        agent_keys, agent_accounts, connect_codes, session_tokens, sessions, invitations, access_grants, project_members,
+        rate_limits, agent_keys, agent_accounts, connect_codes, session_tokens, sessions, invitations, access_grants, project_members,
         group_members, groups, secrets, categories, projects, workspaces, users
       CASCADE
     `);
@@ -332,4 +335,68 @@ describe.skipIf(!PG_TEST_URL)('PostgreSQL integration, persistence & concurrency
       await server.close();
     }
   }, 30_000);
+
+  it('shares rate-limit windows across replicas and admits exactly max hits under parallel load', async () => {
+    const otherPool = new Pool({ connectionString: schemaUrl });
+    try {
+      const replicas = [new PostgresRateLimitStore(pool), new PostgresRateLimitStore(otherPool)];
+      const t0 = 1_000_000;
+      const limit = { max: 5, windowMs: 60_000 };
+      const outcomes = await Promise.allSettled(Array.from({ length: 20 }, (_, i) =>
+        new RateLimiter(replicas[i % 2], () => t0).consume('login:email:a@pg.test', limit)));
+      expect(outcomes.filter(({ status }) => status === 'fulfilled')).toHaveLength(5);
+
+      // A finished window restarts at 1; keys are stored only as digests.
+      expect(await replicas[1]!.hit('login:email:a@pg.test', 60_000, t0 + 60_000)).toEqual({ count: 1, resetAt: t0 + 120_000 });
+      const { rows } = await pool.query<{ key_hash: string }>('SELECT key_hash FROM rate_limits');
+      expect(rows).toHaveLength(1);
+      expect(rows[0]!.key_hash).not.toContain('pg.test');
+    } finally {
+      await otherPool.end();
+    }
+  });
+
+  it('prunes expired sessions, tokens, invitations, codes and rate windows; one replica at a time', async () => {
+    const server = await boot();
+    try {
+      const login = await server.app.inject({
+        method: 'POST', url: '/auth/login',
+        payload: { email: 'root@pg.test', password: 'pg-root-password-123', clientType: 'extension' },
+      });
+      expect(login.statusCode).toBe(200);
+    } finally {
+      await server.close();
+    }
+    const now = Date.now();
+    await pool.query("INSERT INTO invitations (token_hash, id, email, expires_at) VALUES ('h1', 'i1', 'x@pg.test', $1), ('h2', 'i2', 'y@pg.test', $2)", [now - 1, now + 60_000]);
+    await pool.query("INSERT INTO rate_limits (key_hash, count, reset_at) VALUES ('old', 3, $1), ('live', 1, $2)", [now - 1, now + 60_000]);
+    await pool.query("UPDATE session_tokens SET expires_at = $1 WHERE kind = 'access'", [now - 1]);
+
+    // Two replicas at once: either one skips the round (try-lock) or the second finds nothing left.
+    const runs = (await Promise.all([pruneExpired(pool, now), pruneExpired(pool, now)])).filter((run) => run !== null);
+    const total = (key: 'sessions' | 'sessionTokens' | 'invitations' | 'rateLimits') =>
+      runs.reduce((sum, run) => sum + run[key], 0);
+    expect([total('sessions'), total('sessionTokens'), total('invitations'), total('rateLimits')]).toEqual([0, 1, 1, 1]);
+    const left = await pool.query<{ kind: string }>('SELECT kind FROM session_tokens');
+    expect(left.rows.map(({ kind }) => kind)).toEqual(['refresh']);
+
+    await pool.query('UPDATE sessions SET expires_at = $1', [now - 1]);
+    expect(await pruneExpired(pool, now)).toMatchObject({ sessions: 1 });
+    expect((await pool.query('SELECT 1 FROM session_tokens')).rowCount).toBe(0);
+  });
+
+  it('applies lock and statement timeouts to the runtime pool', async () => {
+    const server = await startServer({ env: { ...envFor(), DB_LOCK_TIMEOUT_MS: '1234', DB_STATEMENT_TIMEOUT_MS: '4321' }, logger: false });
+    try {
+      const client = await server.pool.connect();
+      try {
+        expect((await client.query<{ lock_timeout: string }>('SHOW lock_timeout')).rows[0]?.lock_timeout).toBe('1234ms');
+        expect((await client.query<{ statement_timeout: string }>('SHOW statement_timeout')).rows[0]?.statement_timeout).toBe('4321ms');
+      } finally {
+        client.release();
+      }
+    } finally {
+      await server.close();
+    }
+  });
 });

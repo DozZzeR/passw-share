@@ -8,6 +8,11 @@ export function hasAccess(actual: AccessLevel, required: AccessLevel): boolean {
   return requiredRank >= 0 && accessLevels.indexOf(actual) >= requiredRank;
 }
 
+/** Personal vault scope: never visible to AI agent keys, never shared beyond explicit secret grants. */
+export function isPrivateProject(snapshot: VaultSnapshot, project: Project): boolean {
+  return privateScope(snapshot, project);
+}
+
 function privateScope(snapshot: VaultSnapshot, project: Project): boolean {
   return project.isPersonal || snapshot.workspaces.get(project.workspaceId)?.kind === 'personal';
 }
