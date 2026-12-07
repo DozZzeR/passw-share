@@ -137,6 +137,15 @@ describe('AI Agent accounts, scoped API keys & read-only route ceiling', () => {
     await t.call({ method: 'DELETE', url: `/admin/agents/${agent.id}/keys/${keyRec.id}`, cookie: root.cookie });
     expect((await t.call({ method: 'GET', url: '/me', bearer: apiKey })).statusCode).toBe(401);
 
+    // Agent lifecycle is journaled: creation, key issue and key revoke, never the raw key.
+    const lifecycle = await t.call({ method: 'GET', url: '/audit-logs', cookie: root.cookie });
+    const agentEvents = lifecycle.json<{ action: string; targetId: string; meta: Record<string, unknown> }[]>()
+      .filter((e) => e.targetId === agent.id).map((e) => [e.action, e.meta.keyId ?? null]);
+    expect(agentEvents).toEqual([
+      ['agent.created', null], ['agent.key_created', keyRec.id], ['agent.key_revoked', keyRec.id],
+    ]);
+    expect(lifecycle.body).not.toContain(apiKey);
+
     // Issue a second key, then disable via /admin/users/:id/status -> re-enable: old key stays revoked!
     const key2 = (await t.call({
       method: 'POST', url: `/admin/agents/${agent.id}/keys`, cookie: root.cookie,

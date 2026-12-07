@@ -63,7 +63,9 @@ describe('VaultService management additions', () => {
   it('records only auth-layer audit actions', async () => {
     const { store, vault } = setup();
     await vault.recordAuditEvent({ actorId: null, action: 'auth.login_failed', targetId: 'unknown' });
-    await vault.recordAuditEvent({ actorId: 'root', action: 'user.invited', targetId: 'invite-1' });
+    await vault.recordAuditEvent({
+      actorId: 'root', action: 'user.invited', targetId: 'invite-1', meta: { email: 'new@example.test' },
+    });
     await expect(vault.recordAuditEvent({
       actorId: 'root', action: 'secret.revealed' as 'auth.login', targetId: 'x',
     })).rejects.toMatchObject({ code: 'INVALID_INPUT' });
@@ -111,4 +113,30 @@ describe('VaultService management additions', () => {
     expect(reveals[0]?.meta).not.toHaveProperty('keyId');
     expect(reveals[1]?.meta).toMatchObject({ keyId: 'key_agent_123' });
   });
+
+  it('lets a plain admin manage groups but not add themselves; super_admin may', async () => {
+    const { store, vault } = setup();
+    const group = await vault.createGroup('admin', { name: 'Ops' });
+    await expect(vault.addGroupMember('admin', group.id, 'admin')).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await vault.addGroupMember('admin', group.id, 'member');
+    await vault.addGroupMember('root', group.id, 'admin');
+    await vault.addGroupMember('root', group.id, 'root');
+    expect(store.readAudit().filter(({ action }) => action === 'group.member_added')).toHaveLength(3);
+  });
+
+  it('audits user status changes and category creation', async () => {
+    const { store, vault } = setup();
+    await vault.setUserStatus('admin', 'member', 'disabled');
+    await vault.setUserStatus('admin', 'member', 'active');
+    const project = await vault.createProject('owner', { name: 'Cats' });
+    const category = await vault.createCategory('owner', project.id, { name: 'Prod DB' });
+    const events = store.readAudit();
+    expect(events.filter(({ action }) => action === 'user.status_changed').map(({ meta }) => meta)).toEqual([
+      { status: 'disabled', revocationEpoch: 1 }, { status: 'active', revocationEpoch: 1 },
+    ]);
+    expect(events.find(({ action }) => action === 'category.created')).toMatchObject({
+      actorId: 'owner', targetType: 'category', targetId: category.id, meta: { projectId: project.id, slug: 'prod-db' },
+    });
+  });
 });
+

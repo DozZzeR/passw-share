@@ -151,7 +151,7 @@ export interface AuditEvent {
   occurredAt: string;
   actorId: Id | null;
   action: string;
-  targetType: 'user' | 'project' | 'secret' | 'grant' | 'workspace' | 'group';
+  targetType: 'user' | 'project' | 'category' | 'secret' | 'grant' | 'workspace' | 'group' | 'agent';
   targetId: Id;
   meta: Readonly<Record<string, unknown>>;
 }
