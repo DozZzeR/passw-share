@@ -24,13 +24,16 @@ export function ProjectList({ user, workspaces = [], projects, selectedId, onSel
   const { run, pending, error } = useAsyncAction();
   const workspaceById = new Map(workspaces.map((ws) => [ws.id, ws]));
   // Offer only non-personal workspaces confirmed creatable (admins: all team workspaces;
-  // regular users: team workspaces where they own/created a project). Standalone remains default.
+  // regular users: team workspaces where they own/created a project). The shared workspace is the default.
   const ownedTeamWorkspaces = new Set(
     projects.filter((project) => !project.isPersonal && user && project.createdBy === user.id)
       .map((project) => project.workspaceId),
   );
   const teamWorkspaces = workspaces.filter((ws) =>
     ws.kind !== 'personal' && (isAdmin(user) || ownedTeamWorkspaces.has(ws.id)));
+
+  // Admins always may; everyone else needs the server-level right (absent on old servers = allowed).
+  const canCreate = isAdmin(user) || user?.canCreateProjects !== false;
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
@@ -66,7 +69,7 @@ export function ProjectList({ user, workspaces = [], projects, selectedId, onSel
           <Badge>direct</Badge>
         </li>
       </ul>
-      <form aria-label="New project" onSubmit={submit}>
+      {canCreate ? <form aria-label="New project" onSubmit={submit}>
         <ErrorBanner error={error} />
         <Field label="New project name" required value={name} onValueChange={setName} />
         {teamWorkspaces.length > 0 ? (
@@ -75,13 +78,13 @@ export function ProjectList({ user, workspaces = [], projects, selectedId, onSel
             value={workspaceId}
             onValueChange={setWorkspaceId}
             options={[
-              { value: '', label: 'Standalone (new workspace)' },
+              { value: '', label: 'Shared projects (default)' },
               ...teamWorkspaces.map((ws) => ({ value: ws.id, label: `${ws.name} (${ws.kind})` })),
             ]}
           />
         ) : null}
         <Button type="submit" disabled={pending || name.trim() === ''}>Create project</Button>
-      </form>
+      </form> : <p className="pws-hint">Ask a server admin for the right to create shared projects.</p>}
     </nav>
   );
 }

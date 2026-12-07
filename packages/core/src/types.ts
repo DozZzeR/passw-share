@@ -1,6 +1,7 @@
 export type Id = string;
 export type SystemRole = 'super_admin' | 'admin' | 'user';
-export type UserStatus = 'invited' | 'active' | 'disabled';
+/** `deleted` is terminal: the account is a tombstone kept only so audit and history stay readable. */
+export type UserStatus = 'invited' | 'active' | 'disabled' | 'deleted';
 export type WorkspaceKind = 'personal' | 'company' | 'client';
 export const projectRoles = Object.freeze(['project_admin', 'lead', 'dev', 'qa', 'viewer', 'custom'] as const);
 export type ProjectRole = (typeof projectRoles)[number];
@@ -19,6 +20,8 @@ export interface User {
   status: UserStatus;
   /** Monotonic counter incremented on every disable to invalidate pre-disable tokens/sessions/keys across replicas. */
   revocationEpoch?: number;
+  /** Server-level right to create shared projects. Admins always have it. */
+  canCreateProjects?: boolean;
 }
 
 export interface Workspace {
@@ -199,6 +202,10 @@ export interface AuditMeta {
   'auth.connect_code_issued': Record<string, never>;
   'auth.refresh_replayed': Record<string, never>;
   'user.invited': { email: string };
+  'user.permissions_changed': { canCreateProjects: boolean };
+  'user.deleted': { personalProjectId: Id | null; secretsDestroyed: number };
+  'project.transferred': { toUserId: Id; demotedUserIds: Id[] };
+  'project.deleted': { secretsDestroyed: number };
 }
 
 export type AuditAction = keyof AuditMeta;

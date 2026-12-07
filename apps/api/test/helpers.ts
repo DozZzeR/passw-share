@@ -1,7 +1,11 @@
 import { InMemoryVaultStore, KeyRing, createVaultCrypto } from '@passw-share/core';
+import type { User } from '@passw-share/core';
+import { Pool } from 'pg';
 import type { FastifyInstance, LightMyRequestResponse } from 'fastify';
 import { expect } from 'vitest';
 import { buildApp } from '../src/app.js';
+import { runMigrations } from '../src/db/migrate.js';
+import { PostgresVaultStore } from '../src/db/postgres-vault-store.js';
 import type { ApiConfig } from '../src/config.js';
 import { hashPassword } from '../src/security/auth-crypto.js';
 
@@ -26,12 +30,30 @@ export interface Client {
   refreshToken: string;
 }
 
+/**
+ * PG_SUITE_URL=postgres://… runs every API test against PostgresVaultStore, each setup() in its own
+ * throwaway schema, so the scoped SQL reads are checked by the same suite as the in-memory store.
+ */
+const PG_SUITE_URL = process.env.PG_SUITE_URL;
+let schemaSeq = 0;
+
+async function vaultStore(root: User) {
+  if (!PG_SUITE_URL) return new InMemoryVaultStore({ users: [root] });
+  const schema = `t_${process.pid}_${Date.now()}_${schemaSeq += 1}`;
+  const admin = new Pool({ connectionString: PG_SUITE_URL, max: 1 });
+  await admin.query(`CREATE SCHEMA ${schema}`);
+  await admin.end();
+  const pool = new Pool({ connectionString: PG_SUITE_URL, options: `-c search_path=${schema}`, max: 20 });
+  await runMigrations(pool);
+  const store = new PostgresVaultStore(pool);
+  await store.commit({ users: [root], audit: [] });
+  return store;
+}
+
 export async function setup(config: Partial<ApiConfig> = {}) {
-  const store = new InMemoryVaultStore({
-    users: [{
-      id: ROOT.id, email: ROOT.email, name: 'Root', passwordHash: await hashPassword(ROOT.password),
-      systemRole: 'super_admin', status: 'active',
-    }],
+  const store = await vaultStore({
+    id: ROOT.id, email: ROOT.email, name: 'Root', passwordHash: await hashPassword(ROOT.password),
+    systemRole: 'super_admin', status: 'active',
   });
   const crypto = createVaultCrypto(new KeyRing({ 1: Buffer.alloc(32, 7) }, 1));
   const app = buildApp({

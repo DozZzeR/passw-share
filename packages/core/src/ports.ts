@@ -1,6 +1,6 @@
 import type {
-  AccessGrant, AuditEvent, Category, EncryptedEnvelope, Group, Id, Project, ProjectMember, Secret, SecretPayload,
-  User, VaultSnapshot, Workspace,
+  AccessGrant, AuditEvent, Category, EncryptedEnvelope, GrantTarget, Group, Id, Project, ProjectMember, Secret,
+  SecretPayload, User, VaultSnapshot, Workspace,
 } from './types.js';
 
 export type VaultLock =
@@ -37,14 +37,46 @@ export interface VaultChange {
   groups?: readonly Group[];
   projectMembers?: readonly ProjectMember[];
   removedProjectMembers?: readonly ProjectMemberKey[];
+  /**
+   * Projects to destroy, with everything inside: secrets, categories, members and every grant
+   * on the project, its categories or its secrets. Applied after the upserts above.
+   */
+  removedProjects?: readonly Id[];
+  /** Workspaces to delete once their projects are gone (a deleted user's personal workspace). */
+  removedWorkspaces?: readonly Id[];
   secret?: SecretChange;
   grants?: readonly AccessGrant[];
   audit: readonly AuditEvent[];
 }
 
+/**
+ * Narrows a snapshot to what one operation needs. Users and groups are always complete (they are
+ * small and every access decision may consult them). Everything else is limited to `projects`:
+ * their workspaces, categories, members and the project/category grants on them, plus the chosen
+ * `secrets` inside them and the secret grants on exactly those secrets.
+ */
+export interface SnapshotScope {
+  projects: readonly Id[] | 'all';
+  /** Absent: no secrets. `ids`: just these. `domain`: those matching it. `{}`: every secret in scope. */
+  secrets?: { ids: readonly Id[] } | { domain?: string };
+  /**
+   * Whether secret envelopes must be real. Listing paths pass false and may receive empty
+   * placeholder buffers; only decrypt / re-encrypt paths ask for them.
+   */
+  envelopes?: boolean;
+}
+
 export interface VaultStore {
-  /** Returns a consistent snapshot detached from persisted records. */
-  read(): Promise<VaultSnapshot>;
+  /**
+   * Returns a consistent snapshot detached from persisted records; with a scope, only that slice.
+   * Users in a snapshot may carry an empty `passwordHash`: hashes are read only by
+   * findUserById/findUserByEmail, and committing a user never changes a stored hash.
+   */
+  read(scope?: SnapshotScope): Promise<VaultSnapshot>;
+  /** Optional: the project a grant target currently lives in, without reading a snapshot. */
+  locateTarget?(target: GrantTarget): Promise<Id | undefined>;
+  /** Optional: one grant by id, without reading a snapshot. */
+  findGrant?(id: Id): Promise<AccessGrant | undefined>;
   /** Optional targeted lookups avoiding full-vault reads on authentication hot paths. */
   findUserById?(id: Id): Promise<User | undefined>;
   findUserByEmail?(email: string): Promise<User | undefined>;

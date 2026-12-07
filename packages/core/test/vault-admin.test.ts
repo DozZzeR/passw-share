@@ -5,7 +5,7 @@ import type { User } from '../src/index.js';
 const crypto = createVaultCrypto(new KeyRing({ 1: Buffer.alloc(32, 3) }, 1));
 
 function user(id: string, systemRole: User['systemRole'] = 'user'): User {
-  return { id, email: `${id}@example.test`, name: id, passwordHash: 'hash', systemRole, status: 'active' };
+  return { id, email: `${id}@example.test`, name: id, passwordHash: 'hash', systemRole, status: 'active', canCreateProjects: true };
 }
 
 function setup() {

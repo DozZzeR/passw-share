@@ -2,7 +2,8 @@ import { deserialize, serialize } from 'node:v8';
 import { makeAuditEvent } from './audit.js';
 import { DomainError } from './types.js';
 import type { AuditEvent, Id, User, VaultSnapshot } from './types.js';
-import type { VaultChange, VaultLock, VaultStore } from './ports.js';
+import type { SnapshotScope, VaultChange, VaultLock, VaultStore } from './ports.js';
+import { narrowSnapshot } from './snapshot-scope.js';
 
 function copy<T>(value: T): T {
   // V8 serialization preserves Buffer and Map types while copying their contents.
@@ -26,6 +27,22 @@ function writeRecords<T extends { id: Id }>(stored: ReadonlyMap<Id, T>, incoming
   return records;
 }
 
+type Mutable<T> = { -readonly [Key in keyof T]: T[Key] };
+
+/** Drops projects with their secrets, categories, members and every grant on any of them. */
+function removeProjects(state: Mutable<VaultSnapshot>, removed: ReadonlySet<Id>): void {
+  const categories = new Set([...state.categories.values()]
+    .filter((category) => removed.has(category.projectId)).map((category) => category.id));
+  const secrets = new Set([...state.secrets.values()]
+    .filter((secret) => removed.has(secret.projectId)).map((secret) => secret.id));
+  const targets = new Set([...removed, ...categories, ...secrets]);
+  state.grants = new Map([...state.grants].filter(([, grant]) => !targets.has(grant.targetId)));
+  state.secrets = new Map([...state.secrets].filter(([id]) => !secrets.has(id)));
+  state.categories = new Map([...state.categories].filter(([id]) => !categories.has(id)));
+  state.projectMembers = state.projectMembers.filter((member) => !removed.has(member.projectId));
+  state.projects = new Map([...state.projects].filter(([id]) => !removed.has(id)));
+}
+
 export class InMemoryVaultStore implements VaultStore {
   readonly #tails = new Map<VaultLock, Promise<void>>();
   #state: VaultSnapshot;
@@ -44,8 +61,8 @@ export class InMemoryVaultStore implements VaultStore {
     };
   }
 
-  async read(): Promise<VaultSnapshot> {
-    return copy(this.#state);
+  async read(scope?: SnapshotScope): Promise<VaultSnapshot> {
+    return copy(scope ? narrowSnapshot(this.#state, scope) : this.#state);
   }
 
   async findUserById(id: Id): Promise<User | undefined> {
@@ -121,9 +138,12 @@ export class InMemoryVaultStore implements VaultStore {
       ];
     }
 
-    const next: VaultSnapshot = {
+    const next: Mutable<VaultSnapshot> = {
       ...state,
-      users: writeRecords(state.users, change.users),
+      // Committing a user never changes its stored password hash (snapshots may carry none).
+      users: writeRecords(state.users, change.users?.map((user) => ({
+        ...user, passwordHash: state.users.get(user.id)?.passwordHash ?? user.passwordHash,
+      }))),
       workspaces: writeRecords(state.workspaces, change.workspaces),
       projects: writeRecords(state.projects, change.projects),
       categories: writeRecords(state.categories, change.categories),
@@ -132,6 +152,13 @@ export class InMemoryVaultStore implements VaultStore {
       projectMembers,
       secrets,
     };
+
+    if (change.removedProjects?.length) removeProjects(next, new Set(change.removedProjects));
+    if (change.removedWorkspaces?.length) {
+      const workspaces = new Map(next.workspaces);
+      for (const id of change.removedWorkspaces) workspaces.delete(id);
+      next.workspaces = workspaces;
+    }
 
     // No await occurs between checking revisions and publishing both results.
     const journal = [...this.#audit, ...audit];

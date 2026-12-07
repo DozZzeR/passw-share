@@ -16,14 +16,15 @@ export interface PublicUser {
   name: string;
   systemRole: User['systemRole'];
   status: User['status'];
+  canCreateProjects: boolean;
 }
 
 export interface AuthContext extends SessionInfo {
   user: PublicUser;
 }
 
-export function toPublicUser({ id, email, name, systemRole, status }: User): PublicUser {
-  return { id, email, name, systemRole, status };
+export function toPublicUser({ id, email, name, systemRole, status, canCreateProjects }: User): PublicUser {
+  return { id, email, name, systemRole, status, canCreateProjects: systemRole !== 'user' || canCreateProjects === true };
 }
 
 function isAdmin(user: User | undefined): user is User {
@@ -78,7 +79,9 @@ export class AuthService {
     if (!await this.#invites.peek(digest, this.now())) throw new DomainError('INVALID_INPUT');
     const passwordHash = await hashPassword(input.password);
     return this.#invites.consumeAndRun(digest, this.now(), async (invite) => {
-      const { userId } = await this.vault.registerUser({ email: invite.email, name: input.name, passwordHash });
+      const { userId } = await this.vault.registerUser({
+        email: invite.email, name: input.name, passwordHash, canCreateProjects: this.config.newUsersCanCreateProjects,
+      });
       return { userId };
     });
   }
@@ -88,9 +91,9 @@ export class AuthService {
   ): Promise<IssuedTokens & { user: PublicUser }> {
     const email = input.email.trim().toLowerCase();
     // Enforce independent per-IP, per-(IP,email), and distributed per-email limits before any DB lookup or scrypt work.
-    this.limiter.consume(`login:ip:${clientIp}`, this.config.loginIpLimit);
-    this.limiter.consume(`login:${clientIp}:${email}`, this.config.loginLimit);
-    this.limiter.consume(`login:email:${email}`, this.config.loginEmailLimit);
+    await this.limiter.consume(`login:ip:${clientIp}`, this.config.loginIpLimit);
+    await this.limiter.consume(`login:${clientIp}:${email}`, this.config.loginLimit);
+    await this.limiter.consume(`login:email:${email}`, this.config.loginEmailLimit);
     const meta = auditIp(clientIp, input.clientType);
     const user = await this.vault.getUserByEmail(email);
     const epochBefore = user?.revocationEpoch ?? 0;
@@ -144,7 +147,7 @@ export class AuthService {
 
   /** Issues a short-lived single-use connect code for pairing an extension or desktop client. */
   async createConnectCode(actorId: Id): Promise<{ code: string; expiresAt: string }> {
-    this.limiter.consume(`connect-create:${actorId}`, this.config.loginLimit);
+    await this.limiter.consume(`connect-create:${actorId}`, this.config.loginLimit);
     const user = await this.vault.getUser(actorId);
     if (user?.status !== 'active') unauthenticated();
     const epochBefore = user.revocationEpoch ?? 0;
@@ -174,7 +177,7 @@ export class AuthService {
     code: string,
     clientIp: string,
   ): Promise<{ user: PublicUser; accessToken: string; refreshToken: string }> {
-    this.limiter.consume(`connect:${clientIp}`, this.config.loginLimit);
+    await this.limiter.consume(`connect:${clientIp}`, this.config.loginLimit);
     const meta = auditIp(clientIp, 'connect_code');
     const record = await this.#connectCodes.consume(hashToken(code), this.now());
     if (!record) {
@@ -240,6 +243,18 @@ export class AuthService {
       await this.sessions.revokeUser(userId);
     }
     return toPublicUser(updated);
+  }
+
+  async setUserPermissions(actorId: Id, userId: Id, input: { canCreateProjects: boolean }): Promise<PublicUser> {
+    return toPublicUser(await this.vault.setUserPermissions(actorId, userId, input));
+  }
+
+  /** Destroys the personal vault and memberships, then cuts every credential the user still holds. */
+  async deleteUser(actorId: Id, userId: Id): Promise<void> {
+    await this.vault.deleteUser(actorId, userId);
+    await this.#onUserDisabled(userId);
+    await this.#connectCodes.revokeUser(userId);
+    await this.sessions.revokeUser(userId);
   }
 }
 

@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { DomainError, makeAuditEvent } from '@passw-share/core';
 import type {
   AccessGrant, AuditEvent, Category, Group, Id, Project, ProjectMember, Secret, User, VaultChange,
-  VaultLock, VaultSnapshot, VaultStore, Workspace,
+  GrantTarget, SnapshotScope, VaultLock, VaultSnapshot, VaultStore, Workspace,
 } from '@passw-share/core';
 import type { Pool, PoolClient } from 'pg';
 import type { AuditReader } from '../services/audit-service.js';
@@ -15,6 +15,7 @@ interface UserRow {
   system_role: User['systemRole'];
   status: User['status'];
   revocation_epoch: number;
+  can_create_projects: boolean;
 }
 
 interface WorkspaceRow {
@@ -106,32 +107,92 @@ function toUser(row: UserRow): User {
   return {
     id: row.id, email: row.email, name: row.name, passwordHash: row.password_hash,
     systemRole: row.system_role, status: row.status, revocationEpoch: row.revocation_epoch,
+    canCreateProjects: row.can_create_projects,
   };
 }
 
-async function readSnapshot(client: PoolClient): Promise<VaultSnapshot> {
+function toGrant(row: GrantRow): AccessGrant {
+  return {
+    id: row.id, targetType: row.target_type, targetId: row.target_id, principalType: row.principal_type,
+    principalId: row.principal_id, level: row.level, grantedBy: row.granted_by,
+    createdAt: toIso(row.created_at), revokedAt: row.revoked_at ? toIso(row.revoked_at) : null,
+  };
+}
+
+const SECRET_META_COLUMNS = `id, project_id, category_id, title, url, domain, username,
+           kek_version, created_by, updated_by, version, envelope_revision`;
+const ENVELOPE_COLUMNS = 'ciphertext, iv, auth_tag, wrapped_dek, dek_iv, dek_auth_tag';
+const GRANT_COLUMNS = 'id, target_type, target_id, principal_type, principal_id, level, granted_by, created_at, revoked_at';
+const EMPTY = Buffer.alloc(0);
+
+type SecretMetaRow = Omit<SecretRow, 'ciphertext' | 'iv' | 'auth_tag' | 'wrapped_dek' | 'dek_iv' | 'dek_auth_tag'> &
+  Partial<SecretRow>;
+
+/**
+ * Reads a snapshot, or the slice a SnapshotScope names (same semantics as core's narrowSnapshot).
+ * Password hashes are never part of a snapshot; ciphertexts only when `envelopes` is requested.
+ */
+async function readSnapshot(client: PoolClient, scope?: SnapshotScope): Promise<VaultSnapshot> {
+  const pids = !scope || scope.projects === 'all' ? null : [...new Set(scope.projects)];
+  const wanted = scope ? scope.secrets : {};
+  const withEnvelopes = !scope || scope.envelopes === true;
+
   // Single PoolClient executes queries sequentially on one connection (pg@9 deprecates concurrent client.query calls).
-  const usersRes = await client.query<UserRow>(
-    'SELECT id, email, name, password_hash, system_role, status, revocation_epoch FROM users',
+  const usersRes = await client.query<Omit<UserRow, 'password_hash'>>(
+    'SELECT id, email, name, system_role, status, revocation_epoch, can_create_projects FROM users',
   );
-  const workspacesRes = await client.query<WorkspaceRow>('SELECT id, kind, name, owner_user_id FROM workspaces');
-  const projectsRes = await client.query<ProjectRow>('SELECT id, workspace_id, name, created_by, is_personal FROM projects');
-  const categoriesRes = await client.query<CategoryRow>('SELECT id, project_id, name, slug FROM categories');
-  const secretsRes = await client.query<SecretRow>(`
-    SELECT id, project_id, category_id, title, url, domain, username,
-           ciphertext, iv, auth_tag, wrapped_dek, dek_iv, dek_auth_tag,
-           kek_version, created_by, updated_by, version, envelope_revision
-    FROM secrets
-  `);
+  const projectsRes = pids
+    ? await client.query<ProjectRow>(
+      'SELECT id, workspace_id, name, created_by, is_personal FROM projects WHERE id = ANY($1)', [pids])
+    : await client.query<ProjectRow>('SELECT id, workspace_id, name, created_by, is_personal FROM projects');
+  const workspacesRes = pids
+    ? await client.query<WorkspaceRow>(
+      'SELECT id, kind, name, owner_user_id FROM workspaces WHERE id = ANY($1)',
+      [[...new Set(projectsRes.rows.map((row) => row.workspace_id))]])
+    : await client.query<WorkspaceRow>('SELECT id, kind, name, owner_user_id FROM workspaces');
+  const categoriesRes = pids
+    ? await client.query<CategoryRow>('SELECT id, project_id, name, slug FROM categories WHERE project_id = ANY($1)', [pids])
+    : await client.query<CategoryRow>('SELECT id, project_id, name, slug FROM categories');
+  const membersRes = pids
+    ? await client.query<ProjectMemberRow>(
+      'SELECT project_id, user_id, role FROM project_members WHERE project_id = ANY($1)', [pids])
+    : await client.query<ProjectMemberRow>('SELECT project_id, user_id, role FROM project_members');
+
+  let secretRows: SecretMetaRow[] = [];
+  if (wanted) {
+    const columns = withEnvelopes ? `${SECRET_META_COLUMNS}, ${ENVELOPE_COLUMNS}` : SECRET_META_COLUMNS;
+    const where: string[] = [];
+    const params: unknown[] = [];
+    if (pids) {
+      params.push(pids);
+      where.push(`project_id = ANY($${params.length})`);
+    }
+    if ('ids' in wanted) {
+      params.push([...wanted.ids]);
+      where.push(`id = ANY($${params.length})`);
+    } else if (wanted.domain !== undefined) {
+      params.push(wanted.domain.trim().toLowerCase());
+      where.push(`lower(domain) = $${params.length}`);
+    }
+    const sql = `SELECT ${columns} FROM secrets${where.length ? ` WHERE ${where.join(' AND ')}` : ''}`;
+    secretRows = (await client.query<SecretMetaRow>(sql, params)).rows;
+  }
+
+  // Every grant is needed only when every project and every secret is in the slice.
+  const everything = pids === null && wanted !== undefined && !('ids' in wanted) && wanted.domain === undefined;
+  const grantsRes = everything
+    ? await client.query<GrantRow>(`SELECT ${GRANT_COLUMNS} FROM access_grants`)
+    : await client.query<GrantRow>(`
+        SELECT ${GRANT_COLUMNS} FROM access_grants
+        WHERE (target_type = 'project' AND ($1::boolean OR target_id = ANY($2)))
+           OR (target_type = 'category' AND target_id = ANY($3))
+           OR (target_type = 'secret' AND target_id = ANY($4))
+      `, [pids === null, pids ?? [], categoriesRes.rows.map((row) => row.id), secretRows.map((row) => row.id)]);
+
   const groupsRes = await client.query<GroupRow>('SELECT id, name FROM groups');
   const groupMembersRes = await client.query<GroupMemberRow>('SELECT group_id, user_id FROM group_members ORDER BY group_id, user_id');
-  const membersRes = await client.query<ProjectMemberRow>('SELECT project_id, user_id, role FROM project_members');
-  const grantsRes = await client.query<GrantRow>(`
-    SELECT id, target_type, target_id, principal_type, principal_id, level, granted_by, created_at, revoked_at
-    FROM access_grants
-  `);
 
-  const users = new Map<Id, User>(usersRes.rows.map((row) => [row.id, toUser(row)]));
+  const users = new Map<Id, User>(usersRes.rows.map((row) => [row.id, toUser({ ...row, password_hash: '' })]));
   const workspaces = new Map<Id, Workspace>(workspacesRes.rows.map((row) => [row.id, {
     id: row.id, kind: row.kind, name: row.name, ...(row.owner_user_id ? { ownerUserId: row.owner_user_id } : {}),
   }]));
@@ -141,14 +202,15 @@ async function readSnapshot(client: PoolClient): Promise<VaultSnapshot> {
   const categories = new Map<Id, Category>(categoriesRes.rows.map((row) => [row.id, {
     id: row.id, projectId: row.project_id, name: row.name, slug: row.slug,
   }]));
-  const secrets = new Map<Id, Secret>(secretsRes.rows.map((row) => [row.id, {
+  const buffer = (value: Buffer | undefined) => (value ? Buffer.from(value) : EMPTY);
+  const secrets = new Map<Id, Secret>(secretRows.map((row) => [row.id, {
     id: row.id, projectId: row.project_id, ...(row.category_id ? { categoryId: row.category_id } : {}),
     title: row.title, ...(row.url !== null ? { url: row.url } : {}),
     ...(row.domain !== null ? { domain: row.domain } : {}),
     ...(row.username !== null ? { username: row.username } : {}),
     envelope: {
-      ciphertext: Buffer.from(row.ciphertext), iv: Buffer.from(row.iv), authTag: Buffer.from(row.auth_tag),
-      wrappedDek: Buffer.from(row.wrapped_dek), dekIv: Buffer.from(row.dek_iv), dekAuthTag: Buffer.from(row.dek_auth_tag),
+      ciphertext: buffer(row.ciphertext), iv: buffer(row.iv), authTag: buffer(row.auth_tag),
+      wrappedDek: buffer(row.wrapped_dek), dekIv: buffer(row.dek_iv), dekAuthTag: buffer(row.dek_auth_tag),
       kekVersion: row.kek_version,
     },
     createdBy: row.created_by, updatedBy: row.updated_by, version: row.version, envelopeRevision: row.envelope_revision,
@@ -166,11 +228,7 @@ async function readSnapshot(client: PoolClient): Promise<VaultSnapshot> {
   const projectMembers: ProjectMember[] = membersRes.rows.map((row) => ({
     projectId: row.project_id, userId: row.user_id, role: row.role,
   }));
-  const grants = new Map<Id, AccessGrant>(grantsRes.rows.map((row) => [row.id, {
-    id: row.id, targetType: row.target_type, targetId: row.target_id, principalType: row.principal_type,
-    principalId: row.principal_id, level: row.level, grantedBy: row.granted_by,
-    createdAt: toIso(row.created_at), revokedAt: row.revoked_at ? toIso(row.revoked_at) : null,
-  }]));
+  const grants = new Map<Id, AccessGrant>(grantsRes.rows.map((row) => [row.id, toGrant(row)]));
 
   return { users, workspaces, projects, categories, secrets, groups, projectMembers, grants };
 }
@@ -178,13 +236,18 @@ async function readSnapshot(client: PoolClient): Promise<VaultSnapshot> {
 async function applyChange(client: PoolClient, change: VaultChange, audit: readonly AuditEvent[]): Promise<void> {
   for (const user of change.users ?? []) {
     await client.query(`
-      INSERT INTO users (id, email, name, password_hash, system_role, status, revocation_epoch)
-      VALUES ($1, $2, $3, $4, $5, $6, $7)
+      INSERT INTO users (id, email, name, password_hash, system_role, status, revocation_epoch, can_create_projects)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
       ON CONFLICT (id) DO UPDATE SET
-        email = EXCLUDED.email, name = EXCLUDED.name, password_hash = EXCLUDED.password_hash,
+        -- password_hash is deliberately absent: snapshots carry none, so a commit never changes it.
+        email = EXCLUDED.email, name = EXCLUDED.name,
         system_role = EXCLUDED.system_role, status = EXCLUDED.status,
-        revocation_epoch = GREATEST(users.revocation_epoch, EXCLUDED.revocation_epoch)
-    `, [user.id, user.email, user.name, user.passwordHash, user.systemRole, user.status, user.revocationEpoch ?? 0]);
+        revocation_epoch = GREATEST(users.revocation_epoch, EXCLUDED.revocation_epoch),
+        can_create_projects = EXCLUDED.can_create_projects
+    `, [
+      user.id, user.email, user.name, user.passwordHash, user.systemRole, user.status, user.revocationEpoch ?? 0,
+      user.canCreateProjects === true,
+    ]);
   }
   for (const workspace of change.workspaces ?? []) {
     await client.query(`
@@ -279,6 +342,22 @@ async function applyChange(client: PoolClient, change: VaultChange, audit: reado
       grant.grantedBy, grant.createdAt, grant.revokedAt ?? null,
     ]);
   }
+  if (change.removedProjects?.length) {
+    const ids = [...change.removedProjects];
+    // Grants have no FK to their target; drop those on the projects, their categories and their secrets first.
+    await client.query(`
+      DELETE FROM access_grants
+      WHERE (target_type = 'project' AND target_id = ANY($1))
+         OR (target_type = 'category' AND target_id IN (SELECT id FROM categories WHERE project_id = ANY($1)))
+         OR (target_type = 'secret' AND target_id IN (SELECT id FROM secrets WHERE project_id = ANY($1)))
+    `, [ids]);
+    await client.query('DELETE FROM secrets WHERE project_id = ANY($1)', [ids]);
+    await client.query('DELETE FROM categories WHERE project_id = ANY($1)', [ids]);
+    await client.query('DELETE FROM projects WHERE id = ANY($1)', [ids]); // project_members cascade
+  }
+  if (change.removedWorkspaces?.length) {
+    await client.query('DELETE FROM workspaces WHERE id = ANY($1)', [[...change.removedWorkspaces]]);
+  }
   for (const event of audit) {
     await client.query(`
       INSERT INTO audit_logs (id, occurred_at, actor_id, action, target_type, target_id, meta)
@@ -311,7 +390,7 @@ export class PostgresVaultStore implements VaultStore, AuditReader {
   async findUserById(id: Id): Promise<User | undefined> {
     const executor = this.#tx.getStore()?.client ?? this.pool;
     const res = await executor.query<UserRow>(
-      'SELECT id, email, name, password_hash, system_role, status, revocation_epoch FROM users WHERE id = $1',
+      'SELECT id, email, name, password_hash, system_role, status, revocation_epoch, can_create_projects FROM users WHERE id = $1',
       [id],
     );
     return res.rows[0] ? toUser(res.rows[0]) : undefined;
@@ -321,21 +400,40 @@ export class PostgresVaultStore implements VaultStore, AuditReader {
   async findUserByEmail(email: string): Promise<User | undefined> {
     const executor = this.#tx.getStore()?.client ?? this.pool;
     const res = await executor.query<UserRow>(
-      'SELECT id, email, name, password_hash, system_role, status, revocation_epoch FROM users WHERE lower(email) = $1',
+      'SELECT id, email, name, password_hash, system_role, status, revocation_epoch, can_create_projects FROM users WHERE lower(email) = $1',
       [email.trim().toLowerCase()],
     );
     return res.rows[0] ? toUser(res.rows[0]) : undefined;
   }
 
-  async read(): Promise<VaultSnapshot> {
+  /** One indexed lookup instead of a snapshot to find which project a grant target lives in. */
+  async locateTarget(target: GrantTarget): Promise<Id | undefined> {
+    const executor = this.#tx.getStore()?.client ?? this.pool;
+    const sql = {
+      project: 'SELECT id AS project_id FROM projects WHERE id = $1',
+      category: 'SELECT project_id FROM categories WHERE id = $1',
+      secret: 'SELECT project_id FROM secrets WHERE id = $1',
+    }[target.targetType];
+    const res = await executor.query<{ project_id: string }>(sql, [target.targetId]);
+    return res.rows[0]?.project_id;
+  }
+
+  async findGrant(id: Id): Promise<AccessGrant | undefined> {
+    const executor = this.#tx.getStore()?.client ?? this.pool;
+    const res = await executor.query<GrantRow>(`SELECT ${GRANT_COLUMNS} FROM access_grants WHERE id = $1`, [id]);
+    const row = res.rows[0];
+    return row ? toGrant(row) : undefined;
+  }
+
+  async read(scope?: SnapshotScope): Promise<VaultSnapshot> {
     const active = this.#tx.getStore();
-    if (active) return readSnapshot(active.client);
+    if (active) return readSnapshot(active.client, scope);
 
     const client = await this.pool.connect();
     let broken = false;
     try {
       await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
-      const snapshot = await readSnapshot(client);
+      const snapshot = await readSnapshot(client, scope);
       await client.query('COMMIT');
       return snapshot;
     } catch (error) {

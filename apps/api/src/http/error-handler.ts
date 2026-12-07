@@ -23,6 +23,11 @@ export function mapError(error: unknown): { status: number; body: ErrorBody; ret
   if (error instanceof RateLimitedError) {
     return { status: 429, body: { error: 'RATE_LIMITED' }, retryAfter: error.retryAfterSeconds };
   }
+  const pgCode = (error as { code?: unknown } | null)?.code;
+  if (pgCode === '55P03' || pgCode === '57014') {
+    // lock_timeout / statement_timeout: the database is busy, the request is safe to retry.
+    return { status: 503, body: { error: 'BUSY' }, retryAfter: 1 };
+  }
   if (error instanceof ZodError) {
     // Only paths and issue codes: submitted values (passwords, tokens) are never echoed.
     const issues = error.issues.map(({ path, code }) => ({ path: path.join('.'), code }));

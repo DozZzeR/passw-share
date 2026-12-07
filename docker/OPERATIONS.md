@@ -39,7 +39,7 @@ Open `http://localhost:8080`.
 
 ## 3. KEK Rotation (`rewrap-all-deks`)
 
-API instances load `KEK_V*` at startup. Caddy is configured with `health_uri /health` and `lb_try_duration 5s`, so you can roll out either with a brief single-instance restart or with **zero downtime** via overlapping replicas.
+API instances load `KEK_V*` at startup. Caddy discovers every `api` replica through Docker DNS (`dynamic a`), skips a replica that stops answering for 10 s and retries the request on another one (`lb_try_duration 5s`), so you can roll out either with a brief single-instance restart or with **zero downtime** via overlapping replicas.
 
 ### Zero-Downtime Rolling Procedure (Overlapping Replicas)
 
@@ -81,6 +81,15 @@ API instances load `KEK_V*` at startup. Caddy is configured with `health_uri /he
 5. **Retire `KEK_V1` from live runtime:**
    Clear `KEK_V1=` in `docker/.env` and roll the `api` container (single-node: `up -d --no-deps api`; zero-downtime: repeat the explicit `OLD_API` → `--scale api=2 --no-recreate` → verify `$NEW_API` → `docker stop "$OLD_API" && docker rm "$OLD_API"` procedure).
    **Important:** Keep `KEK_V1` in your offline backup vault for as long as you retain older PostgreSQL dumps that still reference `kekVersion=1`.
+
+### Running Several API Replicas
+
+All shared state lives in PostgreSQL, so `docker compose ... up -d --scale api=3` is safe:
+
+- Sessions, refresh rotation, invites and connect codes are row-locked in the database.
+- Rate limits (login, reveal, connect codes) are counted in the `rate_limits` table with one atomic upsert per attempt, so the limits hold across all replicas, not per process. Keys are stored as SHA-256 digests.
+- Vault writes take PostgreSQL advisory locks; `DB_LOCK_TIMEOUT_MS` (default 5000) and `DB_STATEMENT_TIMEOUT_MS` (default 15000) make a stuck lock or query fail fast with `503 BUSY` + `Retry-After: 1` instead of pinning pool connections. Migrations ignore these limits, so replicas starting together simply wait for the first one.
+- Every replica prunes expired sessions, tokens, invitations, connect codes and rate-limit windows every 10 minutes; a try-lock lets only one replica do it per round.
 
 ---
 

@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.js';
 import { resolveConfig } from '../src/config.js';
 import { parseServerEnv } from '../src/env.js';
+import { mapError } from '../src/http/error-handler.js';
 import { randomKekHex, setup } from './helpers.js';
 
 describe('directory routes, healthcheck, env parsing & db boundaries', () => {
@@ -162,5 +163,14 @@ describe('directory routes, healthcheck, env parsing & db boundaries', () => {
     expect(resolveConfig({}).cookieName).toBe('__Host-pws_session');
     expect(resolveConfig({ secureCookies: false }).cookieName).toBe('pws_session');
     expect(resolveConfig({ cookieName: 'custom' }).cookieName).toBe('custom');
+  });
+
+  it('defaults DB timeouts and maps lock/statement timeouts to a retryable 503', () => {
+    const env = parseServerEnv({
+      DATABASE_URL: 'postgresql://user:pass@localhost:5432/passwshare', KEK_V1: randomKekHex(), KEK_ACTIVE_VERSION: '1',
+    });
+    expect(env.dbTimeouts).toEqual({ statementMs: 15_000, lockMs: 5_000, idleInTransactionMs: 30_000 });
+    expect(mapError(Object.assign(new Error('lock'), { code: '55P03' }))).toEqual({ status: 503, body: { error: 'BUSY' }, retryAfter: 1 });
+    expect(mapError(Object.assign(new Error('slow'), { code: '57014' })).status).toBe(503);
   });
 });

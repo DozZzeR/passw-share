@@ -204,4 +204,31 @@ export const migrations: readonly Migration[] = Object.freeze([
       ALTER TABLE agent_keys ADD COLUMN IF NOT EXISTS user_revocation_epoch INTEGER NOT NULL DEFAULT 0;
     `,
   },
+  {
+    version: '006_rate_limits_and_expiry',
+    sql: `
+      -- Fixed-window counters shared by every API replica; keys are SHA-256 digests (no emails or IPs at rest).
+      CREATE TABLE IF NOT EXISTS rate_limits (
+        key_hash TEXT PRIMARY KEY,
+        count INTEGER NOT NULL,
+        reset_at BIGINT NOT NULL
+      );
+      CREATE INDEX IF NOT EXISTS rate_limits_reset_idx ON rate_limits (reset_at);
+      CREATE INDEX IF NOT EXISTS sessions_expires_idx ON sessions (expires_at);
+      CREATE INDEX IF NOT EXISTS session_tokens_expires_idx ON session_tokens (expires_at);
+    `,
+  },
+  {
+    version: '007_project_ownership',
+    sql: `
+      -- Server-level right to create shared projects. Existing users keep the old behaviour (everyone could).
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS can_create_projects BOOLEAN NOT NULL DEFAULT true;
+      ALTER TABLE users ALTER COLUMN can_create_projects SET DEFAULT false;
+
+      -- 'deleted' is a terminal tombstone: audit rows and authorship keep pointing at the account.
+      ALTER TABLE users DROP CONSTRAINT IF EXISTS users_status_check;
+      ALTER TABLE users ADD CONSTRAINT users_status_check
+        CHECK (status IN ('invited', 'active', 'disabled', 'deleted'));
+    `,
+  },
 ]);

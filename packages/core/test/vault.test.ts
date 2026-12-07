@@ -14,7 +14,7 @@ const forbidden = { code: 'FORBIDDEN' };
 const conflict = { code: 'VERSION_CONFLICT' };
 
 function user(id: Id, systemRole: User['systemRole'] = 'user', status: User['status'] = 'active'): User {
-  return { id, name: id, email: id + '@example.test', passwordHash: marker, systemRole, status };
+  return { id, name: id, email: id + '@example.test', passwordHash: marker, systemRole, status, canCreateProjects: true };
 }
 
 function grantSeed(id: Id, request: GrantRequest, grantedBy = 'owner'): AccessGrant {
@@ -84,12 +84,16 @@ describe('vault access and lifecycle', () => {
     expect(snapshot.workspaces.get(workspaceId)).toMatchObject({ kind: 'personal', ownerUserId: userId });
     expect(snapshot.projects.get(projectId)).toMatchObject({ workspaceId, isPersonal: true });
     expect(evaluateProjectAccess(snapshot, userId, projectId)).toBe('share');
+    expect(snapshot.users.get(userId)?.canCreateProjects).toBe(false);
+    await expect(vault.createProject(userId, { name: 'No right yet' })).rejects.toMatchObject(forbidden);
+    await vault.setUserPermissions('root', userId, { canCreateProjects: true });
     const shared = await vault.createProject(userId, { name: 'New' });
     expect(evaluateProjectAccess(await store.read(), userId, shared.id)).toBe('share');
     await expect(vault.createProject('disabled', { name: 'Denied' })).rejects.toMatchObject(forbidden);
     await expect(vault.createProject(userId, { name: 'Denied', workspaceId: 'personal' }))
       .rejects.toMatchObject(forbidden);
-    expect(store.readAudit().map(({ action }) => action)).toEqual(['user.registered', 'project.created']);
+    expect(store.readAudit().map(({ action }) => action))
+      .toEqual(['user.registered', 'user.permissions_changed', 'project.created']);
     expect(JSON.stringify(store.readAudit())).not.toContain(marker);
   });
 
@@ -149,7 +153,8 @@ describe('vault access and lifecycle', () => {
     expect(evaluateCategoryAccess(await store.read(), 'reader', 'old')).toBe('read');
     expect(evaluateProjectAccess(await store.read(), 'reader', 'alpha')).toBe('see');
     expect(await vault.listSecrets('disabled')).toEqual([]);
-    expect(evaluateProjectAccess(await store.read(), 'root', 'beta')).toBe('share');
+    // Server admins manage projects; a super_admin who is not a member reads nothing.
+    expect(evaluateProjectAccess(await store.read(), 'root', 'beta')).toBe('none');
     await expect(shareSecret(secret.id, 'writer', 'share', 'reader')).rejects.toMatchObject(forbidden);
     await expect(vault.revokeAccess('reader', role.id)).rejects.toMatchObject(forbidden);
     const updated = await vault.updateSecret('reader', secret.id, { expectedVersion: 1, title: 'Updated', payload });
