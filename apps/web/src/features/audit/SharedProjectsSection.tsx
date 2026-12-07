@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import type { FormEvent } from 'react';
 import { adminApi } from '../../shared/api/endpoints';
 import type { Id, ManagedProject, PublicUser } from '../../shared/model/types';
 import { useAsyncAction } from '../../shared/model/useAsyncAction';
@@ -36,7 +37,8 @@ export function SharedProjectsSection({ currentUser }: { currentUser: PublicUser
   const candidates = users.filter((user) => user.status === 'active' &&
     (user.id !== currentUser.id || currentUser.systemRole === 'super_admin'));
 
-  const transfer = (project: ManagedProject) => {
+  const transfer = (event: FormEvent, project: ManagedProject) => {
+    event.preventDefault();
     const userId = targets[project.id];
     if (!userId) return;
     void run(async () => {
@@ -56,17 +58,20 @@ export function SharedProjectsSection({ currentUser }: { currentUser: PublicUser
   return (
     <section aria-label="Shared projects">
       <h3>Shared projects</h3>
-      <p>You manage ownership here; secrets stay visible only to project members.</p>
+      <p className="pws-hint">You manage ownership here; secrets stay visible only to project members.</p>
       <ErrorBanner error={loadError ?? error} />
-      {projects.length === 0 ? <p>No shared projects yet.</p> : null}
+      {projects.length === 0 ? <p className="pws-hint">No shared projects yet.</p> : null}
       <ul aria-label="Shared project list">
         {projects.map((project) => {
           const owners = project.members.filter((member) => member.role === 'project_admin');
           return (
             <li key={project.id} data-testid={`managed-project-${project.id}`}>
-              <strong>{project.name}</strong>{' '}
-              <Badge tone="info">{project.members.length} members</Badge>{' '}
-              <span>Admins: {owners.length > 0 ? owners.map((member) => nameOf(member.userId)).join(', ') : 'none'}</span>
+              <strong>{project.name}</strong>
+              <Badge tone="info">{project.members.length} members</Badge>
+              <span className="pws-hint">
+                Admins: {owners.length > 0 ? owners.map((member) => nameOf(member.userId)).join(', ') : 'none'}
+              </span>
+              <form aria-label={`Manage ${project.name}`} onSubmit={(event) => transfer(event, project)}>
               <SelectField
                 label={`New owner for ${project.name}`}
                 value={targets[project.id] ?? ''}
@@ -76,21 +81,22 @@ export function SharedProjectsSection({ currentUser }: { currentUser: PublicUser
                   ...candidates.map((user) => ({ value: user.id, label: user.email })),
                 ]}
               />
-              <Button disabled={pending || !targets[project.id]} onClick={() => transfer(project)}>
-                Transfer
-              </Button>{' '}
-              {confirming === project.id ? (
-                <>
-                  <Button variant="danger" disabled={pending} onClick={() => remove(project)}>
-                    Confirm delete {project.name} and all its secrets
-                  </Button>{' '}
-                  <Button disabled={pending} onClick={() => setConfirming(null)}>Cancel</Button>
-                </>
-              ) : (
-                <Button variant="danger" disabled={pending} onClick={() => setConfirming(project.id)}>
-                  Delete project
-                </Button>
-              )}
+              <div className="pws-actions">
+                <Button type="submit" disabled={pending || !targets[project.id]}>Transfer</Button>
+                {confirming === project.id ? (
+                  <>
+                    <Button variant="danger" disabled={pending} onClick={() => remove(project)}>
+                      Confirm delete {project.name} and all its secrets
+                    </Button>
+                    <Button disabled={pending} onClick={() => setConfirming(null)}>Cancel</Button>
+                  </>
+                ) : (
+                  <Button variant="danger" disabled={pending} onClick={() => setConfirming(project.id)}>
+                    Delete project
+                  </Button>
+                )}
+              </div>
+              </form>
             </li>
           );
         })}

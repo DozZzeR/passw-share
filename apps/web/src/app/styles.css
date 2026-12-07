@@ -172,6 +172,8 @@ main {
 /* Nested lists (e.g. group members) and nested forms take the whole row. */
 .pws-admin li > ul, .pws-admin li > form { flex-basis: 100%; }
 .pws-admin li > ul { border-style: dashed; }
+/* Row actions (toggles, buttons) sit at the trailing edge and wrap under the text on narrow cards. */
+.pws-row-end { margin-left: auto; }
 
 /* ---------- Forms: auto-fitting grid ------------------------------------- */
 

@@ -6,6 +6,7 @@ import { useAsyncAction } from '../../shared/model/useAsyncAction';
 import { Badge } from '../../shared/ui/Badge';
 import { Button } from '../../shared/ui/Button';
 import { ErrorBanner } from '../../shared/ui/ErrorBanner';
+import { CheckboxField } from '../../shared/ui/Field';
 
 function canManage(actor: PublicUser, target: PublicUser): boolean {
   return actor.id !== target.id && (target.systemRole === 'user' || actor.systemRole === 'super_admin');
@@ -67,28 +68,27 @@ export function UserAccessSection({ currentUser }: { currentUser: PublicUser }) 
           const alwaysAllowed = item.systemRole !== 'user';
           return (
             <li key={item.id} data-testid={`user-access-${item.id}`}>
-              {item.email} <Badge tone="info">{item.systemRole}</Badge>{' '}
-              <label>
-                <input
-                  type="checkbox"
+              <span>{item.email}</span> <Badge tone="info">{item.systemRole}</Badge>
+              <div className="pws-actions pws-row-end">
+                <CheckboxField
+                  label="Can create projects"
                   checked={alwaysAllowed || item.canCreateProjects === true}
                   disabled={pending || alwaysAllowed || !allowed}
-                  onChange={(event) => toggle(item, event.target.checked)}
-                />{' '}
-                Can create projects
-              </label>{' '}
-              {confirming === item.id ? (
-                <>
-                  <Button variant="danger" disabled={pending} onClick={() => remove(item)}>
-                    Confirm delete {item.email}
-                  </Button>{' '}
-                  <Button disabled={pending} onClick={() => setConfirming(null)}>Cancel</Button>
-                </>
-              ) : (
-                <Button variant="danger" disabled={pending || !allowed} onClick={() => setConfirming(item.id)}>
-                  Delete user
-                </Button>
-              )}
+                  onChange={(checked) => toggle(item, checked)}
+                />
+                {confirming === item.id ? (
+                  <>
+                    <Button variant="danger" disabled={pending} onClick={() => remove(item)}>
+                      Confirm delete {item.email}
+                    </Button>
+                    <Button disabled={pending} onClick={() => setConfirming(null)}>Cancel</Button>
+                  </>
+                ) : (
+                  <Button variant="danger" disabled={pending || !allowed} onClick={() => setConfirming(item.id)}>
+                    Delete user
+                  </Button>
+                )}
+              </div>
             </li>
           );
         })}

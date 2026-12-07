@@ -84,7 +84,7 @@ export function ProjectList({ user, workspaces = [], projects, selectedId, onSel
           />
         ) : null}
         <Button type="submit" disabled={pending || name.trim() === ''}>Create project</Button>
-      </form> : <p>Ask a server admin for the right to create shared projects.</p>}
+      </form> : <p className="pws-hint">Ask a server admin for the right to create shared projects.</p>}
     </nav>
   );
 }
