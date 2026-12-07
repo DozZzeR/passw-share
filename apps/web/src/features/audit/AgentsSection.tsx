@@ -315,7 +315,7 @@ export function AgentsSection() {
       )}
 
       {selectedAgent ? (
-        <div data-testid="agent-details" style={{ marginTop: '12px' }}>
+        <div data-testid="agent-details" className="pws-stack">
           <h3>Agent: {selectedAgent.name}</h3>
 
           <form aria-label="Issue agent API key" onSubmit={(e) => void issueKey(e)}>
@@ -327,13 +327,13 @@ export function AgentsSection() {
           </form>
 
           {issuedKey ? (
-            <div role="status" style={{ marginTop: '8px' }}>
+            <div role="status" className="pws-issued">
               <p>Copy this API key now (shown once):</p>
-              <code data-testid="issued-agent-key" style={{ wordBreak: 'break-all' }}>{issuedKey.key}</code>
+              <code data-testid="issued-agent-key">{issuedKey.key}</code>
               {mcpSnippet ? (
                 <>
                   <p>MCP config (replace <code>packages/mcp/dist/index.js</code> with the absolute path if launched from another directory):</p>
-                  <pre data-testid="mcp-snippet" style={{ overflowX: 'auto' }}>{mcpSnippet}</pre>
+                  <pre data-testid="mcp-snippet">{mcpSnippet}</pre>
                 </>
               ) : null}
               <Button onClick={() => setIssuedKey(null)}>Dismiss key</Button>

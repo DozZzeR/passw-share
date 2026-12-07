@@ -133,4 +133,45 @@ describe('Content script closed Shadow DOM & explicit-only autofill', () => {
     expect(pwdInput.value).toBe('');
     controller.destroy();
   });
+
+  it('keeps the trigger out of the page layout, the Tab order and the Enter key', async () => {
+    document.body.innerHTML = `
+      <form id="f"><div class="group"><input id="u3" type="text" /><input id="p3" type="password" /><button id="eye" type="button">eye</button></div></form>
+    `;
+    let capturedShadow: ShadowRoot | null = null;
+    const origAttach = HTMLElement.prototype.attachShadow;
+    vi.spyOn(HTMLElement.prototype, 'attachShadow').mockImplementation(function (this: HTMLElement, init) {
+      capturedShadow = origAttach.call(this, init);
+      return capturedShadow;
+    });
+    const messages: ExtRequest[] = [];
+    const send: SendMessage = async <T,>(msg: ExtRequest): Promise<ExtResponse<T>> => {
+      messages.push(msg);
+      return { ok: true, data: [] as T };
+    };
+
+    const controller = initContentScript(document, send);
+    const pwd = document.getElementById('p3') as HTMLInputElement;
+    const host = document.querySelector<HTMLElement>('[data-passwshare-host]')!;
+    // Not a sibling of the field: page selectors like `input + .eye` and grid/flex groups stay intact.
+    expect(pwd.nextElementSibling?.id).toBe('eye');
+    expect(host.parentElement).toBe(document.documentElement);
+    expect(document.body.contains(host)).toBe(false);
+    expect(capturedShadow!.querySelector<HTMLButtonElement>('.pws-trigger')!.tabIndex).toBe(-1);
+
+    let submitted = 0;
+    document.getElementById('f')!.addEventListener('submit', (event) => {
+      event.preventDefault();
+      submitted += 1;
+    });
+    pwd.focus();
+    const enter = new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true });
+    pwd.dispatchEvent(enter);
+    expect(enter.defaultPrevented).toBe(false);
+    expect(messages).toEqual([]);
+
+    controller.destroy();
+    expect(document.querySelector('[data-passwshare-host]')).toBeNull();
+    expect(submitted).toBe(0);
+  });
 });

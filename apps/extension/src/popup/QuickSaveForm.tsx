@@ -4,6 +4,7 @@ import type { CreateSecretInput, Id, Project, SecretSummary } from '../shared/ty
 import { extractSafeTabOrigin, validateSecretUrl } from '../shared/url.js';
 import { formatPopupError, PopupError } from './messenger.js';
 import type { ActiveTabInfo, PopupTransport } from './messenger.js';
+import { PasswordInput } from './PasswordInput.js';
 
 interface QuickSaveFormProps {
   transport: PopupTransport;
@@ -96,7 +97,7 @@ export function QuickSaveForm({
       </label>
       <label className="pws-field">
         <span>Password</span>
-        <input type="password" required autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} />
+        <PasswordInput required autoComplete="new-password" value={password} onChange={(e) => setPassword(e.target.value)} />
       </label>
       <div className="pws-row">
         <button type="submit" disabled={pending || !projectId} className="pws-btn pws-btn--primary">Save secret</button>

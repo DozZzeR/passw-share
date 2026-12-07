@@ -59,13 +59,18 @@ export function VaultView({ user }: { user?: PublicUser } = {}) {
       />
       <section aria-label="Vault" className="pws-vault__main">
         <ErrorBanner error={vault.error} onReload={reload} onDismiss={() => vault.setError(null)} />
-        <form aria-label="Filter by domain" onSubmit={applyFilter}>
-          <Field label="Domain filter" value={domainInput} onValueChange={setDomainInput} />
-          <Button type="submit">Apply</Button>
-        </form>
-        {vault.projectId && vault.projectId !== SHARED_PROJECT_ID ? (
-          <Button variant="primary" onClick={() => setDialog({ kind: 'create' })}>New secret</Button>
-        ) : null}
+        <div className="pws-vault__toolbar">
+          <form aria-label="Filter by domain" onSubmit={applyFilter}>
+            <Field
+              label="Domain filter" type="search" placeholder="example.com" autoComplete="off"
+              value={domainInput} onValueChange={setDomainInput}
+              action={<Button type="submit">Apply</Button>}
+            />
+          </form>
+          {vault.projectId && vault.projectId !== SHARED_PROJECT_ID ? (
+            <Button variant="primary" onClick={() => setDialog({ kind: 'create' })}>New secret</Button>
+          ) : null}
+        </div>
         <SecretList
           secrets={vault.secrets} loading={vault.loading} reveal={reveal}
           onEdit={(secret) => setDialog({ kind: 'edit', secret })}

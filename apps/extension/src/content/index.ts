@@ -9,7 +9,8 @@ export interface ContentController {
 }
 
 /**
- * Scans the page for password fields and attaches closed-Shadow-DOM triggers.
+ * Scans the page for password fields and attaches closed-Shadow-DOM triggers (hung on <html>,
+ * outside the page layout).
  * Supports Alt+Shift+P hotkey to open the PasswShare dropdown for the focused password field.
  * Performs ZERO network calls and ZERO autofill on page load.
  */
@@ -43,8 +44,17 @@ export function initContentScript(doc: Document, sendMessage: SendMessage): Cont
   };
 
   doc.addEventListener('keydown', onKeyDown);
+  // Coalesce bursts of DOM mutations (SPAs re-render a lot) into one scan per frame.
+  let pending: ReturnType<typeof setTimeout> | null = null;
+  const scheduleScan = () => {
+    if (pending !== null) return;
+    pending = setTimeout(() => {
+      pending = null;
+      scan();
+    }, 50);
+  };
   const observer = typeof MutationObserver !== 'undefined'
-    ? new MutationObserver(() => scan())
+    ? new MutationObserver(scheduleScan)
     : null;
   if (observer && doc.body) {
     observer.observe(doc.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['type'] });
@@ -55,6 +65,8 @@ export function initContentScript(doc: Document, sendMessage: SendMessage): Cont
     scan,
     destroy() {
       observer?.disconnect();
+      if (pending !== null) clearTimeout(pending);
+      pending = null;
       doc.removeEventListener('keydown', onKeyDown);
       for (const overlay of overlays.values()) overlay.destroy();
       overlays.clear();
