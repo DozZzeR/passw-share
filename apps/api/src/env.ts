@@ -68,6 +68,8 @@ const baseEnvSchema = z.object({
 
 const base64Pattern = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
 
+const MIN_DISTINCT_KEK_BYTES = 12;
+
 function decodeKek(raw: string, varName: string): Buffer {
   const trimmed = raw.trim();
   let decoded: Buffer;
@@ -81,6 +83,11 @@ function decodeKek(raw: string, varName: string): Buffer {
   if (decoded.length !== 32) {
     throw new Error(`${varName} must decode to exactly 32 bytes`);
   }
+  // 32 random bytes virtually always hold 20+ distinct values; a handful means a placeholder
+  // such as the all-zero key from .env.example or a repeated pattern typed by hand.
+  if (new Set(decoded).size < MIN_DISTINCT_KEK_BYTES) {
+    throw new Error(`${varName} looks like a placeholder, not a random key; generate one with: openssl rand -hex 32`);
+  }
   return decoded;
 }
 
@@ -91,6 +98,9 @@ function loadKeyRing(env: Readonly<Record<string, string | undefined>>, activeVe
     if (!match || value === undefined || value.trim().length === 0) continue;
     const version = Number(match[1]);
     keys[version] = decodeKek(value, name);
+  }
+  if (!keys[activeVersion]) {
+    throw new Error(`KEK_V${activeVersion} must be set because KEK_ACTIVE_VERSION=${activeVersion}`);
   }
   return new KeyRing(keys, activeVersion);
 }

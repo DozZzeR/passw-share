@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.js';
 import { formatRewrapSummary, parseRewrapArgs } from '../src/cli/rewrap-all-deks.js';
 import { parseServerEnv, toFastifyTrustProxy } from '../src/env.js';
+import { randomKekHex } from './helpers.js';
 
 describe('rewrap-all-deks CLI & trustProxy hardening', () => {
   it('parses CLI args and env defaults without enabling migrations by default', () => {
@@ -44,7 +45,7 @@ describe('rewrap-all-deks CLI & trustProxy hardening', () => {
   it('parses TRUST_PROXY and ignores blank optional Docker env vars', () => {
     const parsed = parseServerEnv({
       DATABASE_URL: 'postgresql://u:p@postgres:5432/passwshare',
-      KEK_V1: 'ab'.repeat(32),
+      KEK_V1: randomKekHex(),
       KEK_V2: '',
       KEK_ACTIVE_VERSION: '1',
       TRUST_PROXY: '1',
