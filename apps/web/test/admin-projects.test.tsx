@@ -31,8 +31,8 @@ describe('server admin: project rights, user deletion and shared projects', () =
     });
     const user = userEvent.setup();
     render(<AdminPanel user={adminUser} />);
-    const row = within(await screen.findByTestId('user-access-u1'));
-    expect(within(screen.getByTestId('user-access-a1')).getByRole('checkbox')).toBeDisabled();
+    const row = within(await screen.findByTestId('admin-user-u1'));
+    expect(within(screen.getByTestId('admin-user-a1')).getByRole('checkbox')).toBeDisabled();
 
     await user.click(row.getByRole('checkbox', { name: /can create projects/i }));
     await waitFor(() => expect(row.getByRole('checkbox')).toBeChecked());
@@ -42,14 +42,14 @@ describe('server admin: project rights, user deletion and shared projects', () =
     expect(api.callsTo('DELETE', '/admin/users/')).toHaveLength(0);
     await user.click(row.getByRole('button', { name: /confirm delete/i }));
     expect(await screen.findByRole('status')).toHaveTextContent(/deleted together with their personal vault/);
-    expect(screen.queryByTestId('user-access-u1')).not.toBeInTheDocument();
+    expect(screen.queryByTestId('admin-user-u1')).not.toBeInTheDocument();
   });
 
   it('explains why a sole project admin cannot be deleted', async () => {
     mockApi({ ...baseRoutes, 'GET /admin/projects': reply([]), 'DELETE /admin/users/:id': fail(409, 'CONFLICT') });
     const user = userEvent.setup();
     render(<AdminPanel user={adminUser} />);
-    const row = within(await screen.findByTestId('user-access-u1'));
+    const row = within(await screen.findByTestId('admin-user-u1'));
     await user.click(row.getByRole('button', { name: 'Delete user' }));
     await user.click(row.getByRole('button', { name: /confirm delete/i }));
     expect(await screen.findByText(/only project admin of a shared project/)).toBeInTheDocument();
@@ -77,6 +77,26 @@ describe('server admin: project rights, user deletion and shared projects', () =
     await user.click(item.getByRole('button', { name: /confirm delete shop/i }));
     await waitFor(() => expect(screen.queryByTestId('managed-project-p9')).not.toBeInTheDocument());
     expect(api.callsTo('DELETE', '/admin/projects/p9')).toHaveLength(1);
+  });
+
+  it('loads the user directory once and keeps every section in step after a deletion', async () => {
+    const api = mockApi({
+      ...baseRoutes,
+      'GET /admin/projects': reply([shop]),
+      'DELETE /admin/users/:id': reply(null, 204),
+    });
+    const user = userEvent.setup();
+    render(<AdminPanel user={adminUser} />);
+    const item = within(await screen.findByTestId('managed-project-p9'));
+    const select = item.getByRole('combobox', { name: 'New owner for Shop' });
+    expect(within(select).getByRole('option', { name: dana.email })).toBeInTheDocument();
+    expect(api.callsTo('GET', '/admin/users')).toHaveLength(1);
+
+    const row = within(screen.getByTestId('admin-user-u1'));
+    await user.click(row.getByRole('button', { name: 'Delete user' }));
+    await user.click(row.getByRole('button', { name: /confirm delete/i }));
+    await waitFor(() => expect(screen.queryByTestId('admin-user-u1')).not.toBeInTheDocument());
+    expect(within(select).queryByRole('option', { name: dana.email })).not.toBeInTheDocument();
   });
 
   it('hides project creation from users without the right', () => {

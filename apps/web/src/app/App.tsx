@@ -7,6 +7,7 @@ import { isAdmin } from '../shared/model/types';
 import type { PublicUser } from '../shared/model/types';
 import { Badge } from '../shared/ui/Badge';
 import { Button } from '../shared/ui/Button';
+import { ErrorBoundary } from '../shared/ui/ErrorBoundary';
 
 type Tab = 'vault' | 'sharing' | 'connect' | 'admin';
 
@@ -37,10 +38,13 @@ function Workspace({ user, onLogout }: { user: PublicUser; onLogout: () => void 
         ))}
       </nav>
       <main>
-        {active === 'vault' ? <VaultView user={user} /> : null}
-        {active === 'sharing' ? <SharingView /> : null}
-        {active === 'connect' ? <ConnectClientPanel /> : null}
-        {active === 'admin' && admin ? <AdminPanel user={user} /> : null}
+        {/* Keyed by tab: switching tabs also clears a crashed section. */}
+        <ErrorBoundary key={active}>
+          {active === 'vault' ? <VaultView user={user} /> : null}
+          {active === 'sharing' ? <SharingView /> : null}
+          {active === 'connect' ? <ConnectClientPanel /> : null}
+          {active === 'admin' && admin ? <AdminPanel user={user} /> : null}
+        </ErrorBoundary>
       </main>
     </div>
   );

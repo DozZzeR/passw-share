@@ -699,8 +699,10 @@ export class VaultService {
       const current = secretRecord(snapshot, secretId);
       approve(hasAccess(evaluateSecretAccess(snapshot, actorId, current.id), 'write'));
       checkVersion(current, expectedVersion);
+      // The URL is never sent back to clients, so an omitted `url` keeps the stored one and `''` clears it.
+      const url = input.url === undefined ? current.url : (input.url.trim() || undefined);
       const updated: Secret = {
-        ...current, ...details, updatedBy: actorId, version: current.version + 1,
+        ...current, ...details, url, updatedBy: actorId, version: current.version + 1,
         envelope: this.crypto.encryptSecret(current.id, payload),
         envelopeRevision: current.envelopeRevision + 1,
       };

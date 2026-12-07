@@ -130,9 +130,10 @@ main {
 
 .pws-card,
 .pws-admin > section,
+.pws-admin__cards > section,
 .pws-sharing > form,
 .pws-sharing > section,
-.pws-modal {
+.pws-modal__body {
   display: grid;
   gap: .75rem;
   align-content: start;
@@ -483,7 +484,18 @@ form > datalist { display: none; }
 .pws-secret > :not(.pws-secret__meta, .pws-secret__details, .pws-secret__actions) { grid-column: 1 / -1; }
 .pws-secret__notes { white-space: pre-wrap; color: var(--muted); font-size: .875rem; }
 
-.pws-modal { border-color: var(--accent); }
+/* Native <dialog> in the top layer: centred over the page, scrolls inside itself on small screens. */
+.pws-modal {
+  width: min(40rem, calc(100vw - 2rem));
+  max-height: calc(100dvh - 2rem);
+  padding: 0;
+  overflow: auto;
+  color: var(--text);
+  background: transparent;
+  border: 0;
+}
+.pws-modal::backdrop { background: rgb(15 23 42 / 45%); }
+.pws-modal__body { border-color: var(--accent); }
 .pws-modal__header { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: .5rem; }
 
 /* ---------- Sharing & admin ----------------------------------------------- */
@@ -496,7 +508,11 @@ form > datalist { display: none; }
 }
 .pws-sharing > :is(.pws-banner, .pws-field, p, [role='status']) { grid-column: 1 / -1; }
 .pws-sharing > .pws-field { max-width: 24rem; }
-.pws-admin > :is(.pws-card, section[aria-label='Audit log']) { grid-column: 1 / -1; }
+/* Admin: full-width users / agents / audit cards, small cards in balanced columns between them. */
+.pws-admin { grid-template-columns: minmax(0, 1fr); }
+.pws-admin__cards { columns: 22rem; column-gap: var(--gap); }
+.pws-admin__cards > section { break-inside: avoid; margin-bottom: var(--gap); }
+.pws-user-list__who { min-width: 0; overflow-wrap: anywhere; }
 
 .pws-table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: var(--radius-sm); }
 table { width: 100%; border-collapse: collapse; font-size: .85rem; }

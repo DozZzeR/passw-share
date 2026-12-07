@@ -3,16 +3,28 @@ import { useCallback, useEffect, useRef } from 'react';
 export const CLIPBOARD_CLEAR_MS = 45_000;
 
 /**
- * Best-effort overwrite with ''. Reading the clipboard usually needs a permission the page lacks;
- * the clear is skipped only when a successful read proves the user has copied something else since.
+ * Best-effort overwrite with ''. The clipboard is read (to skip the clear when the user has copied
+ * something else since) only where reading is already allowed: calling `readText()` while the
+ * permission is still "prompt" would pop a browser permission dialog in the middle of the user's work.
  */
+async function canReadClipboard(): Promise<boolean> {
+  try {
+    const status = await globalThis.navigator?.permissions?.query({ name: 'clipboard-read' as PermissionName });
+    return status?.state === 'granted';
+  } catch {
+    return false;
+  }
+}
+
 async function clearClipboard(copied: string): Promise<void> {
   const clipboard = globalThis.navigator?.clipboard;
   if (!clipboard) return;
-  try {
-    if ((await clipboard.readText()) !== copied) return;
-  } catch {
-    // Read denied or unsupported: overwrite anyway.
+  if (await canReadClipboard()) {
+    try {
+      if ((await clipboard.readText()) !== copied) return;
+    } catch {
+      // Read failed after all: overwrite anyway.
+    }
   }
   try {
     await clipboard.writeText('');

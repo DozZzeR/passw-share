@@ -46,6 +46,25 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, [applyUser]);
 
+  // Rights such as `canCreateProjects` can change while the tab is open: re-read `/me` whenever the
+  // user comes back to the tab, so a right granted by an admin shows up without a reload.
+  useEffect(() => {
+    const doc = globalThis.document;
+    if (!doc) return undefined;
+    const onVisible = () => {
+      if (doc.visibilityState !== 'visible' || !userRef.current) return;
+      const started = epoch.current;
+      const currentId = userRef.current.id;
+      void authApi.me()
+        .then((me) => {
+          if (epoch.current === started && userRef.current?.id === currentId && me.id === currentId) applyUser(me);
+        })
+        .catch(() => undefined);
+    };
+    doc.addEventListener('visibilitychange', onVisible);
+    return () => doc.removeEventListener('visibilitychange', onVisible);
+  }, [applyUser]);
+
   const login = useCallback(async (email: string, password: string) => {
     const result = await authApi.login(email, password);
     epoch.current += 1;

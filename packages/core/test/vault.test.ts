@@ -159,6 +159,8 @@ describe('vault access and lifecycle', () => {
     await expect(vault.revokeAccess('reader', role.id)).rejects.toMatchObject(forbidden);
     const updated = await vault.updateSecret('reader', secret.id, { expectedVersion: 1, title: 'Updated', payload });
     expect(updated.version).toBe(2);
+    // The URL is never returned to clients: an edit that omits it must keep it.
+    expect((await store.read()).secrets.get(secret.id)?.url).toBe(marker);
     await expect(vault.deleteSecret('reader', secret.id, 1)).rejects.toMatchObject(conflict);
     expect(await vault.revokeAccess('owner', role.id)).toBe(true);
     expect(await access()).toBe('read');
@@ -170,6 +172,18 @@ describe('vault access and lifecycle', () => {
     await expect(vault.revealSecret('reader', secret.id)).rejects.toMatchObject(forbidden);
     await vault.revokeAccess('owner', project.id);
     expect(await access()).toBe('none');
+  });
+
+  it('keeps the stored URL on edits that omit it and clears it on an explicit empty value', async () => {
+    const { store, vault, create } = setup();
+    const secret = await create();
+    const urlOf = async () => (await store.read()).secrets.get(secret.id)?.url;
+    await vault.updateSecret('owner', secret.id, { expectedVersion: 1, title: 'Kept', payload });
+    expect(await urlOf()).toBe(marker);
+    await vault.updateSecret('owner', secret.id, { expectedVersion: 2, title: 'New', url: 'https://new.example.test', payload });
+    expect(await urlOf()).toBe('https://new.example.test');
+    await vault.updateSecret('owner', secret.id, { expectedVersion: 3, title: 'Cleared', url: '', payload });
+    expect(await urlOf()).toBeUndefined();
   });
 
   it('rejects foreign categories and project roles when granting and evaluating legacy data', async () => {

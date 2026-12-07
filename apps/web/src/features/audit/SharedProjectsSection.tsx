@@ -12,9 +12,8 @@ import { SelectField } from '../../shared/ui/Field';
  * Server admins manage shared projects without reading them: who owns a project, handing it to
  * someone else, and deleting it. A plain admin cannot hand a project to themselves.
  */
-export function SharedProjectsSection({ currentUser }: { currentUser: PublicUser }) {
+export function SharedProjectsSection({ currentUser, users }: { currentUser: PublicUser; users: readonly PublicUser[] }) {
   const [projects, setProjects] = useState<ManagedProject[]>([]);
-  const [users, setUsers] = useState<PublicUser[]>([]);
   const [loadError, setLoadError] = useState<unknown>(null);
   const [targets, setTargets] = useState<Record<Id, Id>>({});
   const [confirming, setConfirming] = useState<Id | null>(null);
@@ -22,11 +21,9 @@ export function SharedProjectsSection({ currentUser }: { currentUser: PublicUser
 
   useEffect(() => {
     const controller = new AbortController();
-    Promise.all([adminApi.listProjects(controller.signal), adminApi.listUsers(controller.signal)]).then(
-      ([projectList, userList]) => {
-        if (controller.signal.aborted) return;
-        setProjects(projectList);
-        setUsers(userList);
+    adminApi.listProjects(controller.signal).then(
+      (projectList) => {
+        if (!controller.signal.aborted) setProjects(projectList);
       },
       (caught: unknown) => { if (!controller.signal.aborted) setLoadError(caught); },
     );

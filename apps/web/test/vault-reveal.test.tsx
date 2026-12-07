@@ -136,9 +136,8 @@ describe('Vault & explicit reveal', () => {
     const writeText = vi.fn(async (text: string) => {
       clipboardText = text;
     });
-    Object.defineProperty(navigator, 'clipboard', {
-      configurable: true, value: { writeText, readText: vi.fn(async () => clipboardText) },
-    });
+    const readText = vi.fn(async () => clipboardText);
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText, readText } });
     await user.click(within(await row('s1')).getByRole('button', { name: 'Reveal' }));
     await user.click(await screen.findByRole('button', { name: 'Copy' }));
     await waitFor(() => expect(writeText).toHaveBeenCalledWith('pw-for-s1'));
@@ -148,6 +147,8 @@ describe('Vault & explicit reveal', () => {
     });
     await waitFor(() => expect(writeText).toHaveBeenLastCalledWith(''));
     expect(clipboardText).toBe('');
+    // Without an already-granted clipboard-read permission the clear never asks the browser to read.
+    expect(readText).not.toHaveBeenCalled();
   });
 
   it('shows a conflict banner on 409 and reloads instead of retrying', async () => {
@@ -187,7 +188,8 @@ describe('Vault & explicit reveal', () => {
     expect(api.callsTo('POST', '/secrets/s1/reveal')).toHaveLength(0);
     expect(within(form).getByRole('button', { name: 'Save changes' })).toBeDisabled();
     expect(within(form).getByLabelText('Password')).toBeDisabled();
-    expect(within(form).getByRole('note')).toHaveTextContent('URL');
+    expect(within(form).getByLabelText('URL')).toHaveAttribute('placeholder', 'Leave empty to keep the stored URL');
+    expect(within(form).getByRole('checkbox', { name: 'Remove the stored URL' })).not.toBeChecked();
 
     await user.click(within(form).getByRole('button', { name: 'Load current values' }));
     await waitFor(() => expect(within(form).getByLabelText('Password')).toHaveValue('old-pass'));
@@ -204,6 +206,24 @@ describe('Vault & explicit reveal', () => {
     expect(patch?.body).toEqual({
       title: 'GitHub 2', domain: 'github.com', username: 'dana', expectedVersion: 3, payload: current,
     });
+  });
+
+  it('edit clears the stored URL only on request and stores a bare domain', async () => {
+    const { api, user } = await renderVault({
+      'PATCH /secrets/:id': reply({ id: 's1', projectId: 'p1', title: 'GitHub', version: 4 }),
+    });
+    await user.click(within(await row('s1')).getByRole('button', { name: 'Edit' }));
+    const form = screen.getByRole('form', { name: 'Edit secret' });
+    await user.click(within(form).getByRole('button', { name: 'Load current values' }));
+    await waitFor(() => expect(within(form).getByLabelText('Password')).not.toBeDisabled());
+    const domain = within(form).getByLabelText('Domain');
+    await user.clear(domain);
+    await user.type(domain, 'https://www.GitHub.com/login');
+    await user.click(within(form).getByRole('checkbox', { name: 'Remove the stored URL' }));
+    expect(within(form).getByLabelText('URL')).toBeDisabled();
+    await user.click(within(form).getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(api.callsTo('PATCH', '/secrets/s1')).toHaveLength(1));
+    expect(api.callsTo('PATCH', '/secrets/s1')[0]?.body).toMatchObject({ url: '', domain: 'github.com' });
   });
 
   it('edit reuses an already revealed payload instead of revealing again', async () => {

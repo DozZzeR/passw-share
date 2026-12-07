@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import type { FormEvent } from 'react';
+import { ApiError } from '../../shared/api/client';
 import { adminApi } from '../../shared/api/endpoints';
 import { describeError } from '../../shared/model/errors';
 import type { Id, PublicUser } from '../../shared/model/types';
@@ -8,64 +9,49 @@ import { Badge } from '../../shared/ui/Badge';
 import { Button } from '../../shared/ui/Button';
 import { ErrorBanner } from '../../shared/ui/ErrorBanner';
 import { Field, SelectField } from '../../shared/ui/Field';
+import type { AdminUsers } from './useAdminUsers';
+import { canManageUser, UserAccessControls } from './UserAccessControls';
 
 type ManagedStatus = 'active' | 'disabled';
 
 interface UserStatusFormProps {
   currentUser: PublicUser;
+  directory: AdminUsers;
 }
 
-function canManage(actor: PublicUser, target: PublicUser): boolean {
-  if (actor.id === target.id) return false;
-  return target.systemRole === 'user' || actor.systemRole === 'super_admin';
-}
-
-export function UserStatusForm({ currentUser }: UserStatusFormProps) {
-  const [users, setUsers] = useState<PublicUser[]>([]);
-  const [loaded, setLoaded] = useState(false);
-  const [loadError, setLoadError] = useState<unknown>(null);
+/** One row per user: status, the right to create projects, and deletion, all in one place. */
+export function UserStatusForm({ currentUser, directory }: UserStatusFormProps) {
+  const { users, loaded, loadError, upsert, remove } = directory;
   const [guardError, setGuardError] = useState<string | null>(null);
   const [userId, setUserId] = useState('');
   const [status, setStatus] = useState<ManagedStatus>('disabled');
-  const [updated, setUpdated] = useState<PublicUser | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const { run, pending, error } = useAsyncAction();
   const fields = describeError(error).fieldErrors;
+  const soleOwner = error instanceof ApiError && error.status === 409;
 
-  useEffect(() => {
-    const controller = new AbortController();
-    adminApi.listUsers(controller.signal).then(
-      (list) => {
-        if (!controller.signal.aborted) {
-          setUsers(list);
-          setLoaded(true);
-        }
-      },
-      (caught: unknown) => {
-        if (!controller.signal.aborted) {
-          setLoadError(caught);
-          setLoaded(true);
-        }
-      },
-    );
-    return () => controller.abort();
-  }, []);
+  const runAction = (task: () => Promise<void>) => {
+    setNotice(null);
+    setGuardError(null);
+    void run(task);
+  };
 
   const applyStatus = (targetId: Id, nextStatus: ManagedStatus) => {
-    setUpdated(null);
+    setNotice(null);
     setGuardError(null);
     const target = users.find((item) => item.id === targetId);
     if (!target) {
       setGuardError('Select a known user from the directory before changing status.');
       return;
     }
-    if (!canManage(currentUser, target)) {
+    if (!canManageUser(currentUser, target)) {
       setGuardError('You cannot change this user’s status.');
       return;
     }
     void run(async () => {
       const saved = await adminApi.setUserStatus(targetId, nextStatus);
-      setUpdated(saved);
-      setUsers((list) => list.map((item) => (item.id === saved.id ? saved : item)));
+      upsert(saved);
+      setNotice(`${saved.email} is now ${saved.status}.`);
     });
   };
 
@@ -75,23 +61,32 @@ export function UserStatusForm({ currentUser }: UserStatusFormProps) {
   };
 
   return (
-    <section aria-label="Users">
-      <h3>Users &amp; status</h3>
-      <ErrorBanner error={loadError ?? error} />
+    <section aria-label="Users" className="pws-card">
+      <h3>Users</h3>
+      <ErrorBanner error={loadError ?? (soleOwner ? null : error)} />
       {guardError ? <p role="alert">{guardError}</p> : null}
+      {soleOwner ? (
+        <p role="alert">
+          This user is the only project admin of a shared project. Transfer it in “Shared projects” first.
+        </p>
+      ) : null}
+      {notice ? <p role="status">{notice}</p> : null}
       {users.length > 0 ? (
-        <ul aria-label="Directory users">
+        <ul aria-label="Directory users" className="pws-user-list">
           {users.map((item) => {
-            const allowed = canManage(currentUser, item);
+            const allowed = canManageUser(currentUser, item);
             return (
               <li key={item.id} data-testid={`admin-user-${item.id}`}>
-                <span>{item.email} (<code>{item.id}</code>)</span> <Badge tone="info">{item.systemRole}</Badge>{' '}
-                <Badge tone={item.status === 'disabled' ? 'warn' : 'neutral'}>{item.status}</Badge>{' '}
+                <span className="pws-user-list__who">
+                  {item.email} <code>{item.id}</code>
+                </span>
+                <Badge tone="info">{item.systemRole}</Badge>
+                <Badge tone={item.status === 'disabled' ? 'warn' : 'neutral'}>{item.status}</Badge>
                 {item.status === 'invited' ? (
                   <>
                     <Button disabled={pending || !allowed} onClick={() => applyStatus(item.id, 'active')}>
                       Activate
-                    </Button>{' '}
+                    </Button>
                     <Button variant="danger" disabled={pending || !allowed} onClick={() => applyStatus(item.id, 'disabled')}>
                       Disable
                     </Button>
@@ -105,6 +100,17 @@ export function UserStatusForm({ currentUser }: UserStatusFormProps) {
                     Activate
                   </Button>
                 )}
+                <UserAccessControls
+                  currentUser={currentUser}
+                  target={item}
+                  pending={pending}
+                  run={runAction}
+                  onSaved={upsert}
+                  onDeleted={(deleted) => {
+                    remove(deleted.id);
+                    setNotice(`${deleted.email} was deleted together with their personal vault.`);
+                  }}
+                />
               </li>
             );
           })}
@@ -113,7 +119,7 @@ export function UserStatusForm({ currentUser }: UserStatusFormProps) {
       <form aria-label="User status" onSubmit={submit}>
         <Field label="User ID" required value={userId} onValueChange={setUserId} error={fields.id} list="pws-admin-users" />
         <datalist id="pws-admin-users">
-          {users.filter((item) => canManage(currentUser, item)).map((item) => (
+          {users.filter((item) => canManageUser(currentUser, item)).map((item) => (
             <option key={item.id} value={item.id}>{item.email}</option>
           ))}
         </datalist>
@@ -122,7 +128,6 @@ export function UserStatusForm({ currentUser }: UserStatusFormProps) {
           options={[{ value: 'active', label: 'active' }, { value: 'disabled', label: 'disabled' }]}
         />
         <Button type="submit" disabled={!loaded || pending}>Update status</Button>
-        {updated ? <p role="status">{updated.email} is now {updated.status}.</p> : null}
       </form>
     </section>
   );

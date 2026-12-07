@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
+import { normalizeDomain } from '../../shared/model/domain';
 import { compact, describeError } from '../../shared/model/errors';
 import type {
   CreateSecretInput, Id, SecretPayload, SecretSummary, UpdateSecretInput,
@@ -7,7 +8,7 @@ import type {
 import { useAsyncAction } from '../../shared/model/useAsyncAction';
 import { Button } from '../../shared/ui/Button';
 import { ErrorBanner } from '../../shared/ui/ErrorBanner';
-import { Field } from '../../shared/ui/Field';
+import { CheckboxField, Field } from '../../shared/ui/Field';
 
 interface SecretFormProps {
   projectId: Id;
@@ -32,6 +33,7 @@ export function SecretForm({
 }: SecretFormProps) {
   const [title, setTitle] = useState(secret?.title ?? '');
   const [url, setUrl] = useState('');
+  const [clearUrl, setClearUrl] = useState(false);
   const [domain, setDomain] = useState(secret?.domain ?? '');
   const [username, setUsername] = useState(secret?.username ?? '');
   const [categoryId, setCategoryId] = useState('');
@@ -57,7 +59,14 @@ export function SecretForm({
   const submit = (event: FormEvent) => {
     event.preventDefault();
     if (!loaded) return;
-    const metadata = compact({ title: title.trim(), url: url.trim(), domain: domain.trim(), username });
+    const trimmedUrl = url.trim();
+    // An empty Domain is filled from the URL; either way it is stored as the bare host the extension matches.
+    const normalizedDomain = normalizeDomain(domain) || (trimmedUrl ? normalizeDomain(trimmedUrl) : '');
+    const metadata = {
+      ...compact({ title: title.trim(), url: trimmedUrl, domain: normalizedDomain, username }),
+      // Edit: an empty URL keeps the stored one (the API never returns it); '' clears it explicitly.
+      ...(secret && !trimmedUrl && clearUrl ? { url: '' } : {}),
+    };
     const payload: SecretPayload = { password, ...compact({ notes }), ...(keptFields ? { fields: keptFields } : {}) };
     void run(async () => {
       if (secret) await onUpdate(secret.id, { ...metadata, expectedVersion: secret.version, payload });
@@ -79,9 +88,16 @@ export function SecretForm({
         </p>
       ) : null}
       <Field label="Title" required value={title} onValueChange={setTitle} error={fields.title} />
-      <Field label="URL" type="url" value={url} onValueChange={setUrl} error={fields.url} />
+      <Field
+        label="URL" type="url" value={url} onValueChange={setUrl} error={fields.url}
+        placeholder={secret ? 'Leave empty to keep the stored URL' : undefined}
+        disabled={secret !== undefined && clearUrl}
+      />
       {secret ? (
-        <p className="pws-hint" role="note">The stored URL is not shown here and is cleared on save unless you re-enter it.</p>
+        <CheckboxField label="Remove the stored URL" checked={clearUrl} onChange={(checked) => {
+          setClearUrl(checked);
+          if (checked) setUrl('');
+        }} />
       ) : null}
       <Field label="Domain" value={domain} onValueChange={setDomain} error={fields.domain} />
       <Field
