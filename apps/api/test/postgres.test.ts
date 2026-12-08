@@ -269,7 +269,7 @@ describe.skipIf(!PG_TEST_URL)('PostgreSQL integration, persistence & concurrency
 
       // Restricted role can rewrap DEKs (without migrations) and cannot tamper with audit_logs or schema.
       const rewrap = await runRewrapAllDeks({
-        env: { ...runtimeEnv, KEK_V2: '22'.repeat(32), KEK_ACTIVE_VERSION: '2' },
+        env: { ...runtimeEnv, KEK_V2: randomKekHex(), KEK_ACTIVE_VERSION: '2' },
         actorEmail: runtimeEnv.BOOTSTRAP_ADMIN_EMAIL,
       });
       expect(rewrap).toMatchObject({ rotatedCount: 1, failureCount: 0, referencedKekVersions: [2] });

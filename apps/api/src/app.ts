@@ -1,4 +1,4 @@
-import { isPrivateProject, VaultService } from '@passw-share/core';
+import { VaultService } from '@passw-share/core';
 import type { VaultCrypto, VaultStore } from '@passw-share/core';
 import Fastify from 'fastify';
 import type { FastifyInstance, FastifyServerOptions } from 'fastify';
