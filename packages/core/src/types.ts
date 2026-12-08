@@ -1,6 +1,7 @@
 export type Id = string;
 export type SystemRole = 'super_admin' | 'admin' | 'user';
-export type UserStatus = 'invited' | 'active' | 'disabled';
+/** `deleted` is terminal: the account is a tombstone kept only so audit and history stay readable. */
+export type UserStatus = 'invited' | 'active' | 'disabled' | 'deleted';
 export type WorkspaceKind = 'personal' | 'company' | 'client';
 export const projectRoles = Object.freeze(['project_admin', 'lead', 'dev', 'qa', 'viewer', 'custom'] as const);
 export type ProjectRole = (typeof projectRoles)[number];
@@ -19,6 +20,8 @@ export interface User {
   status: UserStatus;
   /** Monotonic counter incremented on every disable to invalidate pre-disable tokens/sessions/keys across replicas. */
   revocationEpoch?: number;
+  /** Server-level right to create shared projects. Admins always have it. */
+  canCreateProjects?: boolean;
 }
 
 export interface Workspace {
@@ -192,16 +195,27 @@ export interface AuditMeta {
     level: GrantLevel;
     reason: 'manual' | 'moved' | 'deleted';
   };
-  'user.status_changed': { previous: UserStatus; current: UserStatus };
   'agent.key_issued': { agentId: Id };
-  'agent.key_revoked': { agentId: Id };
-  'auth.login': Record<string, never>;
-  'auth.login_failed': Record<string, never>;
-  'user.invited': Record<string, never>;
+  'category.created': { projectId: Id; slug: string };
+  'user.status_changed': { status?: 'active' | 'disabled'; revocationEpoch?: number; previous?: UserStatus; current?: UserStatus };
+  'agent.created': { userId: Id };
+  'agent.status_changed': { status: 'active' | 'disabled' };
+  'agent.key_created': { keyId: Id; expiresAt: string };
+  'agent.key_revoked': { keyId?: Id; agentId?: Id };
+  'auth.login': { ip?: string; clientType?: 'web' | 'extension' | 'connect_code' };
+  'auth.login_failed': { ip?: string; clientType?: 'web' | 'extension' | 'connect_code' };
+  'auth.logout': Record<string, never>;
+  'auth.connect_code_issued': Record<string, never>;
+  'auth.refresh_replayed': Record<string, never>;
+  'user.invited': { email: string };
+  'user.permissions_changed': { canCreateProjects: boolean };
+  'user.deleted': { personalProjectId: Id | null; secretsDestroyed: number };
+  'project.transferred': { toUserId: Id; demotedUserIds: Id[] };
+  'project.deleted': { secretsDestroyed: number };
 }
 
 export type AuditAction = keyof AuditMeta;
-export type AuditTargetType = 'user' | 'project' | 'secret' | 'grant' | 'workspace' | 'group' | 'agent_key';
+export type AuditTargetType = 'user' | 'project' | 'category' | 'secret' | 'grant' | 'workspace' | 'group' | 'agent' | 'agent_key';
 
 export type AuditEvent = {
   [Action in AuditAction]: {

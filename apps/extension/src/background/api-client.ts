@@ -715,6 +715,8 @@ export class BackgroundApiClient {
             await this.#notifySessionCleared();
             return null;
           }
+          // 5xx, 429 or a proxy error page says nothing about the token: keep it and let the next call retry.
+          if (!response.ok) return null;
           const tokens = typeof data === 'object' && data !== null ? (data as Record<string, unknown>) : null;
           if (!tokens || !isNonEmptyString(tokens.accessToken) || !isNonEmptyString(tokens.refreshToken)) {
             throw new ExtensionApiError('INTERNAL_ERROR', response.status);

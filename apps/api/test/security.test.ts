@@ -71,6 +71,15 @@ describe('permission matrix', () => {
     const bob = await onboard(admin, 'boris');
     const secret = await createSecret(alice, await personalProject(alice));
 
+    // New users need the server-level right before they can create shared projects.
+    expect((await call({ method: 'POST', url: '/projects', bearer: alice.bearer, payload: { name: 'Shop' } })).statusCode).toBe(403);
+    expect((await call({
+      method: 'PATCH', url: `/admin/users/${alice.userId}/permissions`, bearer: bob.bearer, payload: { canCreateProjects: true },
+    })).statusCode).toBe(403);
+    const granted = await call({
+      method: 'PATCH', url: `/admin/users/${alice.userId}/permissions`, bearer: admin.bearer, payload: { canCreateProjects: true },
+    });
+    expect(granted.json()).toMatchObject({ id: alice.userId, canCreateProjects: true });
     const project = await call({ method: 'POST', url: '/projects', bearer: alice.bearer, payload: { name: 'Shop' } });
     expect(project.statusCode).toBe(201);
     const projectId = project.json<{ id: string }>().id;

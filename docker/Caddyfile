@@ -3,6 +3,8 @@
 
 	header {
 		-Server
+		# Browsers ignore HSTS over plain HTTP, so the local :80 preview is unaffected.
+		Strict-Transport-Security "max-age=63072000; includeSubDomains"
 		X-Content-Type-Options "nosniff"
 		X-Frame-Options "DENY"
 		Referrer-Policy "same-origin"
@@ -10,10 +12,19 @@
 	}
 
 	handle_path /api/* {
-		reverse_proxy api:3000 {
-			health_uri /health
-			health_interval 5s
+		# Re-resolves the compose service name, so every replica of `docker compose up --scale api=N`
+		# gets traffic. Dynamic upstreams use passive health checks: a replica that fails a dial
+		# is skipped for fail_duration and the request is retried on another one.
+		reverse_proxy {
+			dynamic a {
+				name api
+				port 3000
+				refresh 5s
+			}
+			lb_policy round_robin
 			lb_try_duration 5s
+			fail_duration 10s
+			unhealthy_status 503
 		}
 	}
 

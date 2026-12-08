@@ -5,6 +5,7 @@ import { extractSafeTabOrigin, validateSecretUrl } from '../shared/url.js';
 import type { ManualDraft } from '../shared/manual-draft.js';
 import { formatPopupError, PopupError } from './messenger.js';
 import type { ActiveTabInfo, PopupTransport } from './messenger.js';
+import { PasswordInput } from './PasswordInput.js';
 
 interface QuickSaveFormProps {
   manualDraft: ManualDraft | null;
@@ -136,7 +137,7 @@ export function QuickSaveForm({
       </label>
       <label className="pws-field">
         <span>Password</span>
-        <input type="password" required autoComplete="new-password" value={password} onChange={(e) => update({ password: e.target.value })} />
+        <PasswordInput required autoComplete="new-password" value={password} onChange={(e) => update({ password: e.target.value })} />
       </label>
       <fieldset className="pws-form">
         <legend>Website (optional)</legend>

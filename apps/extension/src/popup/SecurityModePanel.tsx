@@ -3,6 +3,7 @@ import type { FormEvent } from 'react';
 import type { SessionStatus, UnlockMode } from '../shared/types.js';
 import { formatPopupError } from './messenger.js';
 import type { PopupTransport } from './messenger.js';
+import { PasswordInput } from './PasswordInput.js';
 
 interface SecurityModePanelProps {
   transport: PopupTransport;
@@ -99,8 +100,7 @@ export function SecurityModePanel({
       {mode === 'master_password' ? (
         <label className="pws-field">
           <span>New master password (min 8 chars)</span>
-          <input
-            type="password"
+          <PasswordInput
             minLength={8}
             required
             autoComplete="new-password"

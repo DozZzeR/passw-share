@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  createVaultCrypto, DomainError, InMemoryVaultStore, KeyRing, VaultService,
+  createVaultCrypto, DomainError, InMemoryVaultStore, KeyRing, SHARED_WORKSPACE_ID, VaultService,
 } from '../src/index.js';
 
 function makeVault() {
@@ -34,13 +34,15 @@ describe('VaultService directory, groups, workspaces & bootstrap', () => {
       vault.createWorkspace(alice.userId, { name: 'Nope', kind: 'company' }),
     ).rejects.toMatchObject({ code: 'FORBIDDEN' });
 
-    // Regular user cannot create a project inside a foreign company/client workspace,
-    // but can still create a standalone project (auto-creating a workspace).
+    // Regular user cannot create a project inside a foreign company/client workspace; with the
+    // server-level right, a project without a workspace lands in the shared one.
+    await expect(vault.createProject(alice.userId, { name: 'No right' })).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await vault.setUserPermissions(root.userId, alice.userId, { canCreateProjects: true });
     await expect(
       vault.createProject(alice.userId, { name: 'Injected', workspaceId: clientWs.id }),
     ).rejects.toMatchObject({ code: 'FORBIDDEN' });
     const ownTeamProject = await vault.createProject(alice.userId, { name: 'Alice Team' });
-    expect(ownTeamProject.workspaceId).not.toBe(clientWs.id);
+    expect(ownTeamProject.workspaceId).toBe(SHARED_WORKSPACE_ID);
 
     await expect(
       vault.createWorkspace(root.userId, { name: 'Bad', kind: 'personal' as 'company' }),

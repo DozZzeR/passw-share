@@ -17,10 +17,15 @@ export interface SessionInfo {
   userRevocationEpoch: number;
 }
 
+/** A refresh either rotates, detects reuse of a retired token (theft signal), or fails. */
+export type RefreshResult =
+  | ({ kind: 'rotated' } & IssuedTokens & SessionInfo)
+  | { kind: 'replayed'; userId: Id };
+
 export interface SessionStore {
   create(userId: Id, clientType: ClientType, expectedEpoch?: number): Promise<IssuedTokens | null>;
   authenticate(token: string, kind: CredentialKind): Promise<SessionInfo | null>;
-  refresh(refreshToken: string): Promise<(IssuedTokens & SessionInfo) | null>;
+  refresh(refreshToken: string): Promise<RefreshResult | null>;
   revoke(sessionId: Id): Promise<void>;
   revokeUser(userId: Id, beforeEpoch: number): Promise<void>;
 }

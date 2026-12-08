@@ -6,12 +6,15 @@ import { buildApp } from './app.js';
 import { PostgresLayoutStore } from './db/postgres-layout-store.js';
 import { resolveConfig } from './config.js';
 import { runMigrations } from './db/migrate.js';
-import { PostgresRateLimiter } from './db/postgres-rate-limiter.js';
 import { PostgresAgentStore } from './db/postgres-agent-store.js';
 import { PostgresConnectCodeStore, PostgresInviteStore, PostgresSessionStore } from './db/postgres-auth-stores.js';
 import { PostgresVaultStore } from './db/postgres-vault-store.js';
+import { pruneExpired } from './db/maintenance.js';
+import { PostgresRateLimitStore } from './db/postgres-rate-limit-store.js';
 import { parseServerEnv, toFastifyTrustProxy } from './env.js';
 import { hashPassword } from './security/auth-crypto.js';
+
+const PRUNE_INTERVAL_MS = 10 * 60 * 1000;
 
 export interface RunningServer {
   app: FastifyInstance;
@@ -28,8 +31,14 @@ export interface StartServerOptions {
 /** Wires PostgreSQL stores, runs migrations, optionally bootstraps super_admin, and starts listening. */
 export async function startServer(options: StartServerOptions = {}): Promise<RunningServer> {
   const settings = parseServerEnv(options.env ?? process.env);
-  const pool = new Pool({ connectionString: settings.databaseUrl });
+  const pool = new Pool({
+    connectionString: settings.databaseUrl,
+    statement_timeout: settings.dbTimeouts.statementMs,
+    lock_timeout: settings.dbTimeouts.lockMs,
+    idle_in_transaction_session_timeout: settings.dbTimeouts.idleInTransactionMs,
+  });
   let app: FastifyInstance | undefined;
+  let pruneTimer: NodeJS.Timeout | undefined;
 
   try {
     if (settings.runMigrations) await runMigrations(pool);
@@ -58,16 +67,29 @@ export async function startServer(options: StartServerOptions = {}): Promise<Run
 
     app = buildApp({
       layouts: new PostgresLayoutStore(pool),
-      store, crypto, sessions, invites, connectCodes, agents, limiter: new PostgresRateLimiter(pool), config: settings.apiConfig,
+      store, crypto, sessions, invites, connectCodes, agents, config: settings.apiConfig,
+      rateLimits: new PostgresRateLimitStore(pool),
       healthCheck: () => store.ping(),
       logger: options.logger ?? true,
       trustProxy: toFastifyTrustProxy(settings.trustProxy),
     });
     const address = await app.listen({ host: settings.host, port: settings.port });
 
+    const log = app.log;
+    const prune = () => {
+      pruneExpired(pool, Date.now()).then(
+        (result) => { if (result) log.info({ pruned: result }, 'expired rows pruned'); },
+        (error: unknown) => log.warn({ err: { name: (error as Error).name } }, 'pruning expired rows failed'),
+      );
+    };
+    prune();
+    pruneTimer = setInterval(prune, PRUNE_INTERVAL_MS);
+    pruneTimer.unref();
+
     let closing: Promise<void> | undefined;
     const close = () => {
       closing ??= (async () => {
+        clearInterval(pruneTimer);
         await app?.close();
         await pool.end();
       })();
@@ -76,6 +98,7 @@ export async function startServer(options: StartServerOptions = {}): Promise<Run
 
     return { app, pool, address, close };
   } catch (error) {
+    clearInterval(pruneTimer);
     await app?.close().catch(() => undefined);
     await pool.end().catch(() => undefined);
     throw error;

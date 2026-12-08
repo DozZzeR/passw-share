@@ -86,10 +86,10 @@ export function ConnectClientPanel() {
   };
 
   return (
-    <section aria-label="Connect client" className="pws-card">
+    <section aria-label="Connect client" className="pws-card pws-connect">
       <h2>Connect Chrome extension or desktop client</h2>
 
-      <div style={{ marginBottom: '12px' }}>
+      <div className="pws-stack">
         {storeUrl ? (
           <>
             <p>Install the PasswShare Chrome extension in one click from the Chrome Web Store:</p>
@@ -119,28 +119,28 @@ export function ConnectClientPanel() {
         )}
       </div>
 
-      <div>
-        <strong>Server API URL:</strong>{' '}
-        <code data-testid="connect-api-url">{apiBaseUrl}</code>{' '}
+      <div className="pws-connect__row">
+        <strong>Server API URL:</strong>
+        <code data-testid="connect-api-url">{apiBaseUrl}</code>
         <Button onClick={() => void copyText('url', apiBaseUrl)}>
           {copiedTarget === 'url' ? 'Copied URL' : 'Copy API URL'}
         </Button>
       </div>
 
-      <div style={{ marginTop: '12px' }}>
+      <div className="pws-actions">
         <Button variant="primary" disabled={pending} onClick={() => void generate()}>
           {pending ? 'Generating…' : 'Generate 60s connect string'}
         </Button>
       </div>
 
       {issued ? (
-        <div role="status" style={{ marginTop: '12px' }}>
+        <div role="status" className="pws-issued">
           <p>Single-use connect string (expires at {issued.expiresAt}):</p>
-          <code data-testid="connect-string" style={{ wordBreak: 'break-all' }}>{issued.value}</code>
-          <div style={{ marginTop: '8px' }}>
+          <code data-testid="connect-string">{issued.value}</code>
+          <div className="pws-actions">
             <Button onClick={() => void copyText('connect', issued.value)}>
               {copiedTarget === 'connect' ? 'Copied connect string' : 'Copy connect string'}
-            </Button>{' '}
+            </Button>
             <Button onClick={clearIssued}>Hide</Button>
           </div>
         </div>

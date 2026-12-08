@@ -1,4 +1,4 @@
-import { VaultService } from '@passw-share/core';
+import { isPrivateProject, VaultService } from '@passw-share/core';
 import type { VaultCrypto, VaultStore } from '@passw-share/core';
 import Fastify from 'fastify';
 import type { FastifyInstance, FastifyServerOptions } from 'fastify';
@@ -28,6 +28,7 @@ import { AuthService } from './services/auth-service.js';
 import type { ConnectCodeStore, InviteStore, SessionStore } from './services/auth-stores.js';
 import type { RequestLimiter } from './services/rate-limiter.js';
 import { RateLimiter } from './services/rate-limiter.js';
+import type { RateLimitStore } from './services/rate-limiter.js';
 import { SessionService } from './services/session-service.js';
 
 export interface AppDeps {
@@ -39,6 +40,8 @@ export interface AppDeps {
   invites?: InviteStore;
   connectCodes?: ConnectCodeStore;
   agents?: AgentStore;
+  /** Shared counters (PostgreSQL) so limits hold across replicas; defaults to process memory. */
+  rateLimits?: RateLimitStore;
   healthCheck?: () => Promise<void>;
   config?: Partial<ApiConfig>;
   now?: () => number;
@@ -59,6 +62,7 @@ export interface Services {
 export type { ApiConfig } from './config.js';
 export type { AgentStore } from './services/agent-stores.js';
 export type { AuditReader } from './services/audit-service.js';
+export type { RateLimitStore } from './services/rate-limiter.js';
 export type { ConnectCodeStore, InviteStore, SessionStore } from './services/auth-stores.js';
 
 /** Builds a fully wired app without listening; callers decide whether to `listen()` or `inject()`. */
@@ -66,7 +70,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   const config = resolveConfig(deps.config);
   const now = deps.now ?? Date.now;
   const vault = new VaultService(deps.store, deps.crypto);
-  const limiter = deps.limiter ?? new RateLimiter(now);
+  const limiter = deps.limiter ?? new RateLimiter(deps.rateLimits, now);
   const sessions = deps.sessions ?? new SessionService(config, now);
   const agentStore = deps.agents ?? new InMemoryAgentStore((event) => deps.store.commit({ audit: [event] }));
   const agents = new AgentService(vault, now, agentStore);

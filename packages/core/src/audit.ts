@@ -19,6 +19,21 @@ const userStatus: Validator = (value) => value === 'active' || value === 'disabl
 const secretMeta = { projectId: id, categoryId: nullableId, version };
 const secretRevealMeta = { ...secretMeta, keyId: optionalId };
 const grantMeta = { targetType: scope, targetId: id, level };
+const managedStatus: Validator = (value) => value === 'active' || value === 'disabled';
+const epoch: Validator = (value) => typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
+const slug: Validator = (value) => typeof value === 'string' && /^[a-z0-9-]{1,200}$/.test(value);
+const isoDate: Validator = (value) => typeof value === 'string' && Number.isFinite(Date.parse(value)) &&
+  new Date(value).toISOString() === value;
+// IPv4 / IPv6 (incl. v4-mapped) only: arbitrary header text never reaches the journal.
+const ip: Validator = (value) => value === undefined ||
+  (typeof value === 'string' && value.length <= 45 && /^[0-9A-Fa-f.:]+$/.test(value));
+const clientType: Validator = (value) => value === undefined ||
+  value === 'web' || value === 'extension' || value === 'connect_code';
+const email: Validator = (value) => typeof value === 'string' && value.length <= 254 &&
+  /^[^\s@]+@[^\s@]+$/.test(value);
+const authMeta = { ip, clientType };
+const bool: Validator = (value) => typeof value === 'boolean';
+const ids: Validator = (value) => Array.isArray(value) && value.length <= 1000 && value.every(id);
 
 const schemas: {
   [Action in AuditAction]: {
@@ -50,13 +65,27 @@ const schemas: {
   },
   'grant.created': { target: 'grant', fields: grantMeta },
   'grant.revoked': { target: 'grant', fields: { ...grantMeta, reason } },
-  'user.status_changed': { target: 'user', fields: { previous: userStatus, current: userStatus } },
   'agent.key_issued': { target: 'agent_key', fields: { agentId: id } },
+  'category.created': { target: 'category', fields: { projectId: id, slug } },
+  'user.status_changed': { target: 'user', fields: { status: managedStatus, revocationEpoch: epoch } },
+  'agent.created': { target: 'agent', fields: { userId: id } },
+  'agent.status_changed': { target: 'agent', fields: { status: managedStatus } },
+  'agent.key_created': { target: 'agent', fields: { keyId: id, expiresAt: isoDate } },
   'agent.key_revoked': { target: 'agent_key', fields: { agentId: id } },
-  'auth.login': { target: 'user', fields: {} },
-  'auth.login_failed': { target: 'user', fields: {} },
-  'user.invited': { target: 'user', fields: {} },
+  'auth.login': { target: 'user', fields: authMeta },
+  'auth.login_failed': { target: 'user', fields: authMeta },
+  'auth.logout': { target: 'user', fields: {} },
+  'auth.connect_code_issued': { target: 'user', fields: {} },
+  'auth.refresh_replayed': { target: 'user', fields: {} },
+  'user.invited': { target: 'user', fields: { email } },
+  'user.permissions_changed': { target: 'user', fields: { canCreateProjects: bool } },
+  'user.deleted': { target: 'user', fields: { personalProjectId: nullableId, secretsDestroyed: epoch } },
+  'project.transferred': { target: 'project', fields: { toUserId: id, demotedUserIds: ids } },
+  'project.deleted': { target: 'project', fields: { secretsDestroyed: epoch } },
 };
+
+/** Events that may have no authenticated actor (the credential itself is what failed). */
+const anonymousActions = new Set<AuditAction>(['auth.login_failed', 'auth.refresh_replayed']);
 
 interface AuditInput {
   id: Id;
@@ -70,7 +99,7 @@ interface AuditInput {
 export function makeAuditEvent(input: AuditInput): AuditEvent {
   const { action, actorId, id: eventId, occurredAt, targetId, meta } = input;
   if (!Object.hasOwn(schemas, action) || !id(eventId) || !id(targetId) ||
-      (actorId === null ? action !== 'auth.login_failed' : !id(actorId)) ||
+      (actorId === null ? !anonymousActions.has(action) : !id(actorId)) ||
       typeof occurredAt !== 'string' || !Number.isFinite(Date.parse(occurredAt)) ||
       new Date(occurredAt).toISOString() !== occurredAt ||
       typeof meta !== 'object' || meta === null ||
@@ -78,7 +107,11 @@ export function makeAuditEvent(input: AuditInput): AuditEvent {
     throw new DomainError('INVALID_AUDIT');
   }
 
-  const schema = schemas[action];
+  const schema: { target: AuditTargetType; fields: Record<string, Validator> } = action === 'user.status_changed' && Object.hasOwn(meta, 'previous')
+    ? { target: 'user', fields: { previous: userStatus, current: userStatus, ...(Object.hasOwn(meta, "status") ? schemas["user.status_changed"].fields : {}) } }
+    : action === 'user.invited' && !Object.hasOwn(meta, 'email') ? { target: 'user', fields: {} }
+    : action === 'agent.key_revoked' && Object.hasOwn(meta, 'keyId')
+      ? { target: 'agent', fields: { keyId: id } } : schemas[action];
   const allowed: Record<string, unknown> = {};
   for (const [key, validate] of Object.entries<Validator>(schema.fields)) {
     const property = Object.getOwnPropertyDescriptor(meta, key);

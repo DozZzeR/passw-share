@@ -48,28 +48,35 @@ export function AuditLog() {
 
   return (
     <section aria-label="Audit log">
-      <h3>Audit log</h3>
-      <Button onClick={refresh} disabled={loading}>Refresh</Button>
-      <Field label="Filter by action" value={actionFilter} onValueChange={setActionFilter} />
+      <div className="pws-section-head">
+        <h3>Audit log</h3>
+        <Button onClick={refresh} disabled={loading}>Refresh</Button>
+      </div>
+      <Field
+        label="Filter by action" type="search" autoComplete="off" className="pws-field--narrow"
+        value={actionFilter} onValueChange={setActionFilter}
+      />
       <p className="pws-hint">Filtering latest {LIMIT} loaded events.</p>
       <ErrorBanner error={error} />
       {loading ? <p role="status">Loading audit events…</p> : null}
-      <table>
-        <thead>
-          <tr><th>When</th><th>Action</th><th>Actor</th><th>Target</th><th>Details</th></tr>
-        </thead>
-        <tbody>
-          {visible.map((event) => (
-            <tr key={event.id}>
-              <td>{event.occurredAt}</td>
-              <td>{event.action}</td>
-              <td>{event.actorId ?? '—'}</td>
-              <td>{event.targetType}:{event.targetId}</td>
-              <td>{formatMeta(event.meta)}</td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      <div className="pws-table-wrap">
+        <table>
+          <thead>
+            <tr><th>When</th><th>Action</th><th>Actor</th><th>Target</th><th>Details</th></tr>
+          </thead>
+          <tbody>
+            {visible.map((event) => (
+              <tr key={event.id}>
+                <td>{event.occurredAt}</td>
+                <td>{event.action}</td>
+                <td>{event.actorId ?? '—'}</td>
+                <td>{event.targetType}:{event.targetId}</td>
+                <td>{formatMeta(event.meta)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
     </section>
   );
 }

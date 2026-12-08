@@ -1,6 +1,6 @@
 import type {
   AccessGrant, AuditEvent, Category, ConnectCode, CreateSecretInput, GrantRequest, Group, Id, Invitation,
-  IssuedAgentKey, MoveSecretInput, Project, ProjectMember, ProjectRole, PublicAgent, PublicAgentKey, PublicUser,
+  IssuedAgentKey, ManagedProject, MoveSecretInput, Project, ProjectMember, ProjectRole, PublicAgent, PublicAgentKey, PublicUser,
   SecretPayload, SecretSummary, TargetType, UpdateSecretInput, UserStatus, Workspace, WorkspaceKind,
 } from '../model/types';
 import { apiRequest } from './client';
@@ -23,6 +23,13 @@ export const adminApi = {
   listUsers: (signal?: AbortSignal) => apiRequest<PublicUser[]>('/admin/users', { signal }),
   setUserStatus: (userId: Id, status: Extract<UserStatus, 'active' | 'disabled'>) =>
     apiRequest<PublicUser>(`/admin/users/${seg(userId)}/status`, { method: 'PATCH', body: { status } }),
+  setUserPermissions: (userId: Id, canCreateProjects: boolean) =>
+    apiRequest<PublicUser>(`/admin/users/${seg(userId)}/permissions`, { method: 'PATCH', body: { canCreateProjects } }),
+  deleteUser: (userId: Id) => apiRequest<void>(`/admin/users/${seg(userId)}`, { method: 'DELETE' }),
+  listProjects: (signal?: AbortSignal) => apiRequest<ManagedProject[]>('/admin/projects', { signal }),
+  transferProject: (projectId: Id, userId: Id) =>
+    apiRequest<ManagedProject>(`/admin/projects/${seg(projectId)}/transfer`, { method: 'POST', body: { userId } }),
+  deleteProject: (projectId: Id) => apiRequest<void>(`/admin/projects/${seg(projectId)}`, { method: 'DELETE' }),
   auditLogs: (limit = 200) => apiRequest<AuditEvent[]>('/audit-logs', { query: { limit } }),
 };
 

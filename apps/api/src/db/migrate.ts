@@ -10,6 +10,9 @@ export async function runMigrations(pool: Pool): Promise<string[]> {
   let broken = false;
   try {
     await client.query('BEGIN');
+    // Replicas starting together wait here for the first one; the runtime pool timeouts don't apply.
+    await client.query('SET LOCAL lock_timeout = 0');
+    await client.query('SET LOCAL statement_timeout = 0');
     await client.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [MIGRATION_LOCK_KEY]);
     await client.query(`
       CREATE TABLE IF NOT EXISTS schema_migrations (

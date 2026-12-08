@@ -54,8 +54,10 @@ export function MoveSecretForm({ secret, projects, onMove, onDone, onReload }: M
           checked={preserveSecretGrants} onChange={setPreserve}
         />
       ) : null}
-      <Button type="submit" variant="primary" disabled={pending}>Move</Button>
-      <Button onClick={onDone}>Cancel</Button>
+      <div className="pws-actions">
+        <Button type="submit" variant="primary" disabled={pending}>Move</Button>
+        <Button onClick={onDone}>Cancel</Button>
+      </div>
     </form>
   );
 }

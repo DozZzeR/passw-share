@@ -205,14 +205,31 @@ export const migrations: readonly Migration[] = Object.freeze([
     `,
   },
   {
-    version: '006_rate_limits',
+    version: '006_rate_limits_and_expiry',
     sql: `
-      CREATE TABLE rate_limits (
-        bucket TEXT PRIMARY KEY,
-        hits INTEGER NOT NULL,
-        expires_at TIMESTAMPTZ NOT NULL
+      -- Fixed-window counters shared by every API replica; keys are SHA-256 digests (no emails or IPs at rest).
+      DO $compat$ BEGIN IF EXISTS (SELECT FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='rate_limits' AND column_name='bucket') THEN ALTER TABLE rate_limits RENAME COLUMN bucket TO key_hash; ALTER TABLE rate_limits RENAME COLUMN hits TO count; ALTER TABLE rate_limits RENAME COLUMN expires_at TO reset_at; ALTER TABLE rate_limits ALTER COLUMN reset_at TYPE BIGINT USING (extract(epoch FROM reset_at)*1000)::BIGINT; END IF; END; $compat$;
+      CREATE TABLE IF NOT EXISTS rate_limits (
+        key_hash TEXT PRIMARY KEY,
+        count INTEGER NOT NULL,
+        reset_at BIGINT NOT NULL
       );
-      CREATE INDEX rate_limits_expiry_idx ON rate_limits (expires_at);
+      CREATE INDEX IF NOT EXISTS rate_limits_reset_idx ON rate_limits (reset_at);
+      CREATE INDEX IF NOT EXISTS sessions_expires_idx ON sessions (expires_at);
+      CREATE INDEX IF NOT EXISTS session_tokens_expires_idx ON session_tokens (expires_at);
+    `,
+  },
+  {
+    version: '007_project_ownership',
+    sql: `
+      -- Server-level right to create shared projects. Existing users keep the old behaviour (everyone could).
+      ALTER TABLE users ADD COLUMN IF NOT EXISTS can_create_projects BOOLEAN NOT NULL DEFAULT true;
+      ALTER TABLE users ALTER COLUMN can_create_projects SET DEFAULT false;
+
+      -- 'deleted' is a terminal tombstone: audit rows and authorship keep pointing at the account.
+      ALTER TABLE users DROP CONSTRAINT IF EXISTS users_status_check;
+      ALTER TABLE users ADD CONSTRAINT users_status_check
+        CHECK (status IN ('invited', 'active', 'disabled', 'deleted'));
     `,
   },
   {

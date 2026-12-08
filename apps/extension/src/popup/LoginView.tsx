@@ -4,6 +4,7 @@ import type { Id, PublicUser } from '../shared/types.js';
 import { parseConnectString, validateApiBaseUrl } from '../shared/url.js';
 import { formatPopupError, PopupError } from './messenger.js';
 import type { PopupTransport } from './messenger.js';
+import { PasswordInput } from './PasswordInput.js';
 
 interface LoginViewProps {
   transport: PopupTransport;
@@ -94,7 +95,7 @@ export function LoginView({
 
   return (
     <div className="pws-form">
-      <div className="pws-row" role="tablist" aria-label="Sign in mode">
+      <div className="pws-segmented" role="tablist" aria-label="Sign in mode">
         <button
           type="button"
           role="tab"
@@ -165,8 +166,7 @@ export function LoginView({
           </label>
           <label className="pws-field">
             <span>Password</span>
-            <input
-              type="password"
+            <PasswordInput
               required
               autoComplete="current-password"
               value={password}

@@ -2,8 +2,10 @@ import { InMemoryVaultStore, KeyRing, createVaultCrypto } from '@passw-share/cor
 import { ESLint } from 'eslint';
 import { describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.js';
+import { resolveConfig } from '../src/config.js';
 import { parseServerEnv } from '../src/env.js';
-import { setup } from './helpers.js';
+import { mapError } from '../src/http/error-handler.js';
+import { randomKekHex, setup } from './helpers.js';
 
 describe('directory routes, healthcheck, env parsing & db boundaries', () => {
   it('advertises the configured web page independently of the API request host', async () => {
@@ -110,8 +112,8 @@ describe('directory routes, healthcheck, env parsing & db boundaries', () => {
   });
 
   it('parses server environment variables and validates KEKs and bootstrap trio', () => {
-    const hexKey = 'a'.repeat(64);
-    const b64Key = Buffer.alloc(32, 9).toString('base64');
+    const hexKey = randomKekHex();
+    const b64Key = Buffer.from(randomKekHex(), 'hex').toString('base64');
     const env = parseServerEnv({
       DATABASE_URL: 'postgresql://user:pass@localhost:5432/passwshare',
       HOST: '127.0.0.1',
@@ -161,4 +163,27 @@ describe('directory routes, healthcheck, env parsing & db boundaries', () => {
     expect(serviceDb?.fatalErrorCount).toBe(0);
     expect(serviceDb?.messages.map((m) => m.ruleId)).toContain('no-restricted-imports');
   }, 30_000);
+
+  it('refuses placeholder KEKs and a missing active KEK', () => {
+    const base = { DATABASE_URL: 'postgresql://localhost/db', KEK_ACTIVE_VERSION: '1' };
+    expect(() => parseServerEnv({ ...base, KEK_V1: '0'.repeat(64) })).toThrow(/placeholder/);
+    expect(() => parseServerEnv({ ...base, KEK_V1: 'ab'.repeat(32) })).toThrow(/placeholder/);
+    expect(() => parseServerEnv({ ...base, KEK_V1: '' })).toThrow(/KEK_V1 must be set/);
+    expect(() => parseServerEnv({ ...base, KEK_V1: randomKekHex() })).not.toThrow();
+  });
+
+  it('uses a __Host- session cookie when cookies are Secure', () => {
+    expect(resolveConfig({}).cookieName).toBe('__Host-pws_session');
+    expect(resolveConfig({ secureCookies: false }).cookieName).toBe('pws_session');
+    expect(resolveConfig({ cookieName: 'custom' }).cookieName).toBe('custom');
+  });
+
+  it('defaults DB timeouts and maps lock/statement timeouts to a retryable 503', () => {
+    const env = parseServerEnv({
+      DATABASE_URL: 'postgresql://user:pass@localhost:5432/passwshare', KEK_V1: randomKekHex(), KEK_ACTIVE_VERSION: '1',
+    });
+    expect(env.dbTimeouts).toEqual({ statementMs: 15_000, lockMs: 5_000, idleInTransactionMs: 30_000 });
+    expect(mapError(Object.assign(new Error('lock'), { code: '55P03' }))).toEqual({ status: 503, body: { error: 'BUSY' }, retryAfter: 1 });
+    expect(mapError(Object.assign(new Error('slow'), { code: '57014' })).status).toBe(503);
+  });
 });

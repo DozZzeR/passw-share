@@ -5,7 +5,7 @@ import type { ApiConfig } from '../config.js';
 import { hashToken, newId, newToken } from '../security/auth-crypto.js';
 import type {
   ClientType, ConnectCodeRecord, ConnectCodeStore, CredentialKind, InviteRecord, InviteStore, IssuedTokens,
-  SessionInfo, SessionStore,
+  RefreshResult, SessionInfo, SessionStore,
 } from '../services/auth-stores.js';
 import type { PostgresVaultStore } from './postgres-vault-store.js';
 
@@ -109,8 +109,9 @@ export class PostgresSessionStore implements SessionStore {
         [sessionId, userId, nowMs + ttl, userRow.revocation_epoch],
       );
       const tokens: IssuedTokens = { sessionId };
-      tokens.cookieToken = await this.#issue(client, sessionId, 'cookie', nowMs + this.config.sessionTtlMs);
-      if (clientType === 'extension') {
+      if (clientType === 'web') {
+        tokens.cookieToken = await this.#issue(client, sessionId, 'cookie', nowMs + this.config.sessionTtlMs);
+      } else {
         tokens.accessToken = await this.#issue(client, sessionId, 'access', nowMs + this.config.accessTokenTtlMs);
         tokens.refreshToken = await this.#issue(client, sessionId, 'refresh', nowMs + this.config.refreshTokenTtlMs);
       }
@@ -146,7 +147,7 @@ export class PostgresSessionStore implements SessionStore {
       : null;
   }
 
-  async refresh(refreshToken: string): Promise<(IssuedTokens & SessionInfo) | null> {
+  async refresh(refreshToken: string): Promise<RefreshResult | null> {
     const digest = hashToken(refreshToken);
     const nowMs = this.now();
     const client = await this.pool.connect();
@@ -170,7 +171,7 @@ export class PostgresSessionStore implements SessionStore {
         // Replay detected: revoke the entire session immediately.
         await client.query('DELETE FROM sessions WHERE id = $1', [row.session_id]);
         await client.query('COMMIT');
-        return null;
+        return { kind: 'replayed', userId: row.user_id };
       }
       if (Number(row.token_expires_at) <= nowMs || Number(row.session_expires_at) <= nowMs) {
         await client.query('ROLLBACK');
@@ -183,6 +184,7 @@ export class PostgresSessionStore implements SessionStore {
       const nextRefresh = await this.#issue(client, row.session_id, 'refresh', nowMs + this.config.refreshTokenTtlMs);
       await client.query('COMMIT');
       return {
+        kind: 'rotated',
         sessionId: row.session_id,
         userId: row.user_id,
         userRevocationEpoch: row.user_revocation_epoch,

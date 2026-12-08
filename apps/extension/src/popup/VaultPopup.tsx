@@ -337,7 +337,7 @@ export function VaultPopup({ transport, profileId, server, userId, activeTab, on
             const isRevealed = revealed?.secret.id === secret.id;
             return (
               <li key={secret.id} data-testid={`ext-secret-${secret.id}`} className="pws-item">
-                <div>
+                <div className="pws-item__head">
                   <strong>{secret.title}</strong>
                   {secret.domain ? <span className="pws-meta"> · {secret.domain}</span> : null}
                   {secret.username ? <div className="pws-meta">{secret.username}</div> : null}

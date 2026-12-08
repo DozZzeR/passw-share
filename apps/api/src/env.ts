@@ -28,6 +28,8 @@ export interface ServerEnv {
   keyRing: KeyRing;
   apiConfig: Partial<ApiConfig>;
   bootstrapAdmin?: BootstrapAdminConfig;
+  /** Server-side limits so a stuck lock or query fails fast instead of pinning pool connections. */
+  dbTimeouts: { statementMs: number; lockMs: number; idleInTransactionMs: number };
 }
 
 const blankToUndefined = (value: unknown) =>
@@ -61,17 +63,22 @@ const baseEnvSchema = z.object({
     return !url.username && !url.password && !url.search && !url.hash;
   }).optional()),
   SECURE_COOKIES: boolFlag,
+  NEW_USERS_CAN_CREATE_PROJECTS: boolFlag,
   RUN_MIGRATIONS: z.preprocess(
     blankToUndefined,
     z.enum(['true', 'false']).default('true').transform((value) => value === 'true'),
   ),
   TRUST_PROXY: trustProxySchema,
+  DB_STATEMENT_TIMEOUT_MS: z.preprocess(blankToUndefined, z.coerce.number().int().min(0).default(15_000)),
+  DB_LOCK_TIMEOUT_MS: z.preprocess(blankToUndefined, z.coerce.number().int().min(0).default(5_000)),
   BOOTSTRAP_ADMIN_EMAIL: z.preprocess(blankToUndefined, z.string().trim().email().optional()),
   BOOTSTRAP_ADMIN_NAME: z.preprocess(blankToUndefined, z.string().trim().min(1).max(200).optional()),
   BOOTSTRAP_ADMIN_PASSWORD: z.preprocess(blankToUndefined, z.string().min(12).max(1024).optional()),
 });
 
 const base64Pattern = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/;
+
+const MIN_DISTINCT_KEK_BYTES = 12;
 
 function decodeKek(raw: string, varName: string): Buffer {
   const trimmed = raw.trim();
@@ -86,6 +93,11 @@ function decodeKek(raw: string, varName: string): Buffer {
   if (decoded.length !== 32) {
     throw new Error(`${varName} must decode to exactly 32 bytes`);
   }
+  // 32 random bytes virtually always hold 20+ distinct values; a handful means a placeholder
+  // such as the all-zero key from .env.example or a repeated pattern typed by hand.
+  if (new Set(decoded).size < MIN_DISTINCT_KEK_BYTES) {
+    throw new Error(`${varName} looks like a placeholder, not a random key; generate one with: openssl rand -hex 32`);
+  }
   return decoded;
 }
 
@@ -96,6 +108,9 @@ function loadKeyRing(env: Readonly<Record<string, string | undefined>>, activeVe
     if (!match || value === undefined || value.trim().length === 0) continue;
     const version = Number(match[1]);
     keys[version] = decodeKek(value, name);
+  }
+  if (!keys[activeVersion]) {
+    throw new Error(`KEK_V${activeVersion} must be set because KEK_ACTIVE_VERSION=${activeVersion}`);
   }
   return new KeyRing(keys, activeVersion);
 }
@@ -114,6 +129,9 @@ export function parseServerEnv(env: Readonly<Record<string, string | undefined>>
   }
   if (parsed.SECURE_COOKIES !== undefined) {
     apiConfig.secureCookies = parsed.SECURE_COOKIES;
+  }
+  if (parsed.NEW_USERS_CAN_CREATE_PROJECTS !== undefined) {
+    apiConfig.newUsersCanCreateProjects = parsed.NEW_USERS_CAN_CREATE_PROJECTS;
   }
 
   const bootstrapCount = [
@@ -134,6 +152,11 @@ export function parseServerEnv(env: Readonly<Record<string, string | undefined>>
     databaseUrl: parsed.DATABASE_URL,
     runMigrations: parsed.RUN_MIGRATIONS,
     trustProxy: parsed.TRUST_PROXY,
+    dbTimeouts: {
+      statementMs: parsed.DB_STATEMENT_TIMEOUT_MS,
+      lockMs: parsed.DB_LOCK_TIMEOUT_MS,
+      idleInTransactionMs: Math.max(parsed.DB_STATEMENT_TIMEOUT_MS, 30_000),
+    },
     keyRing,
     apiConfig,
     ...(bootstrapAdmin ? { bootstrapAdmin } : {}),

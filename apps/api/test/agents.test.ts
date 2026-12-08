@@ -139,14 +139,23 @@ describe('AI Agent accounts, scoped API keys & read-only route ceiling', () => {
     // Revoking a specific key kills access immediately, and re-revoking emits no duplicate audit event.
     await t.call({ method: 'DELETE', url: `/admin/agents/${agent.id}/keys/${keyRec.id}`, cookie: root.cookie });
     expect((await t.call({ method: 'GET', url: '/me', bearer: apiKey })).statusCode).toBe(401);
-    const auditCountAfterRevoke = t.store.readAudit().length;
+    const auditCountAfterRevoke = (await t.store.readAudit()).length;
     await t.call({ method: 'DELETE', url: `/admin/agents/${agent.id}/keys/${keyRec.id}`, cookie: root.cookie });
-    expect(t.store.readAudit()).toHaveLength(auditCountAfterRevoke);
+    expect((await t.store.readAudit())).toHaveLength(auditCountAfterRevoke);
 
-    const audit = t.store.readAudit();
+    const audit = (await t.store.readAudit());
     expect(audit).toEqual(expect.arrayContaining(['agent.key_issued', 'agent.key_revoked'].map((action) =>
       expect.objectContaining({ action, targetId: keyRec.id, actorId: root.userId, meta: { agentId: agent.id } }))));
     expect(JSON.stringify(audit)).not.toContain(apiKey);
+
+    // Agent lifecycle is journaled: creation, key issue and key revoke, never the raw key.
+    const lifecycle = await t.call({ method: 'GET', url: '/audit-logs', cookie: root.cookie });
+    const agentEvents = lifecycle.json<{ action: string; targetId: string; meta: Record<string, unknown> }[]>()
+      .filter((e) => e.targetId === agent.id).map((e) => [e.action, e.meta.keyId ?? null]);
+    expect(agentEvents).toEqual([
+      ['agent.created', null], ['agent.key_created', keyRec.id], ['agent.key_revoked', keyRec.id],
+    ]);
+    expect(lifecycle.body).not.toContain(apiKey);
 
     // Issue a second key, then disable via /admin/users/:id/status -> re-enable: old key stays revoked!
     const key2 = (await t.call({
@@ -160,12 +169,12 @@ describe('AI Agent accounts, scoped API keys & read-only route ceiling', () => {
       payload: { status: 'disabled' },
     });
     // Issuing a key while agent is disabled fails and writes no audit event.
-    const auditBeforeDisabledKey = t.store.readAudit().length;
+    const auditBeforeDisabledKey = (await t.store.readAudit()).length;
     expect((await t.call({
       method: 'POST', url: `/admin/agents/${agent.id}/keys`, cookie: root.cookie,
       payload: { label: 'while-disabled' },
     })).statusCode).toBe(409);
-    expect(t.store.readAudit()).toHaveLength(auditBeforeDisabledKey);
+    expect((await t.store.readAudit())).toHaveLength(auditBeforeDisabledKey);
 
     expect((await t.call({ method: 'GET', url: '/me', bearer: key2 })).statusCode).toBe(401);
     await t.call({
@@ -174,10 +183,10 @@ describe('AI Agent accounts, scoped API keys & read-only route ceiling', () => {
     });
     expect((await t.call({ method: 'GET', url: '/me', bearer: key2 })).statusCode).toBe(401);
 
-    const statusAudit = t.store.readAudit().filter((e) => e.action === 'user.status_changed' && e.targetId === agent.userId);
+    const statusAudit = (await t.store.readAudit()).filter((e) => e.action === 'user.status_changed' && e.targetId === agent.userId);
     expect(statusAudit).toEqual([
-      expect.objectContaining({ actorId: root.userId, meta: { previous: 'active', current: 'disabled' } }),
-      expect.objectContaining({ actorId: root.userId, meta: { previous: 'disabled', current: 'active' } }),
+      expect.objectContaining({ actorId: root.userId, meta: expect.objectContaining({ previous: 'active', current: 'disabled' }) }),
+      expect.objectContaining({ actorId: root.userId, meta: expect.objectContaining({ previous: 'disabled', current: 'active' }) }),
     ]);
 
     // Listing N visible secrets performs O(1) store reads regardless of list size.

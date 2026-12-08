@@ -177,8 +177,8 @@ export function PopupApp({ transport }: PopupAppProps = {}) {
     <main className="pws-popup">
       <header className="pws-header">
         <h1>PasswShare</h1>
-        <div className="pws-row">
-          {status.user ? <span className="pws-meta">{status.user.email}</span> : null}
+        <div className="pws-header__actions">
+          {status.user ? <span className="pws-meta pws-header__email">{status.user.email}</span> : null}
           {!status.locked && status.profiles.length > 0 ? (
             <button type="button" className="pws-btn" onClick={() => { setShowSecurity((v) => !v); setAddingServer(false); }}>
               Security
@@ -194,8 +194,8 @@ export function PopupApp({ transport }: PopupAppProps = {}) {
       </header>
 
       {!status.locked && status.profiles.length > 0 ? (
-        <div style={{ marginBottom: '8px' }}>
-          <div className="pws-row">
+        <div className="pws-profiles">
+          <div className="pws-profile-row">
             <select
               aria-label="Server profile"
               value={status.activeProfileId ?? ''}
@@ -230,7 +230,7 @@ export function PopupApp({ transport }: PopupAppProps = {}) {
             ) : null}
           </div>
           {confirmRemoveId && activeProfile && confirmRemoveId === activeProfile.id ? (
-            <div className="pws-row" role="alert" style={{ marginTop: '6px' }}>
+            <div className="pws-row" role="alert">
               <span className="pws-meta">Remove &ldquo;{activeProfile.label}&rdquo;?</span>
               <button
                 type="button"

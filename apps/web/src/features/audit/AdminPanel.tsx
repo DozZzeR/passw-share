@@ -4,6 +4,8 @@ import { AgentsSection } from './AgentsSection';
 import { AuditLog } from './AuditLog';
 import { GroupsSection } from './GroupsSection';
 import { InviteForm } from './InviteForm';
+import { SharedProjectsSection } from './SharedProjectsSection';
+import { UserAccessSection } from './UserAccessSection';
 import { UserStatusForm } from './UserStatusForm';
 import { WorkspacesSection } from './WorkspacesSection';
 
@@ -17,6 +19,8 @@ export function AdminPanel({ user }: { user: PublicUser }) {
     <section aria-label="Administration" className="pws-admin">
       <InviteForm />
       <UserStatusForm currentUser={user} />
+      <UserAccessSection currentUser={user} />
+      <SharedProjectsSection currentUser={user} />
       <WorkspacesSection />
       <GroupsSection />
       <AgentsSection />

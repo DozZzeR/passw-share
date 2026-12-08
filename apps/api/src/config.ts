@@ -19,6 +19,8 @@ export interface ApiConfig {
   loginEmailLimit: RateLimit;
   revealLimit: RateLimit;
   agentRevealLimit: RateLimit;
+  /** Whether users who accept an invite may create shared projects; admins can change it per user. */
+  newUsersCanCreateProjects: boolean;
 }
 
 export const defaultConfig: ApiConfig = Object.freeze({
@@ -35,8 +37,15 @@ export const defaultConfig: ApiConfig = Object.freeze({
   loginEmailLimit: { max: 50, windowMs: 15 * 60 * 1000 },
   revealLimit: { max: 60, windowMs: 60 * 1000 },
   agentRevealLimit: { max: 30, windowMs: 60 * 1000 },
+  newUsersCanCreateProjects: false,
 });
 
 export function resolveConfig(overrides: Partial<ApiConfig> = {}): ApiConfig {
-  return { ...defaultConfig, ...overrides };
+  const merged = { ...defaultConfig, ...overrides };
+  // `__Host-` makes the browser refuse the cookie unless it is Secure, Path=/ and host-only,
+  // so a sibling subdomain cannot plant or overwrite the session. Plain HTTP previews keep the bare name.
+  if (overrides.cookieName === undefined) {
+    merged.cookieName = merged.secureCookies ? `__Host-${defaultConfig.cookieName}` : defaultConfig.cookieName;
+  }
+  return merged;
 }

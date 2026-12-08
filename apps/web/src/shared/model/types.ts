@@ -21,6 +21,8 @@ export interface PublicUser {
   name: string;
   systemRole: SystemRole;
   status: UserStatus;
+  /** Server-level right to create shared projects (always true for admins). */
+  canCreateProjects?: boolean;
 }
 
 export interface ConnectCode {
@@ -85,6 +87,11 @@ export interface ProjectMember {
   projectId: Id;
   userId: Id;
   role: ProjectRole;
+}
+
+/** A shared project as server admins see it: metadata and members, never secrets. */
+export interface ManagedProject extends Project {
+  members: ProjectMember[];
 }
 
 export interface SecretSummary {
@@ -152,7 +159,7 @@ export interface AuditEvent {
   occurredAt: string;
   actorId: Id | null;
   action: string;
-  targetType: 'user' | 'project' | 'secret' | 'grant' | 'workspace' | 'group';
+  targetType: 'user' | 'project' | 'category' | 'secret' | 'grant' | 'workspace' | 'group' | 'agent';
   targetId: Id;
   meta: Readonly<Record<string, unknown>>;
 }

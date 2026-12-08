@@ -18,6 +18,7 @@ describe('auth lifecycle', () => {
     expect(me.headers['cache-control']).toBe('no-store');
     expect(me.json()).toStrictEqual({
       id: ROOT.id, email: ROOT.email, name: 'Root', systemRole: 'super_admin', status: 'active',
+      canCreateProjects: true,
     });
 
     const inviteToken = await invite(admin, 'Dana@Example.test');
@@ -60,11 +61,16 @@ describe('auth lifecycle', () => {
     expect(logout.statusCode).toBe(204);
     expect(logout.headers['set-cookie']).toMatch(/Max-Age=0/);
     expect((await call({ method: 'GET', url: '/me', cookie: again.cookie })).statusCode).toBe(401);
+    // The extension session is a separate session and is logged out on its own.
+    expect((await call({ method: 'GET', url: '/me', bearer: again.bearer })).statusCode).toBe(200);
+    expect((await call({ method: 'POST', url: '/auth/logout', bearer: again.bearer })).statusCode).toBe(204);
     expect((await call({ method: 'GET', url: '/me', bearer: again.bearer })).statusCode).toBe(401);
 
     const audit = await call({ method: 'GET', url: '/audit-logs', bearer: admin.bearer });
     const actions = audit.json<{ action: string }[]>().map(({ action }) => action);
-    expect(actions).toEqual(expect.arrayContaining(['user.invited', 'user.registered', 'auth.login', 'auth.login_failed']));
+    expect(actions).toEqual(expect.arrayContaining([
+      'user.invited', 'user.registered', 'auth.login', 'auth.login_failed', 'auth.refresh_replayed', 'auth.logout',
+    ]));
     for (const secret of [PASSWORD, ROOT.password, inviteToken, dana.refreshToken]) expect(audit.body).not.toContain(secret);
   }, 30_000);
 

@@ -95,6 +95,7 @@ export class AgentService {
       await this.vault.setUserStatus(actorId, userId, 'disabled').catch(() => undefined);
       throw error;
     }
+    await this.vault.recordAuditEvent({ actorId, action: 'agent.created', targetId: agentId, meta: { userId } });
     return this.#toPublicAgent(record, 'active');
   }
 
@@ -122,6 +123,9 @@ export class AgentService {
     if (updated.status !== 'active') {
       await this.revokeAllKeysForUser(record.userId, updated.revocationEpoch!);
     }
+    await this.vault.recordAuditEvent({
+      actorId, action: 'agent.status_changed', targetId: agentId, meta: { status: updated.status === 'active' ? 'active' : 'disabled' },
+    });
     return this.#toPublicAgent(record, updated.status);
   }
 
@@ -182,7 +186,12 @@ export class AgentService {
       throw new DomainError('FORBIDDEN');
     }
 
-    return { key: rawKey, record: toPublicKey(keyRecord) };
+    const publicKey = toPublicKey(keyRecord);
+    await this.vault.recordAuditEvent({
+      actorId, action: 'agent.key_created', targetId: agent.id,
+      meta: { keyId: keyRecord.id, expiresAt: publicKey.expiresAt },
+    });
+    return { key: rawKey, record: publicKey };
   }
 
   async listKeys(actorId: Id, agentId: Id): Promise<PublicAgentKey[]> {
@@ -197,6 +206,7 @@ export class AgentService {
     const agent = await this.store.getAgent(agentId);
     if (!agent) throw new DomainError('NOT_FOUND');
     const revoked = await this.#revokeKey(actorId, agentId, keyId);
+    if (revoked) await this.vault.recordAuditEvent({ actorId, action: 'agent.key_revoked', targetId: agentId, meta: { keyId } });
     return { revoked };
   }
 

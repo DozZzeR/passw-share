@@ -1,7 +1,9 @@
 import type { Id } from '@passw-share/core';
 import type { ApiConfig } from '../config.js';
 import { hashToken, newId, newToken } from '../security/auth-crypto.js';
-import type { ClientType, CredentialKind, IssuedTokens, SessionInfo, SessionStore } from './auth-stores.js';
+import type {
+  ClientType, CredentialKind, IssuedTokens, RefreshResult, SessionInfo, SessionStore,
+} from './auth-stores.js';
 
 export type { ClientType, CredentialKind, IssuedTokens, SessionInfo } from './auth-stores.js';
 
@@ -39,8 +41,9 @@ export class SessionService implements SessionStore {
     };
     this.#sessions.set(session.id, session);
     const tokens: IssuedTokens = { sessionId: session.id };
-    tokens.cookieToken = this.#issue(session, 'cookie', this.config.sessionTtlMs);
-    if (clientType === 'extension') Object.assign(tokens, this.#issuePair(session));
+    // Each client gets only its own credential kind: no idle cookie for extension sessions.
+    if (clientType === 'web') tokens.cookieToken = this.#issue(session, 'cookie', this.config.sessionTtlMs);
+    else Object.assign(tokens, this.#issuePair(session));
     return tokens;
   }
 
@@ -53,12 +56,13 @@ export class SessionService implements SessionStore {
   }
 
   /** Single-use rotation. Reusing a retired refresh token revokes the whole session. */
-  async refresh(refreshToken: string): Promise<(IssuedTokens & SessionInfo) | null> {
+  async refresh(refreshToken: string): Promise<RefreshResult | null> {
     const digest = hashToken(refreshToken);
     const replayed = this.#retired.get(digest);
     if (replayed !== undefined) {
+      const userId = this.#sessions.get(replayed)?.userId;
       this.#revokeSync(replayed);
-      return null;
+      return userId === undefined ? null : { kind: 'replayed', userId };
     }
     const entry = this.#tokens.get(digest);
     const session = entry && this.#sessions.get(entry.sessionId);
@@ -70,6 +74,7 @@ export class SessionService implements SessionStore {
       if (other.sessionId === session.id && other.kind === 'access') this.#tokens.delete(hash);
     }
     return {
+      kind: 'rotated',
       ...this.#issuePair(session),
       sessionId: session.id,
       userId: session.userId,
