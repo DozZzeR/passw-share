@@ -344,13 +344,13 @@ export class VaultService {
   async setUserStatus(actorId: Id, userId: Id, status: ManagedUserStatus): Promise<User> {
     if (status !== 'active' && status !== 'disabled') throw new DomainError('INVALID_INPUT');
     const target = await this.getUser(userId);
-    if (!target) throw new DomainError('NOT_FOUND');
+    if (!target || target.status === 'deleted') throw new DomainError('NOT_FOUND');
     return this.store.withLocks([`email:${normalizeEmail(target.email)}`], async () => {
       const snapshot = await this.store.read();
       const actor = snapshot.users.get(actorId);
       const current = snapshot.users.get(userId);
       approve(isAdmin(actor) && actorId !== userId);
-      if (!current) throw new DomainError('NOT_FOUND');
+      if (!current || current.status === 'deleted') throw new DomainError('NOT_FOUND');
       approve(current.systemRole === 'user' || actor?.systemRole === 'super_admin');
       const currentEpoch = current.revocationEpoch ?? 0;
       const revocationEpoch = status !== 'active' ? currentEpoch + 1 : currentEpoch;
@@ -517,7 +517,7 @@ export class VaultService {
           if (membership.role !== 'project_admin') continue;
           const otherAdmin = snapshot.projectMembers.some((member) => member.projectId === membership.projectId &&
             member.userId !== userId && member.role === 'project_admin' &&
-            snapshot.users.get(member.userId)?.status !== 'deleted');
+            snapshot.users.get(member.userId)?.status === 'active');
           if (!otherAdmin) throw new DomainError('CONFLICT');
         }
 
@@ -603,7 +603,7 @@ export class VaultService {
       const members = snapshot.projectMembers.filter((member) => member.projectId === projectId);
       const target = members.find((member) => member.userId === targetUserId);
       if (!target) throw new DomainError('NOT_FOUND');
-      if (target.role === 'project_admin' && members.filter((m) => m.role === 'project_admin').length <= 1) {
+      if (target.role === 'project_admin' && !members.some((m) => m.role === 'project_admin' && m.userId !== targetUserId && snapshot.users.get(m.userId)?.status === 'active')) {
         throw new DomainError('CONFLICT');
       }
       await this.commit({

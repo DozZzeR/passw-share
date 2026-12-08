@@ -40,10 +40,14 @@ function inputScope(input: HTMLInputElement): ParentNode | null {
 
 export function isFillableInput(input: HTMLInputElement): boolean {
   if (!input.isConnected || input.disabled || input.readOnly || input.hidden) return false;
-  if (input.getAttribute('aria-hidden') === 'true') return false;
-  if (typeof getComputedStyle === 'function') {
-    const style = getComputedStyle(input);
-    if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') return false;
+  let node: HTMLElement | null = input;
+  while (node) {
+    if (node.hidden || node.getAttribute('aria-hidden') === 'true') return false;
+    if (typeof getComputedStyle === 'function') {
+      const style = getComputedStyle(node);
+      if (style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0') return false;
+    }
+    node = node.parentElement;
   }
   return true;
 }
@@ -223,11 +227,30 @@ export function captureFormTarget(
  * Re-verifies DOM identity right before writing a revealed password, defending against a page
  * swapping, hiding, or reparenting form fields while REVEAL_FOR_FILL is in flight.
  */
+function isSafeFormAction(form: HTMLFormElement | null): boolean {
+  if (!form) return true;
+  const rawAction = form.getAttribute('action')?.trim();
+  if (!rawAction) return true;
+  const doc = form.ownerDocument;
+  const pageUrl = doc?.location?.href;
+  if (!pageUrl || pageUrl === 'about:blank') return true;
+  try {
+    const current = new URL(pageUrl);
+    const resolved = new URL(rawAction, doc.baseURI || pageUrl);
+    if (resolved.origin !== current.origin) return false;
+    if (current.protocol === 'https:' && resolved.protocol !== 'https:') return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 export function verifyFormTarget(target: FormTarget): boolean {
   const { passwordInput, usernameInput, form } = target;
   if (!isFillableInput(passwordInput)) return false;
   if (passwordInput.type.toLowerCase() !== 'password') return false;
   if (passwordInput.form !== form) return false;
+  if (!isSafeFormAction(form)) return false;
   if (usernameInput && (!isFillableInput(usernameInput) || usernameInput.form !== form)) {
     return false;
   }

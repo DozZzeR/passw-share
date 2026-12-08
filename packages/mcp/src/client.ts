@@ -23,6 +23,8 @@ export interface McpSecretPayload {
 
 const localHosts = new Set(['localhost', '127.0.0.1']);
 const SAFE_ERROR_CODE = /^[A-Z][A-Z0-9_]{1,63}$/;
+const SAFE_ID = /^[A-Za-z0-9_-]{1,128}$/;
+const REQUEST_TIMEOUT_MS = 15_000;
 
 /**
  * Validates the PasswShare API URL for the MCP server.
@@ -72,15 +74,20 @@ export class PasswShareAgentClient {
 
   listSecrets(filter: { projectId?: string; domain?: string } = {}): Promise<McpSecretSummary[]> {
     const params = new URLSearchParams();
-    if (filter.projectId) params.set('projectId', filter.projectId);
+    if (filter.projectId) {
+      const projectId = filter.projectId.trim();
+      if (!SAFE_ID.test(projectId)) throw new Error('Invalid projectId');
+      params.set('projectId', projectId);
+    }
     if (filter.domain) params.set('domain', filter.domain);
     const qs = params.toString();
     return this.#request<McpSecretSummary[]>(`/secrets${qs ? `?${qs}` : ''}`);
   }
 
   revealSecret(secretId: string): Promise<McpSecretPayload> {
-    if (!secretId.trim()) throw new Error('secretId is required');
-    return this.#request<McpSecretPayload>(`/secrets/${encodeURIComponent(secretId.trim())}/reveal`, { method: 'POST' });
+    const id = secretId.trim();
+    if (!SAFE_ID.test(id)) throw new Error('Invalid secretId');
+    return this.#request<McpSecretPayload>(`/secrets/${encodeURIComponent(id)}/reveal`, { method: 'POST' });
   }
 
   async #request<T>(path: string, init: { method?: 'GET' | 'POST' } = {}): Promise<T> {
@@ -88,6 +95,7 @@ export class PasswShareAgentClient {
       method: init.method ?? 'GET',
       credentials: 'omit',
       redirect: 'error',
+      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
       headers: {
         Accept: 'application/json',
         Authorization: `Bearer ${this.#apiKey}`,
@@ -101,6 +109,9 @@ export class PasswShareAgentClient {
         : '';
       const code = SAFE_ERROR_CODE.test(rawCode) ? rawCode : `HTTP_${response.status}`;
       throw new Error(`PasswShare API error (${response.status}): ${code}`);
+    }
+    if (data === undefined) {
+      throw new Error(`PasswShare API error (${response.status}): INVALID_RESPONSE`);
     }
     return data as T;
   }

@@ -292,8 +292,11 @@ describe('vault access and lifecycle', () => {
 
   it('revokes on a cross-project move by default and rejects unauthorized preservation atomically', async () => {
     const { store, vault, create, shareSecret } = setup();
-    const secret = await create('private');
+    const secret = await create('alpha');
     const direct = await shareSecret(secret.id, 'reader', 'share');
+    await vault.grantAccess('owner', {
+      targetType: 'project', targetId: 'alpha', principalType: 'user', principalId: 'writer', level: 'write',
+    });
     await vault.grantAccess('owner', {
       targetType: 'project', targetId: 'beta', principalType: 'user', principalId: 'writer', level: 'write',
     });
@@ -310,6 +313,23 @@ describe('vault access and lifecycle', () => {
     expect((await store.read()).grants.get(direct.id)?.revokedAt).toEqual(expect.any(String));
     expect(store.readAudit().filter(({ action }) => action === 'grant.revoked')).toHaveLength(2);
     expect(await vault.revealSecret('writer', secret.id)).toEqual(payload);
+  });
+
+  it('blocks moving secrets out of a personal vault or without source container write', async () => {
+    const { vault, create, shareSecret } = setup();
+    const personalSecret = await create('private');
+    const teamSecret = await create('alpha', 'old');
+    await vault.grantAccess('owner', {
+      targetType: 'project', targetId: 'beta', principalType: 'user', principalId: 'writer', level: 'write',
+    });
+    await shareSecret(personalSecret.id, 'writer', 'write');
+    await shareSecret(teamSecret.id, 'writer', 'write');
+    await expect(vault.moveSecret('writer', personalSecret.id, {
+      expectedVersion: 1, projectId: 'beta',
+    })).rejects.toMatchObject(forbidden);
+    await expect(vault.moveSecret('writer', teamSecret.id, {
+      expectedVersion: 1, projectId: 'beta',
+    })).rejects.toMatchObject(forbidden);
   });
 
   it('preserves only compatible grants and audits incompatible and deleted grants', async () => {

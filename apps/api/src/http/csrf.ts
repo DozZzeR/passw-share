@@ -7,7 +7,7 @@ const mutating = new Set(['POST', 'PATCH', 'PUT', 'DELETE']);
 
 function requestOrigin(request: FastifyRequest): string | undefined {
   const { origin, referer } = request.headers;
-  if (typeof origin === 'string' && origin !== 'null') return origin;
+  if (typeof origin === 'string') return origin === 'null' ? undefined : origin;
   if (typeof referer !== 'string') return undefined;
   try {
     return new URL(referer).origin;

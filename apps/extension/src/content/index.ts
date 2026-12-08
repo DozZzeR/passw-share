@@ -107,6 +107,7 @@ export function initContentScript(doc: Document, sendMessage: SendMessage): Cont
   };
 
   const onKeyDown = (event: KeyboardEvent) => {
+    if (!event.isTrusted) return;
     if (!(event.altKey && event.shiftKey && event.key.toLowerCase() === 'p')) return;
     const active = doc.activeElement;
     if (!(active instanceof HTMLInputElement)) return;

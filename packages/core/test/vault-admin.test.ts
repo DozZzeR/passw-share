@@ -138,4 +138,15 @@ describe('VaultService management additions', () => {
       actorId: 'owner', targetType: 'category', targetId: category.id, meta: { projectId: project.id, slug: 'prod-db' },
     });
   });
+
+  it('rejects setUserStatus on deleted users with NOT_FOUND and prevents orphaning a project when the only other admin is disabled', async () => {
+    const { vault } = setup();
+    const project = await vault.createProject('owner', { name: 'Resilience' });
+    await vault.addProjectMember('owner', project.id, { userId: 'member', role: 'project_admin' });
+    await vault.setUserStatus('admin', 'member', 'disabled');
+    await expect(vault.removeProjectMember('owner', project.id, 'owner')).rejects.toMatchObject({ code: 'CONFLICT' });
+    await vault.removeProjectMember('owner', project.id, 'member');
+    await vault.deleteUser('admin', 'member');
+    await expect(vault.setUserStatus('admin', 'member', 'active')).rejects.toMatchObject({ code: 'NOT_FOUND' });
+  });
 });
