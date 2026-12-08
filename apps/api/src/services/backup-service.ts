@@ -19,13 +19,13 @@ function delegated(list: string | undefined, projectId: string, userId: string) 
  * created the project or is listed for it. `createdBy` alone never grants anything, so a creator who
  * handed the project over or left it loses access, and server admins get nothing by role.
  */
-function rights(s: VaultSnapshot, projectId: string, userId: string, personalOnly: boolean) {
+function rights(s: VaultSnapshot, projectId: string, userId: string, personalOnly: boolean, allowPersonalVaults = true) {
   const p = s.projects.get(projectId);
   if (!p || s.users.get(userId)?.status !== 'active') throw new DomainError('FORBIDDEN');
   if (isPrivateProject(s, p)) {
     const own = p.isPersonal && s.workspaces.get(p.workspaceId)?.ownerUserId === userId;
     if (!own) throw new DomainError('FORBIDDEN');
-    return { export: true, import: true, scope: 'personal' as const };
+    return { export: true, import: allowPersonalVaults, scope: 'personal' as const };
   }
   const admin = s.projectMembers.some(m => m.projectId === projectId && m.userId === userId && m.role === 'project_admin');
   // Non-members get the same answer as unknown IDs, so the endpoint reveals nothing about other projects.
@@ -50,11 +50,11 @@ export function createBackupService(store: VaultStore, crypto: VaultCrypto, { va
         action: action === 'backup' ? 'server.backup_requested' : 'server.restore_requested', meta: {} });
     },
     async rights(id: string, userId: string, personalOnly: boolean) {
-      return rights(await store.read({ projects: [id] }), id, userId, personalOnly);
+      return rights(await store.read({ projects: [id] }), id, userId, personalOnly, config.allowPersonalVaults);
     },
     async precheck(action: 'import' | 'export', projectId: string, userId: string, personalOnly: boolean) {
       await limiter.consume('backup:' + userId, config.loginLimit);
-      const permission = rights(await store.read({ projects: [projectId] }), projectId, userId, personalOnly);
+      const permission = rights(await store.read({ projects: [projectId] }), projectId, userId, personalOnly, config.allowPersonalVaults);
       if (!permission[action]) throw new DomainError('FORBIDDEN');
     },
     async transfer(
@@ -70,7 +70,7 @@ export function createBackupService(store: VaultStore, crypto: VaultCrypto, { va
       const actor = await vault.getUser(userId);
       if (!actor || actor.status !== 'active' || !await verifyPassword(password, actor.passwordHash)) throw new DomainError('FORBIDDEN');
       return store.withLocks([`project:${projectId}`], async () => {
-        const permission = rights(await store.read({ projects: [projectId] }), projectId, userId, personalOnly);
+        const permission = rights(await store.read({ projects: [projectId] }), projectId, userId, personalOnly, config.allowPersonalVaults);
         if (!permission[action]) throw new DomainError('FORBIDDEN');
         const s = await store.read({ projects: [projectId], secrets: {}, envelopes: action === 'export' });
         const event = (action: AuditEvent['action'], targetId: string, meta: object) => makeAuditEvent({

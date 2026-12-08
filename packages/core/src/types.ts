@@ -92,6 +92,11 @@ export interface Secret extends SecretMetadata {
   envelopeRevision: number;
 }
 
+export interface SecretKnownBy {
+  id: Id;
+  name: string;
+}
+
 export interface SecretSummary {
   id: Id;
   projectId: Id;
@@ -100,6 +105,7 @@ export interface SecretSummary {
   domain?: string;
   username?: string;
   version: number;
+  knownBy?: readonly SecretKnownBy[];
 }
 
 export interface GrantTarget {
@@ -140,7 +146,7 @@ export interface VaultSnapshot {
 }
 
 export type SecretDirectory = Omit<VaultSnapshot, 'users' | 'secrets'> & {
-  users: ReadonlyMap<Id, Pick<User, 'id' | 'status' | 'systemRole'>>;
+  users: ReadonlyMap<Id, Pick<User, 'id' | 'status' | 'systemRole'> & { name?: string }>;
   secrets: ReadonlyMap<Id, SecretSummary>;
 };
 

@@ -102,6 +102,7 @@ export interface SecretSummary {
   domain?: string;
   username?: string;
   version: number;
+  knownBy?: readonly { id: Id; name: string }[];
 }
 
 export interface SecretPayload {
@@ -127,6 +128,7 @@ export interface CreateSecretInput extends SecretMetadataInput {
 /** `PATCH /secrets/:id` body: the API rejects projectId/categoryId here and always requires a payload. */
 export interface UpdateSecretInput extends SecretMetadataInput {
   preserveUrl?: boolean;
+  revokeShares?: boolean;
   expectedVersion: number;
   payload: SecretPayload;
 }
@@ -136,6 +138,11 @@ export interface MoveSecretInput {
   targetProjectId: Id;
   targetCategoryId?: Id;
   preserveSecretGrants?: boolean;
+}
+
+export interface CopySecretInput {
+  targetProjectId: Id;
+  targetCategoryId?: Id;
 }
 
 export interface GrantRequest {

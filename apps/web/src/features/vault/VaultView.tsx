@@ -8,6 +8,7 @@ import { Button } from '../../shared/ui/Button';
 import { ErrorBanner } from '../../shared/ui/ErrorBanner';
 import { Field } from '../../shared/ui/Field';
 import { Modal } from '../../shared/ui/Modal';
+import { CopySecretForm } from './CopySecretForm';
 import { MoveSecretForm } from './MoveSecretForm';
 import { ProjectList } from './ProjectList';
 import { SecretForm } from './SecretForm';
@@ -19,6 +20,7 @@ type Dialog =
   | { kind: 'create' }
   | { kind: 'edit'; secret: SecretSummary }
   | { kind: 'move'; secret: SecretSummary }
+  | { kind: 'copy'; secret: SecretSummary }
   | null;
 
 export function VaultView({ user }: { user?: PublicUser } = {}) {
@@ -89,9 +91,10 @@ export function VaultView({ user }: { user?: PublicUser } = {}) {
           secrets={vault.secrets} loading={vault.loading} reveal={reveal}
           onEdit={(secret) => setDialog({ kind: 'edit', secret })}
           onMove={(secret) => setDialog({ kind: 'move', secret })}
+          onCopy={(secret) => setDialog({ kind: 'copy', secret })}
           onDelete={remove}
         />
-        {dialog && vault.projectId && dialog.kind !== 'move' ? (
+        {dialog && vault.projectId && (dialog.kind === 'create' || dialog.kind === 'edit') ? (
           <Modal title={dialog.kind === 'edit' ? 'Edit secret' : 'New secret'} onClose={close}>
             <SecretForm
               key={dialog.kind === 'edit' ? dialog.secret.id : 'new'}
@@ -119,6 +122,15 @@ export function VaultView({ user }: { user?: PublicUser } = {}) {
                 await vault.moveSecret(id, input);
                 reveal.hideIf(id);
               }}
+              onDone={() => setDialog((active) => active === dialog ? null : active)} onReload={reload}
+            />
+          </Modal>
+        ) : null}
+        {dialog?.kind === 'copy' ? (
+          <Modal title="Copy secret" onClose={close}>
+            <CopySecretForm
+              secret={dialog.secret} projects={vault.projects}
+              onCopy={vault.copySecret}
               onDone={() => setDialog((active) => active === dialog ? null : active)} onReload={reload}
             />
           </Modal>

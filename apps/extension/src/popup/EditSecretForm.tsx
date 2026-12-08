@@ -26,10 +26,16 @@ export function EditSecretForm({ secret, payload, save, cancel, onActivity, relo
     setError('');
     try {
       const url = value('url').trim();
+      const notes = value('notes');
+      const nextPayload: SecretPayload = {
+        ...(payload.fields ? { fields: payload.fields } : {}),
+        password: value('password'),
+        ...(notes.trim() ? { notes } : {}),
+      };
       await save({
         expectedVersion: secret.version, title: value('title').trim(), username: value('username').trim(),
         domain: value('domain').trim(), ...(url ? { url: validateSecretUrl(url) } : { preserveUrl: true }),
-        payload: { ...payload, password: value('password') },
+        payload: nextPayload,
       });
     } catch (caught) {
       const stale = caught instanceof PopupError && caught.status === 409;
@@ -43,6 +49,7 @@ export function EditSecretForm({ secret, payload, save, cancel, onActivity, relo
     <label className="pws-field">Title<input name="title" required defaultValue={secret.title} /></label>
     <label className="pws-field">Username<input name="username" autoComplete="off" defaultValue={secret.username} /></label>
     <label className="pws-field">Password<input name="password" type="password" autoComplete="new-password" defaultValue={payload.password} /></label>
+    <label className="pws-field">Notes (encrypted, optional)<textarea name="notes" rows={3} defaultValue={payload.notes ?? ''} placeholder="Rotation steps, recovery email, 2FA notes (encrypted)" /></label>
     <label className="pws-field">Domain (optional)<input name="domain" defaultValue={secret.domain} /></label>
     <label className="pws-field">Replace URL (optional)<input name="url" type="url" placeholder="Leave blank to keep current URL" /></label>
     {error && <p role="alert">{error}</p>}

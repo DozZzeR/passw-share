@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from 'react';
-import type { InputHTMLAttributes, ReactNode } from 'react';
+import type { InputHTMLAttributes, ReactNode, TextareaHTMLAttributes } from 'react';
 import { EyeIcon } from './icons';
 
 export interface FieldProps extends Omit<InputHTMLAttributes<HTMLInputElement>, 'onChange' | 'value'> {
@@ -63,6 +63,35 @@ export function Field({ label, value, onValueChange, error, action, type, classN
           </button>
         ) : null}
         {action ? <div className="pws-control__action">{action}</div> : null}
+      </div>
+      {error ? <small id={errorId} className="pws-field__error">{error}</small> : null}
+    </div>
+  );
+}
+
+export interface TextAreaFieldProps extends Omit<TextareaHTMLAttributes<HTMLTextAreaElement>, 'onChange' | 'value'> {
+  label: string;
+  value: string;
+  onValueChange: (value: string) => void;
+  error?: string;
+}
+
+export function TextAreaField({ label, value, onValueChange, error, className, ...textarea }: TextAreaFieldProps) {
+  const id = useId();
+  const errorId = `${id}-error`;
+  return (
+    <div className={['pws-field', className].filter(Boolean).join(' ')}>
+      <label htmlFor={id} className="pws-field__label">{label}</label>
+      <div className="pws-control" data-invalid={error ? 'true' : undefined}>
+        <textarea
+          id={id}
+          value={value}
+          onChange={(event) => onValueChange(event.target.value)}
+          aria-invalid={error ? true : undefined}
+          aria-describedby={error ? errorId : undefined}
+          {...textarea}
+          className="pws-control__input"
+        />
       </div>
       {error ? <small id={errorId} className="pws-field__error">{error}</small> : null}
     </div>
