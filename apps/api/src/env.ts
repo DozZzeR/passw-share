@@ -45,7 +45,7 @@ const trustProxySchema = z.string().trim().default('false').transform((value, ct
   if (value === 'true') return true;
   if (/^[1-9][0-9]*$/.test(value)) return Number.parseInt(value, 10);
   if (/^[0-9a-fA-F.:/,a-z,\s-]+$/.test(value)) return value;
-  ctx.addIssue({ code: z.ZodIssueCode.custom, message: 'invalid TRUST_PROXY setting' });
+  ctx.addIssue({ code: 'custom', message: 'invalid TRUST_PROXY setting' });
   return z.NEVER;
 });
 
@@ -57,6 +57,11 @@ const baseEnvSchema = z.object({
   PORT: z.coerce.number().int().min(0).max(65535).default(3000),
   KEK_ACTIVE_VERSION: z.coerce.number().int().positive(),
   ALLOWED_ORIGINS: z.preprocess(blankToUndefined, z.string().optional()),
+  WEB_APP_URL: z.preprocess(blankToUndefined, z.url({ protocol: /^https?$/ }).refine((value) => {
+    if (!URL.canParse(value)) return false;
+    const url = new URL(value);
+    return !url.username && !url.password && !url.search && !url.hash;
+  }).optional()),
   SECURE_COOKIES: boolFlag,
   NEW_USERS_CAN_CREATE_PROJECTS: boolFlag,
   RUN_MIGRATIONS: z.preprocess(
@@ -116,6 +121,7 @@ export function parseServerEnv(env: Readonly<Record<string, string | undefined>>
   const keyRing = loadKeyRing(env, parsed.KEK_ACTIVE_VERSION);
 
   const apiConfig: Partial<ApiConfig> = {};
+  if (parsed.WEB_APP_URL) apiConfig.webAppUrl = parsed.WEB_APP_URL;
   if (parsed.ALLOWED_ORIGINS !== undefined) {
     const origins = parsed.ALLOWED_ORIGINS.split(',').map((item) => item.trim()).filter(Boolean);
     if (origins.length === 0) throw new Error('ALLOWED_ORIGINS must contain at least one origin when set');

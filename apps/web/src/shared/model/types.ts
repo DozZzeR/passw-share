@@ -126,6 +126,7 @@ export interface CreateSecretInput extends SecretMetadataInput {
 
 /** `PATCH /secrets/:id` body: the API rejects projectId/categoryId here and always requires a payload. */
 export interface UpdateSecretInput extends SecretMetadataInput {
+  preserveUrl?: boolean;
   expectedVersion: number;
   payload: SecretPayload;
 }

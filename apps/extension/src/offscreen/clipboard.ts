@@ -1,3 +1,4 @@
+import { clipboardDigest } from '../shared/clipboard-digest.js';
 import type { ExtRequest } from '../shared/types.js';
 
 function readClipboardViaExecCommand(doc: Document): { ok: true; value: string } | { ok: false } {
@@ -39,13 +40,14 @@ function writeEmptyClipboardViaExecCommand(doc: Document): boolean {
  */
 export async function clearClipboardIfMatching(
   expected: string,
+  salt = '',
   doc: Document = document,
   nav: Navigator = navigator,
 ): Promise<boolean> {
   // 1. Try modern Clipboard API first.
   try {
     const current = await nav.clipboard.readText();
-    if (current !== expected) return true;
+    if (await clipboardDigest(current, salt) !== expected) return true;
     await nav.clipboard.writeText('');
     return true;
   } catch {
@@ -54,7 +56,7 @@ export async function clearClipboardIfMatching(
 
   const read = readClipboardViaExecCommand(doc);
   if (!read.ok) return false;
-  if (read.value !== expected) return true;
+  if (await clipboardDigest(read.value, salt) !== expected) return true;
 
   try {
     await nav.clipboard.writeText('');
@@ -72,12 +74,13 @@ if (typeof chrome !== 'undefined') {
   chrome.runtime.onMessage.addListener((raw, sender, sendResponse) => {
     if (sender.id !== chrome.runtime.id || sender.tab !== undefined) return false;
     const message = raw as Partial<ExtRequest> | null;
-    if (message?.type !== 'OFFSCREEN_CLEAR_CLIPBOARD' || typeof message.expectedValue !== 'string') {
+    if (message?.type !== 'OFFSCREEN_CLEAR_CLIPBOARD' || typeof message.digest !== 'string' || typeof message.salt !== 'string') {
       return false;
     }
-    const expected = message.expectedValue;
+    const expected = message.digest;
+    const salt = message.salt;
     void (async () => {
-      const ok = await clearClipboardIfMatching(expected);
+      const ok = await clearClipboardIfMatching(expected, salt).catch(() => false);
       sendResponse(ok ? { ok: true, data: null } : { ok: false, error: 'CLIPBOARD_CLEAR_FAILED' });
     })();
     return true;

@@ -1,9 +1,10 @@
 import type { ChromeMessageSender } from '../shared/chrome.d.ts';
-import type { DomainCandidate, ExtRequest, ExtResponse, Id, SecretSummary } from '../shared/types.js';
-import { candidateDomains, extractFillableHostname } from '../shared/url.js';
+import type { DomainCandidate, DomainProbeResult, ExtRequest, ExtResponse, Id, SecretSummary } from '../shared/types.js';
+import { canonicalizeDomain, extractFillableHostname, extractSafeTabOrigin } from '../shared/url.js';
 import { ExtensionApiError } from './api-client.js';
 import type { BackgroundApiClient } from './api-client.js';
 import type { ClipboardManager } from './clipboard-manager.js';
+import type { PendingSaveStore } from './pending-save-store.js';
 
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null;
@@ -17,7 +18,12 @@ interface FillHandleEntry {
   selectionGeneration: number;
 }
 
-const contentScriptActions = new Set<ExtRequest['type']>(['GET_DOMAIN_CANDIDATES', 'REVEAL_FOR_FILL']);
+const contentScriptActions = new Set<ExtRequest['type']>([
+  'CHECK_DOMAIN_CANDIDATES',
+  'GET_DOMAIN_CANDIDATES',
+  'REVEAL_FOR_FILL',
+  'STAGE_PENDING_SAVE',
+]);
 const MAX_FILL_HANDLES = 500;
 
 /**
@@ -30,6 +36,7 @@ export function createMessageRouter(
   runtimeId: string,
   client: BackgroundApiClient,
   clipboard: ClipboardManager,
+  pendingSaves?: PendingSaveStore,
 ) {
   let handleSeq = 0;
   const fillHandles = new Map<string, FillHandleEntry>();
@@ -37,6 +44,7 @@ export function createMessageRouter(
   const issueCandidate = (
     secret: SecretSummary,
     binding: Omit<FillHandleEntry, 'secretId'>,
+    serverLabel?: string,
   ): DomainCandidate => {
     const handle = `fh_${++handleSeq}_${secret.id}`;
     fillHandles.set(handle, { ...binding, secretId: secret.id });
@@ -44,20 +52,12 @@ export function createMessageRouter(
       const oldest = fillHandles.keys().next().value;
       if (oldest !== undefined) fillHandles.delete(oldest);
     }
-    return secret.username !== undefined
-      ? { id: handle, title: secret.title, username: secret.username }
-      : { id: handle, title: secret.title };
-  };
-
-  /** Saved logins for a page: exact host plus the bare domain for `www.` hosts, deduplicated. */
-  const listForHost = async (hostname: string, profileId: Id): Promise<SecretSummary[]> => {
-    const seen = new Map<Id, SecretSummary>();
-    for (const domain of candidateDomains(hostname)) {
-      for (const secret of await client.listSecrets({ domain }, profileId)) {
-        if (!seen.has(secret.id)) seen.set(secret.id, secret);
-      }
-    }
-    return [...seen.values()];
+    return {
+      id: handle,
+      title: secret.title,
+      ...(secret.username !== undefined ? { username: secret.username } : {}),
+      ...(serverLabel ? { serverLabel } : {}),
+    };
   };
 
   const requireExpectedProfile = async (expectedProfileId?: Id): Promise<Id | undefined> => {
@@ -85,6 +85,19 @@ export function createMessageRouter(
 
     try {
       switch (message.type) {
+        case 'VAULT_BACKUP': {
+          const profileId = await requireExpectedProfile(message.profileId);
+          return { ok: true, data: await client.backup(message, profileId) };
+        }
+        case 'GET_PERSONAL_LAYOUT':
+        case 'SAVE_PERSONAL_LAYOUT': {
+          const profileId = await requireExpectedProfile(message.profileId);
+          return { ok: true, data: await client.personalLayout(profileId,
+            message.type === 'SAVE_PERSONAL_LAYOUT' ? message.layout : undefined) };
+        }
+        case 'GET_WEB_APP_URL':
+          await requireExpectedProfile(message.profileId);
+          return { ok: true, data: await client.getWebAppUrl(message.profileId) };
         case 'GET_STATUS':
           return { ok: true, data: await client.getStatus() };
         case 'SET_API_BASE_URL':
@@ -160,26 +173,168 @@ export function createMessageRouter(
           const profileId = await requireExpectedProfile(message.profileId);
           return { ok: true, data: await client.revealSecret(message.secretId, profileId) };
         }
+        case 'UPDATE_SECRET': {
+          const profileId = await requireExpectedProfile(message.profileId);
+          return { ok: true, data: await client.updateSecret(message.secretId, message.input, profileId) };
+        }
         case 'CREATE_SECRET': {
           const profileId = await requireExpectedProfile(message.profileId);
-          return { ok: true, data: await client.createSecret(message.input, profileId) };
+          if (message.pendingSaveId && pendingSaves) {
+            const activeProfileId = profileId ?? await client.activeProfileId();
+            const safeOrigin = message.pendingSaveOrigin ? extractSafeTabOrigin(message.pendingSaveOrigin) : undefined;
+            if (
+              !activeProfileId ||
+              (message.pendingSaveOrigin !== undefined && !safeOrigin) ||
+              !await pendingSaves.hasActiveDraft(
+                message.pendingSaveId,
+                activeProfileId,
+                message.pendingSaveTabId,
+                safeOrigin ?? undefined,
+              )
+            ) {
+              throw new ExtensionApiError('PENDING_SAVE_EXPIRED', 409);
+            }
+          }
+          const created = await client.createSecret(message.input, profileId);
+          if (message.pendingSaveId) {
+            await pendingSaves?.clearById(message.pendingSaveId);
+          }
+          return { ok: true, data: created };
         }
         case 'SCHEDULE_CLIPBOARD_CLEAR':
           await clipboard.schedule(message.expectedValue, message.delayMs);
           return { ok: true, data: null };
 
+        case 'SET_SAVE_PROMPT_SETTINGS': {
+          const next = await client.setSavePromptSettings({
+            ...(message.enabled !== undefined ? { enabled: message.enabled } : {}),
+            ...(message.addNeverDomain !== undefined ? { addNeverDomain: message.addNeverDomain } : {}),
+            ...(message.removeNeverDomain !== undefined ? { removeNeverDomain: message.removeNeverDomain } : {}),
+          });
+          if (message.enabled === false) await pendingSaves?.clearAll();
+          if (message.addNeverDomain) await pendingSaves?.clearDomain(message.addNeverDomain);
+          return { ok: true, data: next };
+        }
+
+        case 'GET_PENDING_SAVE': {
+          if (!pendingSaves || typeof message.tabId !== 'number') return { ok: true, data: null };
+          const safeOrigin = extractSafeTabOrigin(message.origin);
+          if (!safeOrigin) return { ok: true, data: null };
+          const status = await client.getStatus();
+          if (status.locked || !status.user || !status.activeProfileId) return { ok: true, data: null };
+          const draft = await pendingSaves.getForTab(message.tabId, status.activeProfileId, safeOrigin);
+          if (draft && (!status.savePromptEnabled || status.neverSaveDomains?.includes(draft.domain))) {
+            await pendingSaves.clearById(draft.id);
+            return { ok: true, data: null };
+          }
+          return { ok: true, data: draft };
+        }
+
+        case 'DISCARD_PENDING_SAVE': {
+          if (!pendingSaves) return { ok: true, data: null };
+          const cleared = message.pendingSaveId
+            ? await pendingSaves.clearById(message.pendingSaveId)
+            : typeof message.tabId === 'number'
+              ? await pendingSaves.clearTab(message.tabId)
+              : null;
+          if (message.neverForDomain) {
+            const domain = cleared?.domain ?? canonicalizeDomain(message.domain);
+            if (domain) {
+              await client.setSavePromptSettings({ addNeverDomain: domain });
+              await pendingSaves.clearDomain(domain);
+            }
+          }
+          return { ok: true, data: null };
+        }
+
+        case 'CHECK_DOMAIN_CANDIDATES': {
+          const empty: DomainProbeResult = { hasCandidates: false, count: 0 };
+          const hostname = extractFillableHostname(sender.url);
+          if (!hostname || !sender.url) return { ok: true, data: empty };
+          const profile = await client.activeProfileInfo();
+          if (!profile) return { ok: true, data: empty };
+          try {
+            const secrets = await client.listSecrets({ domain: hostname }, profile.id, { recordActivity: false });
+            return {
+              ok: true,
+              data: {
+                hasCandidates: secrets.length > 0,
+                count: secrets.length,
+                ...(secrets.length > 0 ? { serverLabel: profile.label } : {}),
+              } satisfies DomainProbeResult,
+            };
+          } catch {
+            return { ok: true, data: empty };
+          }
+        }
+
         case 'GET_DOMAIN_CANDIDATES': {
           const hostname = extractFillableHostname(sender.url);
           if (!hostname || !sender.url) return { ok: true, data: [] };
-          const profileId = await client.activeProfileId();
-          if (!profileId) return { ok: true, data: [] };
+          const profile = await client.activeProfileInfo();
+          if (!profile) return { ok: true, data: [] };
           const selectionGeneration = client.selectionGeneration();
-          const secrets = await listForHost(hostname, profileId);
+          const secrets = await client.listSecrets({ domain: hostname }, profile.id);
           if (selectionGeneration !== client.selectionGeneration()) {
             return { ok: true, data: [] };
           }
-          const binding = { tabId: sender.tab?.id, url: sender.url, profileId, selectionGeneration };
-          return { ok: true, data: secrets.map((secret) => issueCandidate(secret, binding)) };
+          const binding = { tabId: sender.tab?.id, url: sender.url, profileId: profile.id, selectionGeneration };
+          return { ok: true, data: secrets.map((secret) => issueCandidate(secret, binding, profile.label)) };
+        }
+
+        case 'STAGE_PENDING_SAVE': {
+          const tabId = sender.tab?.id;
+          const domain = extractFillableHostname(sender.url);
+          const origin = extractSafeTabOrigin(sender.url);
+          if (!pendingSaves || typeof tabId !== 'number' || !domain || !origin) {
+            return { ok: true, data: null };
+          }
+          if (
+            typeof message.password !== 'string' ||
+            message.password.length === 0 ||
+            message.password.length > 10_000 ||
+            typeof message.username !== 'string' ||
+            message.username.length > 512
+          ) {
+            return { ok: true, data: null };
+          }
+          const startEpoch = pendingSaves.epoch();
+          const startTabEpoch = pendingSaves.tabEpoch(tabId);
+          const startSelectionGen = client.selectionGeneration();
+          const policy = await client.getSavePromptSettings();
+          if (!policy.savePromptEnabled || policy.neverSaveDomains.includes(domain)) {
+            return { ok: true, data: null };
+          }
+          const status = await client.getStatus();
+          if (status.locked || !status.user || !status.activeProfileId) {
+            return { ok: true, data: null };
+          }
+          const profileId = status.activeProfileId;
+          const username = message.username.trim();
+          const normalizedUser = username.toLowerCase();
+          try {
+            const existing = await client.listSecrets({ domain }, profileId, { recordActivity: false });
+            if (existing.some((secret) => (secret.username ?? '').trim().toLowerCase() === normalizedUser)) {
+              return { ok: true, data: null };
+            }
+          } catch {
+            return { ok: true, data: null };
+          }
+          // Re-verify policy & unlocked state outside pendingSaves's queue (avoids deadlock with lockNow/clearAll).
+          if (client.selectionGeneration() !== startSelectionGen) return { ok: true, data: null };
+          const latestPolicy = await client.getSavePromptSettings();
+          if (!latestPolicy.savePromptEnabled || latestPolicy.neverSaveDomains.includes(domain)) {
+            return { ok: true, data: null };
+          }
+          const latestStatus = await client.getStatus();
+          if (latestStatus.locked || !latestStatus.user || latestStatus.activeProfileId !== profileId) {
+            return { ok: true, data: null };
+          }
+          await pendingSaves.stage(
+            { tabId, profileId, domain, origin, username, password: message.password },
+            { expectedEpoch: startEpoch, expectedTabEpoch: startTabEpoch },
+          );
+          return { ok: true, data: null };
         }
 
         case 'REVEAL_FOR_FILL': {
@@ -199,7 +354,7 @@ export function createMessageRouter(
             return { ok: false, error: 'PROFILE_CHANGED' };
           }
 
-          const before = await listForHost(hostname, handle.profileId);
+          const before = await client.listSecrets({ domain: hostname }, handle.profileId);
           const match = before.find((secret) => secret.id === handle.secretId);
           if (!match) return { ok: false, error: 'DOMAIN_MISMATCH' };
 
@@ -211,7 +366,7 @@ export function createMessageRouter(
           if (handle.selectionGeneration !== client.selectionGeneration()) {
             return { ok: false, error: 'PROFILE_CHANGED' };
           }
-          const after = await listForHost(hostname, handle.profileId);
+          const after = await client.listSecrets({ domain: hostname }, handle.profileId);
           if (handle.selectionGeneration !== client.selectionGeneration()) {
             return { ok: false, error: 'PROFILE_CHANGED' };
           }

@@ -3,7 +3,8 @@
   "name": "PasswShare",
   "version": "0.1.0",
   "description": "Self-hosted team password and secrets sharing extension.",
-  "permissions": ["storage", "activeTab", "alarms", "offscreen", "clipboardWrite", "clipboardRead"],
+  "minimum_chrome_version": "116",
+  "permissions": ["storage", "activeTab", "sidePanel", "alarms", "offscreen", "clipboardWrite", "clipboardRead"],
   "optional_host_permissions": [
     "https://*/*",
     "http://localhost/*",
@@ -20,8 +21,6 @@
       "run_at": "document_idle"
     }
   ],
-  "action": {
-    "default_title": "PasswShare",
-    "default_popup": "popup.html"
-  }
+  "action": { "default_title": "PasswShare" },
+  "side_panel": { "default_path": "popup.html" }
 }

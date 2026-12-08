@@ -9,8 +9,7 @@ import {
 export function projectRoutes(app: FastifyInstance, { vault, agents }: Services): void {
   app.get('/projects', async (request) => {
     const auth = requireAuth(request);
-    const projects = await vault.listProjects(auth.user.id);
-    return auth.via === 'agent_key' ? projects.filter((p) => !p.isPersonal) : projects;
+    return vault.listProjects(auth.user.id, auth.via === 'agent_key');
   });
 
   app.post('/projects', async (request, reply) => {
@@ -22,10 +21,7 @@ export function projectRoutes(app: FastifyInstance, { vault, agents }: Services)
   app.get('/projects/:id/categories', async (request) => {
     const auth = requireAuth(request);
     const { id } = idParams.parse(request.params);
-    if (auth.via === 'agent_key' && await agents.isPersonalProject(id)) {
-      throw new DomainError('FORBIDDEN');
-    }
-    return vault.listCategories(auth.user.id, id);
+    return vault.listCategories(auth.user.id, id, auth.via === 'agent_key');
   });
 
   app.post('/projects/:id/categories', async (request, reply) => {

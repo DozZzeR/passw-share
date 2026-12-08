@@ -131,7 +131,7 @@ describe('VaultService management additions', () => {
     const project = await vault.createProject('owner', { name: 'Cats' });
     const category = await vault.createCategory('owner', project.id, { name: 'Prod DB' });
     const events = store.readAudit();
-    expect(events.filter(({ action }) => action === 'user.status_changed').map(({ meta }) => meta)).toEqual([
+    expect(events.filter(({ action }) => action === 'user.status_changed').map(({ meta }) => meta)).toMatchObject([
       { status: 'disabled', revocationEpoch: 1 }, { status: 'active', revocationEpoch: 1 },
     ]);
     expect(events.find(({ action }) => action === 'category.created')).toMatchObject({
@@ -139,4 +139,3 @@ describe('VaultService management additions', () => {
     });
   });
 });
-

@@ -1,6 +1,6 @@
 import type {
   AccessGrant, AuditEvent, Category, EncryptedEnvelope, GrantTarget, Group, Id, Project, ProjectMember, Secret,
-  SecretPayload, User, VaultSnapshot, Workspace,
+  SecretDirectory, SecretPayload, User, VaultSnapshot, Workspace,
 } from './types.js';
 
 export type VaultLock =
@@ -45,6 +45,7 @@ export interface VaultChange {
   /** Workspaces to delete once their projects are gone (a deleted user's personal workspace). */
   removedWorkspaces?: readonly Id[];
   secret?: SecretChange;
+  secrets?: readonly SecretChange[];
   grants?: readonly AccessGrant[];
   audit: readonly AuditEvent[];
 }
@@ -78,6 +79,10 @@ export interface VaultStore {
   /** Optional: one grant by id, without reading a snapshot. */
   findGrant?(id: Id): Promise<AccessGrant | undefined>;
   /** Optional targeted lookups avoiding full-vault reads on authentication hot paths. */
+  readSecretDirectory?(actorId: Id, projectId?: Id, domain?: string): Promise<SecretDirectory>;
+  secretIds?(): AsyncIterable<Id>;
+  findSecret?(id: Id): Promise<Secret | undefined>;
+  referencedKekVersions?(): Promise<number[]>;
   findUserById?(id: Id): Promise<User | undefined>;
   findUserByEmail?(email: string): Promise<User | undefined>;
   /** Acquires all keys in canonical order. Callers must not nest acquisitions. */

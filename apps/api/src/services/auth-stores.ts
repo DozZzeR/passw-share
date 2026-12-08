@@ -27,7 +27,7 @@ export interface SessionStore {
   authenticate(token: string, kind: CredentialKind): Promise<SessionInfo | null>;
   refresh(refreshToken: string): Promise<RefreshResult | null>;
   revoke(sessionId: Id): Promise<void>;
-  revokeUser(userId: Id): Promise<void>;
+  revokeUser(userId: Id, beforeEpoch: number): Promise<void>;
 }
 
 export interface InviteRecord {
@@ -86,7 +86,7 @@ export interface ConnectCodeStore {
   /** Atomically consumes a single-use connect code strictly when expiresAt > nowMs. */
   consume(codeHash: string, nowMs: number): Promise<ConnectCodeRecord | null>;
   deleteByHash(codeHash: string): Promise<void>;
-  revokeUser(userId: Id): Promise<void>;
+  revokeUser(userId: Id, beforeEpoch: number): Promise<void>;
 }
 
 /** In-memory single-use connect code store; check-and-delete runs synchronously before any await. */
@@ -112,9 +112,9 @@ export class InMemoryConnectCodeStore implements ConnectCodeStore {
     this.#codes.delete(codeHash);
   }
 
-  async revokeUser(userId: Id): Promise<void> {
+  async revokeUser(userId: Id, beforeEpoch: number): Promise<void> {
     for (const [hash, record] of this.#codes) {
-      if (record.userId === userId) this.#codes.delete(hash);
+      if (record.userId === userId && record.userRevocationEpoch < beforeEpoch) this.#codes.delete(hash);
     }
   }
 }

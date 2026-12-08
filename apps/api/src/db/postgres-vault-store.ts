@@ -4,6 +4,7 @@ import type {
   AccessGrant, AuditEvent, Category, Group, Id, Project, ProjectMember, Secret, User, VaultChange,
   GrantTarget, SnapshotScope, VaultLock, VaultSnapshot, VaultStore, Workspace,
 } from '@passw-share/core';
+import type { SecretDirectory, SecretSummary } from '@passw-share/core';
 import type { Pool, PoolClient } from 'pg';
 import type { AuditReader } from '../services/audit-service.js';
 
@@ -108,6 +109,64 @@ function toUser(row: UserRow): User {
     id: row.id, email: row.email, name: row.name, passwordHash: row.password_hash,
     systemRole: row.system_role, status: row.status, revocationEpoch: row.revocation_epoch,
     canCreateProjects: row.can_create_projects,
+  };
+}
+
+async function readRelations(client: PoolClient) {
+  // Single PoolClient executes queries sequentially on one connection (pg@9 deprecates concurrent client.query calls).
+  const workspacesRes = await client.query<WorkspaceRow>('SELECT id, kind, name, owner_user_id FROM workspaces');
+  const projectsRes = await client.query<ProjectRow>('SELECT id, workspace_id, name, created_by, is_personal FROM projects');
+  const categoriesRes = await client.query<CategoryRow>('SELECT id, project_id, name, slug FROM categories');
+  const groupsRes = await client.query<GroupRow>('SELECT id, name FROM groups');
+  const groupMembersRes = await client.query<GroupMemberRow>('SELECT group_id, user_id FROM group_members ORDER BY group_id, user_id');
+  const membersRes = await client.query<ProjectMemberRow>('SELECT project_id, user_id, role FROM project_members');
+  const grantsRes = await client.query<GrantRow>(`
+    SELECT id, target_type, target_id, principal_type, principal_id, level, granted_by, created_at, revoked_at
+    FROM access_grants
+  `);
+
+  const workspaces = new Map<Id, Workspace>(workspacesRes.rows.map((row) => [row.id, {
+    id: row.id, kind: row.kind, name: row.name, ...(row.owner_user_id ? { ownerUserId: row.owner_user_id } : {}),
+  }]));
+  const projects = new Map<Id, Project>(projectsRes.rows.map((row) => [row.id, {
+    id: row.id, workspaceId: row.workspace_id, name: row.name, createdBy: row.created_by, isPersonal: row.is_personal,
+  }]));
+  const categories = new Map<Id, Category>(categoriesRes.rows.map((row) => [row.id, {
+    id: row.id, projectId: row.project_id, name: row.name, slug: row.slug,
+  }]));
+  const membersByGroup = new Map<Id, Id[]>();
+  for (const row of groupMembersRes.rows) {
+    const list = membersByGroup.get(row.group_id) ?? [];
+    list.push(row.user_id);
+    membersByGroup.set(row.group_id, list);
+  }
+  const groups = new Map<Id, Group>(groupsRes.rows.map((row) => [row.id, {
+    id: row.id, name: row.name, memberUserIds: membersByGroup.get(row.id) ?? [],
+  }]));
+  const projectMembers: ProjectMember[] = membersRes.rows.map((row) => ({
+    projectId: row.project_id, userId: row.user_id, role: row.role,
+  }));
+  const grants = new Map<Id, AccessGrant>(grantsRes.rows.map((row) => [row.id, {
+    id: row.id, targetType: row.target_type, targetId: row.target_id, principalType: row.principal_type,
+    principalId: row.principal_id, level: row.level, grantedBy: row.granted_by,
+    createdAt: toIso(row.created_at), revokedAt: row.revoked_at ? toIso(row.revoked_at) : null,
+  }]));
+
+  return { workspaces, projects, categories, groups, projectMembers, grants };
+}
+
+function toSecret(row: SecretRow): Secret {
+  return {
+    id: row.id, projectId: row.project_id, ...(row.category_id ? { categoryId: row.category_id } : {}),
+    title: row.title, ...(row.url !== null ? { url: row.url } : {}),
+    ...(row.domain !== null ? { domain: row.domain } : {}),
+    ...(row.username !== null ? { username: row.username } : {}),
+    envelope: {
+      ciphertext: Buffer.from(row.ciphertext), iv: Buffer.from(row.iv), authTag: Buffer.from(row.auth_tag),
+      wrappedDek: Buffer.from(row.wrapped_dek), dekIv: Buffer.from(row.dek_iv), dekAuthTag: Buffer.from(row.dek_auth_tag),
+      kekVersion: row.kek_version,
+    },
+    createdBy: row.created_by, updatedBy: row.updated_by, version: row.version, envelopeRevision: row.envelope_revision,
   };
 }
 
@@ -290,8 +349,7 @@ async function applyChange(client: PoolClient, change: VaultChange, audit: reado
       ON CONFLICT (project_id, user_id) DO UPDATE SET role = EXCLUDED.role
     `, [member.projectId, member.userId, member.role]);
   }
-  if (change.secret) {
-    const { id, expected, value } = change.secret;
+  for (const { id, expected, value } of change.secrets ?? (change.secret ? [change.secret] : [])) {
     if (value && value.id !== id) throw new DomainError('INVALID_INPUT');
     if (expected === null) {
       if (!value) throw new DomainError('VERSION_CONFLICT');
@@ -434,6 +492,76 @@ export class PostgresVaultStore implements VaultStore, AuditReader {
     try {
       await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
       const snapshot = await readSnapshot(client, scope);
+      await client.query('COMMIT');
+      return snapshot;
+    } catch (error) {
+      try {
+        await client.query('ROLLBACK');
+      } catch {
+        broken = true;
+      }
+      throw error;
+    } finally {
+      client.release(broken);
+    }
+  }
+
+  readSecretDirectory(actorId: Id, projectId?: Id, domain?: string): Promise<SecretDirectory> {
+    return this.readConsistently(async (client) => {
+      const actors = await client.query<Pick<User, 'id' | 'status' | 'systemRole'>>(
+        'SELECT id, status, system_role AS "systemRole" FROM users WHERE id = $1', [actorId],
+      );
+      const rows = await client.query<Pick<SecretRow, 'id' | 'project_id' | 'category_id' | 'title' | 'domain' | 'username' | 'version'>>(`
+        SELECT id, project_id, category_id, title, domain, username, version FROM secrets
+        WHERE ($1::text IS NULL OR project_id = $1) AND ($2::text IS NULL OR lower(trim(domain)) = $2)
+      `, [projectId ?? null, domain ?? null]);
+      const secrets = new Map<Id, SecretSummary>(rows.rows.map((row) => [row.id, {
+        id: row.id, projectId: row.project_id, title: row.title, version: row.version,
+        ...(row.category_id !== null ? { categoryId: row.category_id } : {}),
+        ...(row.username !== null ? { username: row.username } : {}),
+        ...(row.domain !== null ? { domain: row.domain } : {}),
+      }]));
+      return { ...await readRelations(client), users: new Map(actors.rows.map((user) => [user.id, user])), secrets };
+    });
+  }
+
+  async *secretIds(): AsyncGenerator<Id> {
+    let after = '';
+    for (;;) {
+      const batch = await this.pool.query<{ id: string }>(
+        'SELECT id FROM secrets WHERE id > $1 ORDER BY id LIMIT 256', [after],
+      );
+      if (batch.rows.length === 0) return;
+      for (const row of batch.rows) yield row.id;
+      after = batch.rows[batch.rows.length - 1]!.id;
+    }
+  }
+
+  async findSecret(id: Id): Promise<Secret | undefined> {
+    const client = this.#tx.getStore()?.client ?? this.pool;
+    const result = await client.query<SecretRow>(`
+      SELECT id, project_id, category_id, title, url, domain, username,
+             ciphertext, iv, auth_tag, wrapped_dek, dek_iv, dek_auth_tag,
+             kek_version, created_by, updated_by, version, envelope_revision
+      FROM secrets WHERE id = $1
+    `, [id]);
+    return result.rows[0] && toSecret(result.rows[0]);
+  }
+
+  async referencedKekVersions(): Promise<number[]> {
+    const result = await this.pool.query<{ kek_version: number }>('SELECT DISTINCT kek_version FROM secrets ORDER BY kek_version');
+    return result.rows.map((row) => row.kek_version);
+  }
+
+  private async readConsistently<T>(load: (client: PoolClient) => Promise<T>): Promise<T> {
+    const active = this.#tx.getStore();
+    if (active) return load(active.client);
+
+    const client = await this.pool.connect();
+    let broken = false;
+    try {
+      await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+      const snapshot = await load(client);
       await client.query('COMMIT');
       return snapshot;
     } catch (error) {

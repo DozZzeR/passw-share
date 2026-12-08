@@ -1,3 +1,4 @@
+import { DomainError } from '@passw-share/core';
 import type { FastifyInstance } from 'fastify';
 import type { Services } from '../app.js';
 import { requireAuth } from '../http/auth-plugin.js';
@@ -9,7 +10,7 @@ export function secretRoutes(app: FastifyInstance, { vault, limiter, config }: S
   app.get('/secrets', async (request) => {
     const auth = requireAuth(request);
     const { projectId, domain } = listSecretsQuery.parse(request.query);
-    return vault.listSecrets(auth.user.id, projectId, domain, { excludePrivate: auth.via === 'agent_key' });
+    return vault.listSecrets(auth.user.id, projectId, domain, auth.via === 'agent_key');
   });
 
   app.post('/secrets', async (request, reply) => {
@@ -36,16 +37,18 @@ export function secretRoutes(app: FastifyInstance, { vault, limiter, config }: S
     const auth = requireAuth(request);
     const { id } = idParams.parse(request.params);
     if (auth.via === 'agent_key') {
-      // The personal-vault wall for agent keys is enforced inside revealSecret (keyId context).
       await limiter.consume(`agent-reveal:${auth.agentId}`, config.agentRevealLimit);
     } else {
       await limiter.consume(`reveal:${auth.user.id}`, config.revealLimit);
     }
-    return vault.revealSecret(
-      auth.user.id,
-      id,
-      auth.via === 'agent_key' ? { keyId: auth.keyId } : undefined,
-    );
+    try {
+      return await vault.revealSecret(auth.user.id, id, auth.via === 'agent_key' ? { keyId: auth.keyId } : undefined);
+    } catch (error) {
+      if (auth.via === 'agent_key' && error instanceof DomainError && error.code === 'NOT_FOUND') {
+        throw new DomainError('FORBIDDEN');
+      }
+      throw error;
+    }
   });
 
   app.post('/secrets/:id/move', async (request) => {

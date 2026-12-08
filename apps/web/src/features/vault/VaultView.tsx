@@ -1,4 +1,6 @@
-import { useState } from 'react';
+import { BackupPanel } from '../../../../shared/BackupPanel.jsx';
+import { apiRequest } from '../../shared/api/client';
+import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
 import { secretApi } from '../../shared/api/endpoints';
 import type { PublicUser, SecretSummary } from '../../shared/model/types';
@@ -24,6 +26,15 @@ export function VaultView({ user }: { user?: PublicUser } = {}) {
   const reveal = useReveal(vault.projectId);
   const [dialog, setDialog] = useState<Dialog>(null);
   const [domainInput, setDomainInput] = useState('');
+  const [backup, setBackup] = useState<{ id: string; export: boolean; import: boolean } | null>(null);
+  useEffect(() => {
+    const id = vault.projectId;
+    if (!id || id === SHARED_PROJECT_ID) return;
+    let active = true;
+    void apiRequest<{ export: boolean; import: boolean }>('/projects/' + encodeURIComponent(id) + '/backup')
+      .then(rights => { if (active) setBackup({ id, ...rights }); }).catch(() => { if (active) setBackup(null); });
+    return () => { active = false; };
+  }, [vault.projectId]);
   const close = () => setDialog(null);
   const reload = () => {
     close();
@@ -71,6 +82,9 @@ export function VaultView({ user }: { user?: PublicUser } = {}) {
             <Button variant="primary" onClick={() => setDialog({ kind: 'create' })}>New secret</Button>
           ) : null}
         </div>
+        {backup && backup.id === vault.projectId && <BackupPanel key={backup.id}
+          allowExport={backup.export} allowImport={backup.import} onRestore={reload}
+          run={(action, body) => apiRequest('/projects/' + encodeURIComponent(backup.id) + '/backup/' + action, { method: 'POST', body })} />}
         <SecretList
           secrets={vault.secrets} loading={vault.loading} reveal={reveal}
           onEdit={(secret) => setDialog({ kind: 'edit', secret })}
@@ -93,7 +107,7 @@ export function VaultView({ user }: { user?: PublicUser } = {}) {
                 await vault.updateSecret(id, input);
                 reveal.hide(); // the revealed payload is now outdated
               }}
-              onDone={close} onReload={reload}
+              onDone={() => setDialog((active) => active === dialog ? null : active)} onReload={reload}
             />
           </Modal>
         ) : null}
@@ -105,7 +119,7 @@ export function VaultView({ user }: { user?: PublicUser } = {}) {
                 await vault.moveSecret(id, input);
                 reveal.hideIf(id);
               }}
-              onDone={close} onReload={reload}
+              onDone={() => setDialog((active) => active === dialog ? null : active)} onReload={reload}
             />
           </Modal>
         ) : null}

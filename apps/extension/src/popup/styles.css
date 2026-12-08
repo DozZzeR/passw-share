@@ -34,7 +34,7 @@
 }
 
 *, *::before, *::after { box-sizing: border-box; }
-body { margin: 0; width: 340px; font: 13px/1.4 system-ui, -apple-system, 'Segoe UI', sans-serif; color: var(--text); background: var(--bg); }
+body { margin: 0; width: auto; font: 13px/1.4 system-ui, -apple-system, 'Segoe UI', sans-serif; color: var(--text); background: var(--bg); }
 h1, h2, h3, p { margin: 0; }
 :focus-visible { outline: none; box-shadow: var(--focus); }
 

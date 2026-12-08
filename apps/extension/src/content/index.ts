@@ -1,34 +1,109 @@
-import type { ExtRequest, ExtResponse } from '../shared/types.js';
-import { findPasswordInputs } from './form-detector.js';
-import { attachFillOverlay } from './overlay.js';
-import type { FillOverlay, SendMessage } from './overlay.js';
+import type { DomainProbeResult, ExtRequest, ExtResponse } from '../shared/types.js';
+import {
+  findLoginAnchors, findPasswordInputs, findSubmitCredentials,
+} from './form-detector.js';
+import type { LoginAnchor } from './form-detector.js';
+import { createFillPortal } from './overlay.js';
+import type { SendMessage } from './overlay.js';
 
 export interface ContentController {
   scan(): void;
   destroy(): void;
 }
 
+const REPROBE_COOLDOWN_MS = 1_500;
+
 /**
- * Scans the page for password fields and attaches closed-Shadow-DOM triggers (hung on <html>,
- * outside the page layout).
- * Supports Alt+Shift+P hotkey to open the PasswShare dropdown for the focused password field.
- * Performs ZERO network calls and ZERO autofill on page load.
+ * Scans the page for login fields and mounts an unobtrusive green bottom-left corner indicator
+ * strictly inside a `fixed` `closed` Shadow DOM portal ONLY when PasswShare has saved logins
+ * for the current domain. Never mutates form DOM and never autofills on page load.
+ * Also stages non-PasswShare-filled password submissions for the opt-out quiet toolbar badge.
  */
 export function initContentScript(doc: Document, sendMessage: SendMessage): ContentController {
-  const overlays = new Map<HTMLInputElement, FillOverlay>();
+  const seenPasswordInputs = new WeakSet<HTMLInputElement>();
+  const filledPasswords = new WeakMap<HTMLInputElement, string>();
 
-  const scan = () => {
-    for (const [input, overlay] of overlays) {
-      if (!input.isConnected) {
-        overlay.destroy();
-        overlays.delete(input);
-      }
+  let currentAnchors: LoginAnchor[] = [];
+  let probeState: { href: string; hasCandidates: boolean; serverLabel?: string; checkedAt: number } | null = null;
+  let probeInFlight: { href: string; ticket: number } | null = null;
+  let probeTicket = 0;
+  let scheduledScan: ReturnType<typeof setTimeout> | null = null;
+  let destroyed = false;
+
+  const portal = createFillPortal(doc, sendMessage, {
+    onFilledPassword: (input, value) => {
+      filledPasswords.set(input, value);
+    },
+    onEmptyCandidates: () => {
+      const href = doc.location?.href ?? '';
+      probeState = { href, hasCandidates: false, checkedAt: Date.now() };
+      portal.sync([]);
+    },
+  });
+
+  const runProbe = (href: string, force = false) => {
+    if (!force && probeInFlight?.href === href) return;
+    const mine = ++probeTicket;
+    probeInFlight = { href, ticket: mine };
+    void sendMessage<DomainProbeResult>({ type: 'CHECK_DOMAIN_CANDIDATES' }).then(
+      (response) => {
+        if (destroyed || mine !== probeTicket) return;
+        probeInFlight = null;
+        const hasCandidates = response.ok && response.data.hasCandidates;
+        const serverLabel = response.ok ? response.data.serverLabel : undefined;
+        probeState = { href, hasCandidates, ...(serverLabel ? { serverLabel } : {}), checkedAt: Date.now() };
+        if (hasCandidates && currentAnchors.length > 0) {
+          portal.sync(currentAnchors, serverLabel);
+        } else {
+          portal.sync([]);
+        }
+      },
+      () => {
+        if (destroyed || mine !== probeTicket) return;
+        probeInFlight = null;
+        probeState = { href, hasCandidates: false, checkedAt: Date.now() };
+        portal.sync([]);
+      },
+    );
+  };
+
+  const scan = (forceProbe = false) => {
+    if (destroyed) return;
+    for (const pwd of findPasswordInputs(doc)) {
+      seenPasswordInputs.add(pwd);
     }
-    for (const input of findPasswordInputs(doc)) {
-      if (!overlays.has(input)) {
-        overlays.set(input, attachFillOverlay(doc, input, sendMessage));
-      }
+
+    currentAnchors = findLoginAnchors(doc);
+    if (currentAnchors.length === 0) {
+      portal.sync([]);
+      return;
     }
+
+    const href = doc.location?.href ?? '';
+    if (!forceProbe && probeState && probeState.href === href) {
+      if (probeState.hasCandidates) portal.sync(currentAnchors, probeState.serverLabel);
+      else portal.sync([]);
+      return;
+    }
+
+    runProbe(href, forceProbe);
+  };
+
+  const maybeRefreshProbe = (force = false) => {
+    if (destroyed || currentAnchors.length === 0) return;
+    const href = doc.location?.href ?? '';
+    if (!force && probeState && probeState.href === href && Date.now() - probeState.checkedAt < REPROBE_COOLDOWN_MS) {
+      return;
+    }
+    runProbe(href, force);
+  };
+
+  const scheduleScan = () => {
+    if (destroyed || scheduledScan !== null) return;
+    scheduledScan = setTimeout(() => {
+      scheduledScan = null;
+      scan();
+    }, 60);
   };
 
   const onKeyDown = (event: KeyboardEvent) => {
@@ -37,53 +112,79 @@ export function initContentScript(doc: Document, sendMessage: SendMessage): Cont
     // `code`, not `key`: on macOS Alt+Shift+P types "∏".
     if (!(event.altKey && event.shiftKey && (event.code === 'KeyP' || event.key.toLowerCase() === 'p'))) return;
     const active = doc.activeElement;
-    if (active instanceof HTMLInputElement) {
-      const overlay = overlays.get(active);
-      if (overlay) {
-        event.preventDefault();
-        void overlay.open();
-      }
+    if (!(active instanceof HTMLInputElement)) return;
+    currentAnchors = findLoginAnchors(doc);
+    const match = currentAnchors.find(
+      (anchor) => anchor.anchorInput === active || anchor.passwordInput === active,
+    );
+    if (match) {
+      event.preventDefault();
+      void portal.open(match);
     }
   };
 
-  // Login fields often already exist but are hidden (modal, tab, step 2) and get shown by a class or
-  // style change that the MutationObserver below does not watch: attach on first focus instead.
+  const onSubmit = (event: Event) => {
+    const form = event.target;
+    if (!(form instanceof HTMLFormElement)) return;
+    const creds = findSubmitCredentials(form, seenPasswordInputs);
+    if (!creds) return;
+    if (filledPasswords.get(creds.passwordInput) === creds.password) return;
+    void sendMessage({
+      type: 'STAGE_PENDING_SAVE',
+      username: creds.username,
+      password: creds.password,
+    }).catch(() => undefined);
+  };
+
+  const onViewportChange = () => portal.reposition();
+  const onVisibilityChange = () => {
+    if (doc.visibilityState === 'visible') maybeRefreshProbe(true);
+  };
+  const onWindowFocus = () => maybeRefreshProbe(true);
   const onFocusIn = (event: FocusEvent) => {
     const target = event.target;
-    if (target instanceof HTMLInputElement && target.type.toLowerCase() === 'password' && !overlays.has(target)) {
-      scan();
+    if (!(target instanceof HTMLInputElement)) return;
+    // An SPA can focus a newly inserted form before the debounced DOM scan runs.
+    if (!currentAnchors.some((a) => a.anchorInput === target || a.passwordInput === target)) scan();
+    if (currentAnchors.some((a) => a.anchorInput === target || a.passwordInput === target)) {
+      maybeRefreshProbe(false);
     }
   };
 
   doc.addEventListener('keydown', onKeyDown);
+  doc.addEventListener('submit', onSubmit, true);
+  doc.addEventListener('scroll', onViewportChange, true);
+  doc.addEventListener('visibilitychange', onVisibilityChange);
   doc.addEventListener('focusin', onFocusIn, true);
-  // Coalesce bursts of DOM mutations (SPAs re-render a lot) into one scan per frame.
-  let pending: ReturnType<typeof setTimeout> | null = null;
-  const scheduleScan = () => {
-    if (pending !== null) return;
-    pending = setTimeout(() => {
-      pending = null;
-      scan();
-    }, 50);
-  };
+  doc.defaultView?.addEventListener('resize', onViewportChange);
+  doc.defaultView?.addEventListener('focus', onWindowFocus);
+
   const observer = typeof MutationObserver !== 'undefined'
-    ? new MutationObserver(scheduleScan)
+    ? new MutationObserver(() => scheduleScan())
     : null;
   if (observer && doc.body) {
-    observer.observe(doc.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['type'] });
+    observer.observe(doc.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['type', 'autocomplete'] });
   }
   scan();
 
   return {
-    scan,
+    scan: () => scan(false),
     destroy() {
+      destroyed = true;
+      probeTicket += 1;
+      if (scheduledScan !== null) {
+        clearTimeout(scheduledScan);
+        scheduledScan = null;
+      }
       observer?.disconnect();
-      if (pending !== null) clearTimeout(pending);
-      pending = null;
       doc.removeEventListener('keydown', onKeyDown);
+      doc.removeEventListener('submit', onSubmit, true);
+      doc.removeEventListener('scroll', onViewportChange, true);
+      doc.removeEventListener('visibilitychange', onVisibilityChange);
       doc.removeEventListener('focusin', onFocusIn, true);
-      for (const overlay of overlays.values()) overlay.destroy();
-      overlays.clear();
+      doc.defaultView?.removeEventListener('resize', onViewportChange);
+      doc.defaultView?.removeEventListener('focus', onWindowFocus);
+      portal.destroy();
     },
   };
 }

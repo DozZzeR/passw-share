@@ -1,4 +1,5 @@
 export * from './types.js';
+export type { PersonalLayout, PersonalFolder, SavedLayout } from './personal-layout.js';
 export * from './ports.js';
 export * from './access.js';
 export * from './audit.js';

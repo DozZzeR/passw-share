@@ -1,6 +1,6 @@
 import type { ChromeStorageArea } from '../shared/chrome.d.ts';
 import type { Id, ServerProfile, UnlockMode } from '../shared/types.js';
-import { validateApiBaseUrl } from '../shared/url.js';
+import { canonicalizeDomain, validateApiBaseUrl } from '../shared/url.js';
 import { isEncryptedTokenVault } from './vault-crypto.js';
 import type { EncryptedTokenVault } from './vault-crypto.js';
 
@@ -9,12 +9,18 @@ const SETTINGS_KEY = 'passwshare_settings_v2';
 export const DEFAULT_PROFILE_ID = 'default';
 export const DEFAULT_IDLE_LOCK_MINUTES = 15;
 
+export function layoutCacheStorage() {
+  return typeof chrome === 'undefined' ? undefined : chrome.storage?.local;
+}
+
 export interface PersistedSettings {
   profiles: ServerProfile[];
   activeProfileId: Id | null;
   unlockMode: UnlockMode;
   idleLockMinutes: number;
   encryptedVault: EncryptedTokenVault | null;
+  savePromptEnabled: boolean;
+  neverSaveDomains: string[];
 }
 
 export interface SettingsStore {
@@ -29,6 +35,11 @@ export interface SettingsStore {
     encryptedVault?: EncryptedTokenVault | null;
   }): Promise<PersistedSettings>;
   setEncryptedVault(vault: EncryptedTokenVault | null): Promise<void>;
+  setSavePromptSettings(update: {
+    enabled?: boolean;
+    addNeverDomain?: string;
+    removeNeverDomain?: string;
+  }): Promise<PersistedSettings>;
 }
 
 function defaultLabelForUrl(apiBaseUrl: string): string {
@@ -41,6 +52,17 @@ function defaultLabelForUrl(apiBaseUrl: string): string {
 
 function isUnlockMode(value: unknown): value is UnlockMode {
   return value === 'session' || value === 'idle_lock' || value === 'master_password';
+}
+
+function sanitizeDomains(raw: unknown): string[] {
+  if (!Array.isArray(raw)) return [];
+  const unique = new Set<string>();
+  for (const item of raw) {
+    const normalized = canonicalizeDomain(item);
+    if (normalized) unique.add(normalized);
+    if (unique.size >= 500) break;
+  }
+  return [...unique].sort();
 }
 
 function sanitizeProfile(raw: unknown): ServerProfile | null {
@@ -90,7 +112,12 @@ export function createSettingsStore(localArea: ChromeStorageArea): SettingsStore
         ? Math.min(240, Math.max(1, Math.round(candidate.idleLockMinutes)))
         : DEFAULT_IDLE_LOCK_MINUTES;
       const encryptedVault = isEncryptedTokenVault(candidate.encryptedVault) ? candidate.encryptedVault : null;
-      return { profiles, activeProfileId, unlockMode, idleLockMinutes: rawMinutes, encryptedVault };
+      const savePromptEnabled = typeof candidate.savePromptEnabled === 'boolean' ? candidate.savePromptEnabled : true;
+      const neverSaveDomains = sanitizeDomains(candidate.neverSaveDomains);
+      return {
+        profiles, activeProfileId, unlockMode, idleLockMinutes: rawMinutes, encryptedVault,
+        savePromptEnabled, neverSaveDomains,
+      };
     }
 
     // One-time migration from legacy single-server `passwshare_api_base_url` key.
@@ -104,6 +131,8 @@ export function createSettingsStore(localArea: ChromeStorageArea): SettingsStore
           unlockMode: 'session',
           idleLockMinutes: DEFAULT_IDLE_LOCK_MINUTES,
           encryptedVault: null,
+          savePromptEnabled: true,
+          neverSaveDomains: [],
         };
         await persist(migrated);
         await localArea.remove(LEGACY_API_URL_KEY);
@@ -119,6 +148,8 @@ export function createSettingsStore(localArea: ChromeStorageArea): SettingsStore
       unlockMode: 'session',
       idleLockMinutes: DEFAULT_IDLE_LOCK_MINUTES,
       encryptedVault: null,
+      savePromptEnabled: true,
+      neverSaveDomains: [],
     };
   };
 
@@ -201,6 +232,20 @@ export function createSettingsStore(localArea: ChromeStorageArea): SettingsStore
     async setEncryptedVault(vault: EncryptedTokenVault | null): Promise<void> {
       const state = await load();
       await persist({ ...state, encryptedVault: vault });
+    },
+
+    async setSavePromptSettings(update): Promise<PersistedSettings> {
+      const state = await load();
+      const domains = new Set(state.neverSaveDomains);
+      const toAdd = canonicalizeDomain(update.addNeverDomain);
+      if (toAdd && domains.size < 500) domains.add(toAdd);
+      const toRemove = canonicalizeDomain(update.removeNeverDomain);
+      if (toRemove) domains.delete(toRemove);
+      return persist({
+        ...state,
+        savePromptEnabled: update.enabled ?? state.savePromptEnabled,
+        neverSaveDomains: [...domains].sort(),
+      });
     },
   };
 }

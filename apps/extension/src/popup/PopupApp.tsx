@@ -20,6 +20,8 @@ const emptyStatus: SessionStatus = {
   idleLockMinutes: 15,
   locked: false,
   hasEncryptedVault: false,
+  savePromptEnabled: true,
+  neverSaveDomains: [],
 };
 
 function normalizeStatus(raw: Partial<SessionStatus>): SessionStatus {
@@ -38,6 +40,8 @@ function normalizeStatus(raw: Partial<SessionStatus>): SessionStatus {
     idleLockMinutes: raw.idleLockMinutes ?? 15,
     locked: raw.locked ?? false,
     hasEncryptedVault: raw.hasEncryptedVault ?? false,
+    savePromptEnabled: raw.savePromptEnabled ?? true,
+    neverSaveDomains: Array.isArray(raw.neverSaveDomains) ? raw.neverSaveDomains : [],
   };
 }
 
@@ -56,23 +60,41 @@ export function PopupApp({ transport }: PopupAppProps = {}) {
     setStatus(normalizeStatus(next));
   }, [client]);
 
+  const handleUnauthorized = useCallback(() => {
+    setStatus((prev) => ({ ...prev, user: null }));
+    void refreshStatus().catch(() => undefined);
+  }, [refreshStatus]);
+
   useEffect(() => {
-    let mounted = true;
-    Promise.all([client.send<Partial<SessionStatus>>({ type: 'GET_STATUS' }), client.getActiveTab()]).then(
-      ([nextStatus, tab]) => {
-        if (!mounted) return;
-        setStatus(normalizeStatus(nextStatus));
-        setActiveTab(tab);
-        setLoading(false);
-      },
-      (caught: unknown) => {
-        if (!mounted) return;
-        setError(formatPopupError(caught));
-        setLoading(false);
-      },
-    );
+    let revision = 0;
+    const sync = () => {
+      const ticket = ++revision;
+      void Promise.all([client.send<Partial<SessionStatus>>({ type: 'GET_STATUS' }), client.getActiveTab()]).then(
+        ([nextStatus, tab]) => {
+          if (ticket !== revision) return;
+          setStatus(normalizeStatus(nextStatus));
+          setActiveTab(tab);
+          setLoading(false);
+        },
+        (caught: unknown) => {
+          if (ticket !== revision) return;
+          setError(formatPopupError(caught));
+          setLoading(false);
+        },
+      );
+    };
+    sync();
+    const onStorageChange = (changes: Record<string, unknown>, area: string) => {
+      if ((area === 'session' && 'passwshare_sessions_v2' in changes) ||
+          (area === 'local' && 'passwshare_settings_v2' in changes)) sync();
+    };
+    const storageEvents = typeof chrome === 'undefined' ? undefined : chrome.storage?.onChanged;
+    storageEvents?.addListener(onStorageChange);
+    window.addEventListener('focus', sync);
     return () => {
-      mounted = false;
+      revision += 1;
+      storageEvents?.removeListener(onStorageChange);
+      window.removeEventListener('focus', sync);
     };
   }, [client]);
 
@@ -135,9 +157,21 @@ export function PopupApp({ transport }: PopupAppProps = {}) {
     void refreshStatus().catch(() => undefined);
   };
 
-  if (loading) return <main className="pws-popup"><p role="status">Loading…</p></main>;
-
   const activeProfile = status.profiles.find((p) => p.id === status.activeProfileId) ?? null;
+  const profileId = status.locked ? undefined : activeProfile?.id;
+  const profileBase = activeProfile?.apiBaseUrl;
+  const [webLink, setWebLink] = useState<{ profileId: Id; base: string; url: string } | null>(null);
+  useEffect(() => {
+    let current = true;
+    if (profileId && profileBase) {
+      void client.send<string | null>({ type: 'GET_WEB_APP_URL', profileId }).then((url) => {
+        if (current) setWebLink(url ? { profileId, base: profileBase, url } : null);
+      }).catch(() => { if (current) setWebLink(null); });
+    }
+    return () => { current = false; };
+  }, [client, profileId, profileBase]);
+
+  if (loading) return <main className="pws-popup"><p role="status">Loading…</p></main>;
 
   return (
     <main className="pws-popup">
@@ -173,6 +207,9 @@ export function PopupApp({ transport }: PopupAppProps = {}) {
                 </option>
               ))}
             </select>
+            {webLink && webLink.profileId === profileId && webLink.base === profileBase && (
+              <a href={webLink.url} target="_blank" rel="noopener noreferrer">{webLink.url}</a>
+            )}
             <button
               type="button"
               className="pws-btn"
@@ -224,6 +261,8 @@ export function PopupApp({ transport }: PopupAppProps = {}) {
           transport={client}
           currentMode={status.unlockMode}
           currentIdleMinutes={status.idleLockMinutes}
+          savePromptEnabled={status.savePromptEnabled ?? true}
+          neverSaveDomains={status.neverSaveDomains ?? []}
           onUpdated={(next) => setStatus(normalizeStatus(next))}
           onClose={() => setShowSecurity(false)}
         />
@@ -237,12 +276,14 @@ export function PopupApp({ transport }: PopupAppProps = {}) {
         />
       ) : status.user ? (
         <VaultPopup
-          key={`${status.activeProfileId ?? 'default'}:${status.user.id}`}
+          key={JSON.stringify([status.apiBaseUrl, status.activeProfileId, status.user.id])}
+          server={status.apiBaseUrl ?? ''}
+          userId={status.user.id}
           transport={client}
           {...(status.activeProfileId ? { profileId: status.activeProfileId } : {})}
           activeTab={activeTab}
-          onUnauthorized={() => {
-            setStatus((prev) => ({ ...prev, user: null }));
+          onUnauthorized={handleUnauthorized}
+          onSettingsChanged={() => {
             void refreshStatus().catch(() => undefined);
           }}
         />

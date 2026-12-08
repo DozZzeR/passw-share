@@ -4,6 +4,7 @@
 
 1. Copy `docker/.env.example` to `docker/.env` (never commit `docker/.env`, `chmod 600 docker/.env`).
 2. Generate strong secrets (`openssl rand -hex 32`) for `POSTGRES_PASSWORD` (hex avoids URI-reserved characters) and `KEK_V1`.
+   Set `API_DB_PASSWORD` to a separate value from `openssl rand -hex 32`. This is also required when upgrading an existing volume. Run the normal Compose deployment below with the existing owner credentials. Its one-shot `migrate` service applies pending migrations and grants table-specific access to `passwshare_runtime` before the API starts. Keep the owner credentials for backups and the migration job. The runtime API and DEK rewrap CLI use the restricted role. Run future schema changes through the migration service.
 3. Set `PASSWSHARE_SITE_ADDRESS=vault.yourdomain.com`, `ALLOWED_ORIGINS=https://vault.yourdomain.com`, `SECURE_COOKIES=true`.
 4. For the first boot on an empty database, set a unique `BOOTSTRAP_ADMIN_EMAIL`, `BOOTSTRAP_ADMIN_NAME`, and a unique 12+ character `BOOTSTRAP_ADMIN_PASSWORD` in `docker/.env`.
 5. Start the stack:
@@ -20,16 +21,29 @@ Open `http://localhost:8080`.
 
 ---
 
+## Portable vault backups
+
+Open **Encrypted backup** in Personal in the extension or the web vault. Enter your current account password and a separate backup passphrase of at least 12 characters. The account password only authorizes the operation on the server. The browser encrypts the file with the passphrase (AES-256-GCM, key from PBKDF2-SHA256 with 600,000 iterations), and the passphrase is never sent to the server. Store the passphrase apart from the file. Files made before this change were encrypted with the account password of that time: enter that password as the backup passphrase to open them. To transfer accounts or servers, sign into the destination, select its Personal vault and restore the file. The source account email is not required.
+
+Restore never overwrites or deletes anything. It adds the entries that are missing and skips the ones already present: entries whose original ID is still in the vault (restoring into the vault the file came from), and entries a previous restore of the same file created, even if they were moved since. The result reports how many entries were added and skipped. Personal folders are matched to the folder they came from or to the one an earlier restore created; restored entries that are already filed elsewhere stay where they are. Folders that would exceed the limit of 100 are left out and reported. Categories are matched by slug.
+
+A project can be exported and restored from the web vault only by a current project administrator who created the project, or one delegated in `PROJECT_BACKUP_ADMINS` (export) or `PROJECT_RESTORE_ADMINS` (restore) as comma-separated `projectId:userId` pairs; recreate the API container after changing them. Creating a project grants nothing after its creator stops being its project administrator, for example after a transfer. A new owner after a transfer needs a delegation entry. Server admin roles grant nothing here. Existing shares and memberships belong to the target server. The limit per file is 5,000 entries and 15 MiB of unencrypted JSON.
+
+On a trusted Compose host, use the operator console for a full PostgreSQL backup or an isolated recovery drill:
+
+```sh
+python3 docker/server-backup.py backup /secure/backups
+python3 docker/server-backup.py restore /secure/backups/passwshare-example.dump
+```
+
+The console requires local Compose access and prompts for an application account. Superadmins may run both operations. Delegate them independently to active server admins using comma-separated user IDs in `SERVER_BACKUP_ADMINS` and `SERVER_RESTORE_ADMINS`. The console authenticates against the running API. Operators with host-level Docker access already control the database and can use the offline recovery procedure below. Restore trusted server dumps only. Restore creates a new database and prints its name. Verify it with the matching KEKs, rerun runtime-role provisioning for that database, and invalidate recovered sessions and agent keys before promoting it. PostgreSQL dumps also contain account and session metadata and require protected backup storage.
+
 ## 2. Backup Strategy (Strict Separation of DB and KEK)
 
 **Rule:** Never store PostgreSQL dumps and Master KEKs in the same backup bucket or location.
 - **Database backup (atomic dump, automated daily):**
   ```bash
-  DUMP="passwshare-$(date +%F).dump"
-  docker compose -f docker/docker-compose.yml --env-file docker/.env exec -T postgres \
-    sh -c 'pg_dump -U "$POSTGRES_USER" -Fc "$POSTGRES_DB"' > "${DUMP}.tmp" \
-    && mv "${DUMP}.tmp" "${DUMP}" \
-    || rm -f "${DUMP}.tmp"
+  sh docker/backup.sh /path/to/database-backups
   ```
 - **KEK backup (offline / KMS / hardware vault):**
   Store every `KEK_V<n>` (both active and historical versions needed for retained DB dumps) in an offline encrypted vault or secret manager separate from the DB host and backup storage.
@@ -74,7 +88,7 @@ API instances load `KEK_V*` at startup. Caddy discovers every `api` replica thro
    docker compose -f docker/docker-compose.yml --env-file docker/.env exec -T api \
      node apps/api/dist/cli/rewrap-all-deks.js --actor-email admin@example.com
    ```
-   - The CLI runs **without** schema migrations by default (pass `--migrate` only if explicitly desired).
+   - Run schema upgrades with the Compose migration service. The restricted runtime role can rewrap DEKs after migrations have completed.
    - Inspect the JSON output:
      - `failureCount` MUST be `0`. (If partial failures occurred, fix the cause and re-run with both `KEK_V1` and `KEK_V2`; already-rotated secrets are cleanly skipped.)
      - `referencedKekVersions` MUST NOT contain `1` (`[2]` on a populated DB, or `[]` on an empty DB).

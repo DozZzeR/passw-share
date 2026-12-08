@@ -5,13 +5,6 @@ import { DEFAULT_PROFILE_ID } from './settings-store.js';
 const LEGACY_SESSION_KEY = 'passwshare_session';
 const SESSIONS_KEY = 'passwshare_sessions_v2';
 const LAST_ACTIVITY_KEY = 'passwshare_last_activity_at';
-const VAULT_KEY_KEY = 'passwshare_vault_key';
-
-/** Raw AES key of the master-password vault, kept in RAM-only session storage so an idle SW restart does not lock. */
-export interface StoredVaultKey {
-  keyB64: string;
-  saltB64: string;
-}
 
 export interface StoredSession {
   profileId: Id;
@@ -30,8 +23,6 @@ export interface SessionStore {
   clearAll(): Promise<void>;
   getLastActivityAt(): Promise<number | null>;
   setLastActivityAt(timestampMs: number): Promise<void>;
-  getVaultKey(): Promise<StoredVaultKey | null>;
-  setVaultKey(key: StoredVaultKey | null): Promise<void>;
 }
 
 function isStoredSession(value: unknown, fallbackProfileId?: Id): value is StoredSession {
@@ -99,7 +90,7 @@ export function createSessionStore(sessionArea: ChromeStorageArea): SessionStore
     },
 
     async clearAll(): Promise<void> {
-      await sessionArea.remove([SESSIONS_KEY, LEGACY_SESSION_KEY, LAST_ACTIVITY_KEY, VAULT_KEY_KEY]);
+      await sessionArea.remove([SESSIONS_KEY, LEGACY_SESSION_KEY, LAST_ACTIVITY_KEY]);
     },
 
     async getLastActivityAt(): Promise<number | null> {
@@ -110,19 +101,6 @@ export function createSessionStore(sessionArea: ChromeStorageArea): SessionStore
 
     async setLastActivityAt(timestampMs: number): Promise<void> {
       await sessionArea.set({ [LAST_ACTIVITY_KEY]: timestampMs });
-    },
-  
-    async getVaultKey(): Promise<StoredVaultKey | null> {
-      const stored = await sessionArea.get(VAULT_KEY_KEY);
-      const raw = stored[VAULT_KEY_KEY] as Partial<StoredVaultKey> | undefined;
-      return raw && typeof raw.keyB64 === 'string' && typeof raw.saltB64 === 'string'
-        ? { keyB64: raw.keyB64, saltB64: raw.saltB64 }
-        : null;
-    },
-
-    async setVaultKey(key: StoredVaultKey | null): Promise<void> {
-      if (key) await sessionArea.set({ [VAULT_KEY_KEY]: key });
-      else await sessionArea.remove(VAULT_KEY_KEY);
     },
   };
 }

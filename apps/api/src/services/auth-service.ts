@@ -8,7 +8,7 @@ import type {
   ClientType, ConnectCodeRecord, ConnectCodeStore, CredentialKind, InviteRecord, InviteStore, IssuedTokens,
   SessionInfo, SessionStore,
 } from './auth-stores.js';
-import type { RateLimiter } from './rate-limiter.js';
+import type { RequestLimiter } from './rate-limiter.js';
 
 export interface PublicUser {
   id: Id;
@@ -39,19 +39,19 @@ export class AuthService {
   readonly #invites: InviteStore;
   readonly #connectCodes: ConnectCodeStore;
   readonly #isAgentUser: (userId: Id) => Promise<boolean>;
-  readonly #onUserDisabled: (userId: Id) => Promise<void>;
+  readonly #onUserDisabled: (userId: Id, beforeEpoch: number) => Promise<void>;
 
   constructor(
     private readonly vault: VaultService,
     private readonly sessions: SessionStore,
-    private readonly limiter: RateLimiter,
+    private readonly limiter: RequestLimiter,
     private readonly config: ApiConfig,
     private readonly now: () => number = Date.now,
     invites?: InviteStore,
     connectCodes?: ConnectCodeStore,
     hooks?: {
       isAgentUser?: (userId: Id) => Promise<boolean>;
-      onUserDisabled?: (userId: Id) => Promise<void>;
+      onUserDisabled?: (userId: Id, beforeEpoch: number) => Promise<void>;
     },
   ) {
     this.#invites = invites ?? new InMemoryInviteStore();
@@ -238,9 +238,10 @@ export class AuthService {
     // Authorize and atomically advance persistent revocationEpoch BEFORE triggering any revocations.
     const updated = await this.vault.setUserStatus(actorId, userId, status);
     if (updated.status !== 'active') {
-      await this.#onUserDisabled(userId);
-      await this.#connectCodes.revokeUser(userId);
-      await this.sessions.revokeUser(userId);
+      const epoch = updated.revocationEpoch!;
+      await this.#onUserDisabled(userId, epoch);
+      await this.#connectCodes.revokeUser(userId, epoch);
+      await this.sessions.revokeUser(userId, epoch);
     }
     return toPublicUser(updated);
   }
@@ -252,9 +253,10 @@ export class AuthService {
   /** Destroys the personal vault and memberships, then cuts every credential the user still holds. */
   async deleteUser(actorId: Id, userId: Id): Promise<void> {
     await this.vault.deleteUser(actorId, userId);
-    await this.#onUserDisabled(userId);
-    await this.#connectCodes.revokeUser(userId);
-    await this.sessions.revokeUser(userId);
+    const epoch = (await this.vault.getUser(userId))?.revocationEpoch ?? 2147483647;
+    await this.#onUserDisabled(userId, epoch);
+    await this.#connectCodes.revokeUser(userId, epoch);
+    await this.sessions.revokeUser(userId, epoch);
   }
 }
 

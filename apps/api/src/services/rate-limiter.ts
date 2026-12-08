@@ -7,6 +7,10 @@ export class RateLimitedError extends Error {
   }
 }
 
+export interface RequestLimiter {
+  consume(key: string, limit: RateLimit): void | Promise<void>;
+}
+
 export interface RateLimitWindow {
   count: number;
   resetAt: number;

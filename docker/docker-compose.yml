@@ -16,14 +16,38 @@ services:
       timeout: 5s
       retries: 10
 
+  migrate:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile.api
+    command: ["node", "apps/api/dist/cli/prepare-database.js"]
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    healthcheck:
+      disable: true
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PGHOST: postgres
+      PGDATABASE: ${POSTGRES_DB:-passwshare}
+      PGUSER: ${POSTGRES_USER:-passwshare}
+      PGPASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+      API_DB_PASSWORD: ${API_DB_PASSWORD:?Set a separate hex password for the API role}
+    networks:
+      - backend
+
   api:
     build:
       context: ..
       dockerfile: docker/Dockerfile.api
     restart: unless-stopped
     depends_on:
-      postgres:
-        condition: service_healthy
+      migrate:
+        condition: service_completed_successfully
     read_only: true
     tmpfs:
       - /tmp
@@ -32,11 +56,16 @@ services:
     environment:
       HOST: "0.0.0.0"
       PORT: "3000"
-      DATABASE_URL: postgresql://${POSTGRES_USER:-passwshare}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-passwshare}
-      RUN_MIGRATIONS: ${RUN_MIGRATIONS:-true}
+      DATABASE_URL: postgresql://passwshare_runtime:${API_DB_PASSWORD:?Set API_DB_PASSWORD}@postgres:5432/${POSTGRES_DB:-passwshare}
+      RUN_MIGRATIONS: "false"
       # Only Caddy shares the proxy network with api; 1 hop trusts Caddy's forwarded client IP.
       TRUST_PROXY: ${TRUST_PROXY:-1}
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:?Set ALLOWED_ORIGINS in docker/.env}
+      PROJECT_BACKUP_ADMINS: ${PROJECT_BACKUP_ADMINS:-}
+      PROJECT_RESTORE_ADMINS: ${PROJECT_RESTORE_ADMINS:-}
+      SERVER_BACKUP_ADMINS: ${SERVER_BACKUP_ADMINS:-}
+      SERVER_RESTORE_ADMINS: ${SERVER_RESTORE_ADMINS:-}
+      WEB_APP_URL: ${WEB_APP_URL:-}
       SECURE_COOKIES: ${SECURE_COOKIES:-true}
       NEW_USERS_CAN_CREATE_PROJECTS: ${NEW_USERS_CAN_CREATE_PROJECTS:-false}
       KEK_ACTIVE_VERSION: ${KEK_ACTIVE_VERSION:-1}

@@ -1,4 +1,6 @@
-import { isPrivateProject, VaultService } from '@passw-share/core';
+import { createBackupService } from './services/backup-service.js';
+import { backupRoutes } from './routes/backups.js';
+import { VaultService } from '@passw-share/core';
 import type { VaultCrypto, VaultStore } from '@passw-share/core';
 import Fastify from 'fastify';
 import type { FastifyInstance, FastifyServerOptions } from 'fastify';
@@ -15,20 +17,27 @@ import { groupRoutes } from './routes/groups.js';
 import { projectRoutes } from './routes/projects.js';
 import { secretRoutes } from './routes/secrets.js';
 import { userRoutes } from './routes/users.js';
+import { personalLayoutRoutes } from './routes/personal-layout.js';
+import { MemoryLayoutStore } from './services/personal-layout.js';
+import type { LayoutStore } from './services/personal-layout.js';
 import { workspaceRoutes } from './routes/workspaces.js';
 import { AgentService } from './services/agent-service.js';
+import { InMemoryAgentStore } from './services/agent-stores.js';
 import type { AgentStore } from './services/agent-stores.js';
 import { AuditService } from './services/audit-service.js';
 import type { AuditReader } from './services/audit-service.js';
 import { AuthService } from './services/auth-service.js';
 import type { ConnectCodeStore, InviteStore, SessionStore } from './services/auth-stores.js';
+import type { RequestLimiter } from './services/rate-limiter.js';
 import { RateLimiter } from './services/rate-limiter.js';
 import type { RateLimitStore } from './services/rate-limiter.js';
 import { SessionService } from './services/session-service.js';
 
 export interface AppDeps {
+  layouts?: LayoutStore;
   store: VaultStore & AuditReader;
   crypto: VaultCrypto;
+  limiter?: RequestLimiter;
   sessions?: SessionStore;
   invites?: InviteStore;
   connectCodes?: ConnectCodeStore;
@@ -49,7 +58,7 @@ export interface Services {
   auth: AuthService;
   agents: AgentService;
   audit: AuditService;
-  limiter: RateLimiter;
+  limiter: RequestLimiter;
 }
 
 export type { ApiConfig } from './config.js';
@@ -63,16 +72,13 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   const config = resolveConfig(deps.config);
   const now = deps.now ?? Date.now;
   const vault = new VaultService(deps.store, deps.crypto);
-  const limiter = new RateLimiter(deps.rateLimits, now);
+  const limiter = deps.limiter ?? new RateLimiter(deps.rateLimits, now);
   const sessions = deps.sessions ?? new SessionService(config, now);
-  const agents = new AgentService(vault, now, deps.agents, async (projectId) => {
-    const snapshot = await deps.store.read({ projects: [projectId] });
-    const project = snapshot.projects.get(projectId);
-    return project !== undefined && isPrivateProject(snapshot, project);
-  });
+  const agentStore = deps.agents ?? new InMemoryAgentStore((event) => deps.store.commit({ audit: [event] }));
+  const agents = new AgentService(vault, now, agentStore);
   const auth = new AuthService(vault, sessions, limiter, config, now, deps.invites, deps.connectCodes, {
     isAgentUser: (userId) => agents.isAgentUser(userId),
-    onUserDisabled: (userId) => agents.revokeAllKeysForUser(userId),
+    onUserDisabled: (userId, epoch) => agents.revokeAllKeysForUser(userId, epoch),
   });
   const services: Services = {
     config, vault, limiter, auth, agents,
@@ -92,6 +98,10 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     return payload;
   });
 
+  app.get('/server-info', async () => ({
+    webAppUrl: config.webAppUrl ?? (config.allowedOrigins.length === 1 ? config.allowedOrigins[0] : null),
+  }));
+
   app.get('/health', async (_request, reply) => {
     try {
       await deps.healthCheck?.();
@@ -104,6 +114,9 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   authRoutes(app, services);
   agentRoutes(app, services);
   userRoutes(app, services);
+  const layouts = deps.layouts ?? new MemoryLayoutStore();
+  personalLayoutRoutes(app, layouts);
+  backupRoutes(app, createBackupService(deps.store, deps.crypto, services, layouts));
   workspaceRoutes(app, services);
   projectRoutes(app, services);
   groupRoutes(app, services);

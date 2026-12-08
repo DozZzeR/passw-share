@@ -1,11 +1,14 @@
 // @vitest-environment node
 import { describe, expect, it, vi } from 'vitest';
+import { clipboardDigest } from '../src/shared/clipboard-digest.js';
 import { BackgroundApiClient } from '../src/background/api-client.js';
 import { CLIPBOARD_ALARM_NAME, createClipboardManager } from '../src/background/clipboard-manager.js';
+import { createPendingSaveStore, PENDING_SAVE_ALARM_NAME } from '../src/background/pending-save-store.js';
 import { createMessageRouter } from '../src/background/router.js';
 import { createSessionStore } from '../src/background/session-store.js';
 import { createSettingsStore, DEFAULT_PROFILE_ID } from '../src/background/settings-store.js';
 import { createVaultLockManager, IDLE_LOCK_ALARM_NAME } from '../src/background/vault-lock.js';
+import { clearClipboardIfMatching } from '../src/offscreen/clipboard.js';
 import type { ChromeStorageArea } from '../src/shared/chrome.d.ts';
 import type { PublicUser } from '../src/shared/types.js';
 import { originPermissionPattern, parseConnectString, validateApiBaseUrl } from '../src/shared/url.js';
@@ -71,6 +74,44 @@ describe('Background Service Worker isolation, refresh mutex & domain binding', 
     expect(await createSessionStore(session).getAll()).toEqual({});
   });
 
+  it('preserves the session on transient refresh failures and clears it on definitive 401/403', async () => {
+    const sessions = createSessionStore(memoryStorage());
+    const client = new BackgroundApiClient(createSettingsStore(memoryStorage()), sessions);
+    let refreshMode: '503' | '429' | 'network' | '401' = '503';
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (String(url).endsWith('/auth/login')) return jsonResponse({
+        user: sampleUser, accessToken: 'test-access', refreshToken: 'test-refresh',
+      });
+      if (String(url).endsWith('/auth/refresh')) {
+        if (refreshMode === 'network') throw new TypeError('connection reset');
+        if (refreshMode === '429') {
+          return new Response(JSON.stringify({ error: 'RATE_LIMITED' }), {
+            status: 429, headers: { 'Content-Type': 'application/json', 'Retry-After': '12' },
+          });
+        }
+        return jsonResponse({}, refreshMode === '503' ? 503 : 401);
+      }
+      return jsonResponse({}, 401);
+    }));
+    await client.login('user@example.test', 'test-password', { url: 'https://vault.example.test/api' });
+
+    await expect(client.listProjects()).rejects.toMatchObject({ status: 503 });
+    expect(await sessions.get(DEFAULT_PROFILE_ID)).toMatchObject({ refreshToken: 'test-refresh' });
+
+    refreshMode = '429';
+    await expect(client.listProjects()).rejects.toMatchObject({ code: 'RATE_LIMITED', status: 429, retryAfterSeconds: 12 });
+    expect(await sessions.get(DEFAULT_PROFILE_ID)).toMatchObject({ refreshToken: 'test-refresh' });
+
+    // Lost response after server-side refresh: session is kept until retry receives definitive 401.
+    refreshMode = 'network';
+    await expect(client.listProjects()).rejects.toMatchObject({ code: 'NETWORK_ERROR' });
+    expect(await sessions.get(DEFAULT_PROFILE_ID)).toMatchObject({ refreshToken: 'test-refresh' });
+
+    refreshMode = '401';
+    await expect(client.listProjects()).rejects.toMatchObject({ code: 'AUTHENTICATION_FAILED', status: 401 });
+    expect(await sessions.get(DEFAULT_PROFILE_ID)).toBeNull();
+  });
+
   it('uses a single-flight refresh mutex and reuses already-rotated tokens on late 401s', async () => {
     const local = memoryStorage();
     const session = memoryStorage();
@@ -124,7 +165,7 @@ describe('Background Service Worker isolation, refresh mutex & domain binding', 
     await client.setApiBaseUrl('https://vault.example.test/api');
     await client.login('alice@example.test', 'pw');
 
-    await expect(client.listProjects()).rejects.toMatchObject({ code: 'AUTHENTICATION_FAILED' });
+    await expect(client.listProjects()).rejects.toMatchObject({ status: 503 });
     expect(JSON.stringify(session.dump())).toContain('rt-1');
 
     refreshStatus = 401;
@@ -136,7 +177,7 @@ describe('Background Service Worker isolation, refresh mutex & domain binding', 
     const local = memoryStorage();
     const session = memoryStorage();
     const client = new BackgroundApiClient(createSettingsStore(local), createSessionStore(session));
-    const clipboard = createClipboardManager({
+    const clipboard = createClipboardManager(memoryStorage(), {
       runtime: { id: RUNTIME_ID, sendMessage: vi.fn(), onMessage: { addListener: vi.fn() }, getURL: (p) => p },
     });
     const router = createMessageRouter(RUNTIME_ID, client, clipboard);
@@ -213,34 +254,96 @@ describe('Background Service Worker isolation, refresh mutex & domain binding', 
     const closeDoc = vi.fn(async () => undefined);
     const sendMsg = vi.fn<(message: unknown) => void>();
 
-    const manager = createClipboardManager({
+    const clipboardSession = memoryStorage();
+    let clearSucceeded = false;
+    const newManager = () => createClipboardManager(clipboardSession, {
       alarms: { clear: clearAlarm, create: createAlarm, onAlarm: { addListener: vi.fn() } },
       offscreen: { hasDocument: async () => false, createDocument: createDoc, closeDocument: closeDoc },
       runtime: {
         id: RUNTIME_ID,
         sendMessage: async <TRes,>(message: unknown) => {
           sendMsg(message);
-          return { ok: true } as TRes;
+          return { ok: clearSucceeded } as TRes;
         },
         onMessage: { addListener: vi.fn() },
         getURL: (p) => `chrome-extension://id/${p}`,
       },
     });
 
+    const manager = newManager();
     await manager.schedule('pw-1', 45_000);
-    await manager.schedule('pw-2', 45_000);
-    expect(clearAlarm).toHaveBeenCalledTimes(2);
+    await manager.schedule('pw-2', 0);
+    expect(JSON.stringify(clipboardSession.dump())).not.toContain('pw-2');
     expect(createAlarm).toHaveBeenCalledTimes(2);
 
     await manager.handleAlarm(CLIPBOARD_ALARM_NAME);
     expect(createDoc).toHaveBeenCalledTimes(1);
-    expect(sendMsg).toHaveBeenCalledWith({ type: 'OFFSCREEN_CLEAR_CLIPBOARD', expectedValue: 'pw-2' });
+    const firstMsg = sendMsg.mock.calls[0]?.[0] as { type: string; digest: string; salt: string };
+    expect(firstMsg.type).toBe('OFFSCREEN_CLEAR_CLIPBOARD');
+    expect(firstMsg.salt).toMatch(/^[0-9a-f]{32}$/);
+    expect(firstMsg.digest).toBe(await clipboardDigest('pw-2', firstMsg.salt));
     expect(closeDoc).toHaveBeenCalledTimes(1);
+    expect(createAlarm).toHaveBeenCalledTimes(3);
+    expect(Object.keys(clipboardSession.dump())).toHaveLength(1);
+
+    // Service worker restart still completes pending clear on alarm once offscreen succeeds.
+    clearSucceeded = true;
+    const pendingJob = Object.values(clipboardSession.dump())[0] as { salt: string; digest: string; dueAt: number; attempts: number };
+    await clipboardSession.set({ passwshare_clipboard_job: { ...pendingJob, dueAt: Date.now() - 1 } });
+    await newManager().handleAlarm(CLIPBOARD_ALARM_NAME);
+    expect(clipboardSession.dump()).toEqual({});
+
+    // Bounded retries: after 3 failed attempts, stop retrying and drop the job.
+    clearSucceeded = false;
+    await manager.schedule('pw-fail', 0);
+    for (let i = 0; i < 3; i += 1) {
+      await manager.flushNow();
+    }
+    expect(clipboardSession.dump()).toEqual({});
 
     // Flushing immediately (e.g. on LOGOUT) clears clipboard instead of leaving secret behind.
+    clearSucceeded = true;
     await manager.schedule('pw-3', 45_000);
     await manager.flushNow();
-    expect(sendMsg).toHaveBeenLastCalledWith({ type: 'OFFSCREEN_CLEAR_CLIPBOARD', expectedValue: 'pw-3' });
+    const lastMsg = sendMsg.mock.calls.at(-1)?.[0] as { type: string; digest: string; salt: string };
+    expect(lastMsg.type).toBe('OFFSCREEN_CLEAR_CLIPBOARD');
+    expect(lastMsg.digest).toBe(await clipboardDigest('pw-3', lastMsg.salt));
+  });
+
+  it('offscreen clearClipboardIfMatching checks digest, preserves modified clipboard, and reports permission failure', async () => {
+    const salt = '0123456789abcdef0123456789abcdef';
+    const expected = await clipboardDigest('copied-secret', salt);
+
+    // 1. Matching content -> clears clipboard and returns true.
+    let clip = 'copied-secret';
+    const writeText = vi.fn(async (value: string) => { clip = value; });
+    const navMatching = { clipboard: { readText: async () => clip, writeText } } as unknown as Navigator;
+    const dummyDoc = {
+      createElement: () => ({ style: {}, focus() {}, remove() {}, value: '' }),
+      body: { appendChild() {} },
+      execCommand: () => false,
+      addEventListener() {},
+      removeEventListener() {},
+    } as unknown as Document;
+    expect(await clearClipboardIfMatching(expected, salt, dummyDoc, navMatching)).toBe(true);
+    expect(clip).toBe('');
+    expect(writeText).toHaveBeenCalledWith('');
+
+    // 2. User copied something else -> leaves clipboard untouched and returns true.
+    clip = 'user-own-text';
+    writeText.mockClear();
+    expect(await clearClipboardIfMatching(expected, salt, dummyDoc, navMatching)).toBe(true);
+    expect(clip).toBe('user-own-text');
+    expect(writeText).not.toHaveBeenCalled();
+
+    // 3. Permission denied on both Clipboard API and execCommand -> returns false.
+    const navDenied = {
+      clipboard: {
+        readText: async () => { throw new Error('NotAllowedError'); },
+        writeText: async () => { throw new Error('NotAllowedError'); },
+      },
+    } as unknown as Navigator;
+    expect(await clearClipboardIfMatching(expected, salt, dummyDoc, navDenied)).toBe(false);
   });
 
   it('parses connect strings safely, preserves prior session on failed exchange, and blocks content-script CONNECT_WITH_CODE', async () => {
@@ -258,7 +361,7 @@ describe('Background Service Worker isolation, refresh mutex & domain binding', 
     const local = memoryStorage();
     const session = memoryStorage();
     const client = new BackgroundApiClient(createSettingsStore(local), createSessionStore(session));
-    const clipboard = createClipboardManager({
+    const clipboard = createClipboardManager(memoryStorage(), {
       runtime: { id: RUNTIME_ID, sendMessage: vi.fn(), onMessage: { addListener: vi.fn() }, getURL: (p) => p },
     });
     const router = createMessageRouter(RUNTIME_ID, client, clipboard);
@@ -316,7 +419,7 @@ describe('Background Service Worker isolation, refresh mutex & domain binding', 
     const local = memoryStorage();
     const session = memoryStorage();
     const client = new BackgroundApiClient(createSettingsStore(local), createSessionStore(session));
-    const clipboard = createClipboardManager({
+    const clipboard = createClipboardManager(memoryStorage(), {
       runtime: { id: RUNTIME_ID, sendMessage: vi.fn(), onMessage: { addListener: vi.fn() }, getURL: (p) => p },
     });
     const router = createMessageRouter(RUNTIME_ID, client, clipboard);
@@ -445,12 +548,16 @@ describe('Background Service Worker isolation, refresh mutex & domain binding', 
       return jsonResponse({ error: 'NOT_FOUND' }, 404);
     }));
 
-    // Migration preserves active session seamlessly.
+    // Migration preserves active session seamlessly; session mode stores no plaintext tokens in storage.local.
     const migrated = await client.getStatus();
     expect(migrated).toMatchObject({ apiBaseUrl: 'https://legacy.test/api', user: sampleUser, activeProfileId: DEFAULT_PROFILE_ID });
+    expect(JSON.stringify(local.dump())).not.toContain('legacy-at');
+    expect(JSON.stringify(local.dump())).not.toContain('legacy-rt');
 
     // 1. Idle lock: fresh activity prevents lock; expired deadline locks via serialized handleIdleAlarm.
     await client.setUnlockMode('idle_lock', { idleLockMinutes: 5 });
+    expect(JSON.stringify(local.dump())).not.toContain('legacy-at');
+    expect(JSON.stringify(local.dump())).not.toContain('legacy-rt');
     clock += 2 * 60_000;
     await client.handleIdleAlarm(IDLE_LOCK_ALARM_NAME);
     expect((await client.getStatus()).user).toEqual(sampleUser);
@@ -485,27 +592,28 @@ describe('Background Service Worker isolation, refresh mutex & domain binding', 
     expect(unlocked.user).toEqual(sampleUser);
     expect(JSON.stringify(local.dump())).not.toContain('rotated-rt');
 
-    // Idle SW restart (new lock manager, same RAM-only session storage) keeps the vault unlocked…
+    // Simulate SW restart (new lock manager with null ramKey while session tokens remain in storage.session):
+    // no mode switch may bypass unlock, and explicit reset must atomically wipe stored sessions.
     const restartedLock = createVaultLockManager(settingsStore, sessionStore, { now: () => clock });
     const restartedClient = new BackgroundApiClient(settingsStore, sessionStore, restartedLock);
-    expect((await restartedClient.getStatus()).locked).toBe(false);
-    expect(JSON.stringify(local.dump())).not.toContain('passwshare_vault_key');
+    expect((await restartedClient.getStatus()).locked).toBe(true);
+    await expect(restartedClient.setUnlockMode('session')).rejects.toThrow('LOCKED');
+    await expect(restartedClient.setUnlockMode('idle_lock', { idleLockMinutes: 10 })).rejects.toThrow('LOCKED');
+    await expect(restartedClient.setUnlockMode('master_password', { masterPassword: 'replacement-pw' })).rejects.toThrow('LOCKED');
+    expect((await restartedClient.getStatus()).unlockMode).toBe('master_password');
+    await expect(restartedClient.listProjects()).rejects.toMatchObject({ code: 'LOCKED' });
 
-    // …while a browser restart (session storage wiped) or an explicit lock asks for the master password again.
-    await session.remove(['passwshare_vault_key']);
-    const coldLock = createVaultLockManager(settingsStore, sessionStore, { now: () => clock });
-    const coldClient = new BackgroundApiClient(settingsStore, sessionStore, coldLock);
-    expect((await coldClient.getStatus()).locked).toBe(true);
-    await expect(coldClient.listProjects()).rejects.toMatchObject({ code: 'LOCKED' });
-    await restartedClient.lockNow();
-    expect(await session.get('passwshare_vault_key')).toEqual({});
+    const resetStatus = await restartedClient.resetEncryptedVault();
+    expect(resetStatus).toMatchObject({ unlockMode: 'session', locked: false, hasEncryptedVault: false, user: null });
+    expect(await sessionStore.getAll()).toEqual({});
+    await expect(restartedClient.listProjects()).rejects.toMatchObject({ code: 'AUTHENTICATION_FAILED' });
   }, 15_000);
 
   it('rejects REVEAL_FOR_FILL if the active profile switches during the final post-reveal domain verification', async () => {
     const local = memoryStorage();
     const session = memoryStorage();
     const client = new BackgroundApiClient(createSettingsStore(local), createSessionStore(session));
-    const clipboard = createClipboardManager({
+    const clipboard = createClipboardManager(memoryStorage(), {
       runtime: { id: RUNTIME_ID, sendMessage: vi.fn(), onMessage: { addListener: vi.fn() }, getURL: (p) => p },
     });
     const router = createMessageRouter(RUNTIME_ID, client, clipboard);
@@ -561,5 +669,139 @@ describe('Background Service Worker isolation, refresh mutex & domain binding', 
     releaseFinalList();
 
     expect(await fillPromise).toEqual({ ok: false, error: 'PROFILE_CHANGED' });
+  });
+
+  it('probes domain candidates without extending idle lock, and stages/clears pending saves with strict opt-out and session-only storage', async () => {
+    let clock = 1_700_000_000_000;
+    const local = memoryStorage();
+    const session = memoryStorage();
+    const badges: { text: string; tabId?: number }[] = [];
+    const settingsStore = createSettingsStore(local);
+    const sessionStore = createSessionStore(session);
+    const pendingSaves = createPendingSaveStore(session, {
+      action: {
+        setBadgeText: (details) => { badges.push(details); },
+        setBadgeBackgroundColor: vi.fn(),
+      },
+      alarms: { create: vi.fn(), clear: vi.fn(), onAlarm: { addListener: vi.fn() } },
+      now: () => clock,
+      ttlMs: 60_000,
+    });
+    const lock = createVaultLockManager(settingsStore, sessionStore, {
+      alarms: { create: vi.fn(), clear: vi.fn(), onAlarm: { addListener: vi.fn() } },
+      onLock: () => pendingSaves.clearAll(),
+      now: () => clock,
+    });
+    const client = new BackgroundApiClient(settingsStore, sessionStore, lock, {
+      onSessionCleared: () => pendingSaves.clearAll(),
+    });
+    const clipboard = createClipboardManager(memoryStorage(), {
+      runtime: { id: RUNTIME_ID, sendMessage: vi.fn(), onMessage: { addListener: vi.fn() }, getURL: (p) => p },
+    });
+    const router = createMessageRouter(RUNTIME_ID, client, clipboard, pendingSaves);
+    const popupSender = { id: RUNTIME_ID, url: 'chrome-extension://ext-runtime-1/popup.html' };
+    const tab1Sender = { id: RUNTIME_ID, url: 'https://newsite.example.test/signup', tab: { id: 101, url: 'https://newsite.example.test/signup' } };
+    const tab2Sender = { id: RUNTIME_ID, url: 'https://newsite.example.test/login', tab: { id: 102, url: 'https://newsite.example.test/login' } };
+
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith('/auth/login')) {
+        return jsonResponse({ user: sampleUser, accessToken: 'at-1', refreshToken: 'rt-1' });
+      }
+      if (url.includes('/secrets?domain=newsite.example.test')) {
+        return jsonResponse([{ id: 's-existing', projectId: 'p1', title: 'Existing', domain: 'newsite.example.test', username: 'saved@example.test', version: 1 }]);
+      }
+      if (url.endsWith('/secrets')) {
+        return jsonResponse({ id: 's-created', projectId: 'p1', title: 'newsite.example.test', domain: 'newsite.example.test', username: 'fresh@example.test', version: 1 }, 201);
+      }
+      return jsonResponse({ error: 'NOT_FOUND' }, 404);
+    }));
+
+    await router({ type: 'LOGIN', url: 'https://vault.test/api', label: 'Work', email: 'alice@example.test', password: 'pw' }, popupSender);
+    await router({ type: 'SET_UNLOCK_MODE', mode: 'idle_lock', idleLockMinutes: 5 }, popupSender);
+
+    // 1. CHECK_DOMAIN_CANDIDATES returns metadata with serverLabel and MUST NOT extend idle lock timer.
+    clock += 4 * 60_000;
+    const probe = await router({ type: 'CHECK_DOMAIN_CANDIDATES' }, tab1Sender);
+    expect(probe).toEqual({ ok: true, data: { hasCandidates: true, count: 1, serverLabel: 'Work' } });
+    clock += 2 * 60_000; // 6 minutes total since login -> idle lock must trigger even though probe ran at minute 4!
+    await client.handleIdleAlarm(IDLE_LOCK_ALARM_NAME);
+    expect((await client.getStatus()).user).toBeNull();
+
+    // Sign back in for save-prompt tests.
+    await router({ type: 'LOGIN', url: 'https://vault.test/api', email: 'alice@example.test', password: 'pw' }, popupSender);
+
+    // 2. Duplicate normalized username is skipped; fresh username is staged strictly in session (never local).
+    await router({ type: 'STAGE_PENDING_SAVE', username: ' SAVED@example.test ', password: 'pw-dup' }, tab1Sender);
+    expect(await router({ type: 'GET_PENDING_SAVE', tabId: 101, origin: 'https://newsite.example.test' }, popupSender))
+      .toEqual({ ok: true, data: null });
+
+    await router({ type: 'STAGE_PENDING_SAVE', username: 'fresh@example.test', password: 'brand-new-secret-pw' }, tab1Sender);
+    expect(JSON.stringify(local.dump())).not.toContain('brand-new-secret-pw');
+    expect(badges.at(-1)).toEqual({ text: '+', tabId: 101 });
+
+    // Content script cannot read or discard pending saves or modify settings; missing/mismatched origin returns null.
+    expect(await router({ type: 'GET_PENDING_SAVE', tabId: 101, origin: 'https://newsite.example.test' }, tab1Sender)).toEqual({ ok: false, error: 'FORBIDDEN' });
+    expect(await router({ type: 'SET_SAVE_PROMPT_SETTINGS', enabled: false }, tab1Sender)).toEqual({ ok: false, error: 'FORBIDDEN' });
+    expect(await router({ type: 'GET_PENDING_SAVE', tabId: 101 }, popupSender)).toEqual({ ok: true, data: null });
+    expect(await router({ type: 'GET_PENDING_SAVE', tabId: 101, origin: 'https://other.example.test' }, popupSender)).toEqual({ ok: true, data: null });
+
+    const fetched = await router({ type: 'GET_PENDING_SAVE', tabId: 101, origin: 'https://newsite.example.test' }, popupSender) as {
+      ok: true; data: { id: string; domain: string; origin: string; username: string; password: string; expiresAt: number };
+    };
+    expect(fetched.ok).toBe(true);
+    expect(fetched.data).toMatchObject({ domain: 'newsite.example.test', username: 'fresh@example.test', password: 'brand-new-secret-pw' });
+
+    // Saving with pendingSaveId validates draft and clears that exact draft and badge.
+    await router({
+      type: 'CREATE_SECRET',
+      pendingSaveId: fetched.data.id,
+      pendingSaveTabId: 101,
+      pendingSaveOrigin: fetched.data.origin,
+      input: { projectId: 'p1', title: 'New', domain: 'newsite.example.test', username: 'fresh@example.test', payload: { password: 'brand-new-secret-pw' } },
+    }, popupSender);
+    expect(await router({ type: 'GET_PENDING_SAVE', tabId: 101, origin: 'https://newsite.example.test' }, popupSender)).toEqual({ ok: true, data: null });
+    expect(badges.at(-1)).toEqual({ text: '', tabId: 101 });
+
+    // Reusing an expired/consumed pendingSaveId on CREATE_SECRET is rejected with PENDING_SAVE_EXPIRED.
+    expect(await router({
+      type: 'CREATE_SECRET',
+      pendingSaveId: fetched.data.id,
+      pendingSaveTabId: 101,
+      pendingSaveOrigin: fetched.data.origin,
+      input: { projectId: 'p1', title: 'Stale', domain: 'newsite.example.test', username: 'fresh@example.test', payload: { password: 'brand-new-secret-pw' } },
+    }, popupSender)).toEqual({ ok: false, error: 'PENDING_SAVE_EXPIRED', status: 409 });
+
+    // 3. "Never for this site" clears drafts across ALL tabs, works even if draft expired, and matches trailing-dot hosts.
+    await router({ type: 'STAGE_PENDING_SAVE', username: 'u1', password: 'pw1' }, tab1Sender);
+    await router({ type: 'STAGE_PENDING_SAVE', username: 'u2', password: 'pw2' }, tab2Sender);
+    await router({ type: 'DISCARD_PENDING_SAVE', pendingSaveId: 'ps_expired', domain: 'newsite.example.test', neverForDomain: true }, popupSender);
+    expect(await router({ type: 'GET_PENDING_SAVE', tabId: 101, origin: 'https://newsite.example.test' }, popupSender)).toEqual({ ok: true, data: null });
+    expect(await router({ type: 'GET_PENDING_SAVE', tabId: 102, origin: 'https://newsite.example.test' }, popupSender)).toEqual({ ok: true, data: null });
+    const trailingDotSender = { id: RUNTIME_ID, url: 'https://newsite.example.test./login', tab: { id: 101, url: 'https://newsite.example.test./login' } };
+    await router({ type: 'STAGE_PENDING_SAVE', username: 'u3', password: 'pw3' }, trailingDotSender);
+    expect(await router({ type: 'GET_PENDING_SAVE', tabId: 101, origin: 'https://newsite.example.test.' }, popupSender)).toEqual({ ok: true, data: null });
+
+    // Removing domain from neverSaveDomains restores staging; TTL alarm expires it cleanly.
+    await router({ type: 'SET_SAVE_PROMPT_SETTINGS', removeNeverDomain: 'newsite.example.test' }, popupSender);
+    await router({ type: 'STAGE_PENDING_SAVE', username: 'u4', password: 'pw4' }, tab1Sender);
+    clock += 61_000;
+    await pendingSaves.handleAlarm(PENDING_SAVE_ALARM_NAME);
+    expect(await router({ type: 'GET_PENDING_SAVE', tabId: 101, origin: 'https://newsite.example.test' }, popupSender)).toEqual({ ok: true, data: null });
+
+    // 4. Closing a tab while STAGE_PENDING_SAVE is in flight aborts staging via tabEpoch.
+    const origEpoch = pendingSaves.tabEpoch(101);
+    await pendingSaves.clearTab(101);
+    expect(await pendingSaves.stage(
+      { tabId: 101, profileId: DEFAULT_PROFILE_ID, domain: 'newsite.example.test', origin: 'https://newsite.example.test', username: 'late', password: 'pw' },
+      { expectedTabEpoch: origEpoch },
+    )).toBeNull();
+
+    // 5. Turning savePromptEnabled off immediately wipes drafts and disables staging 100%.
+    await router({ type: 'STAGE_PENDING_SAVE', username: 'u5', password: 'pw5' }, tab1Sender);
+    await router({ type: 'SET_SAVE_PROMPT_SETTINGS', enabled: false }, popupSender);
+    expect(await router({ type: 'GET_PENDING_SAVE', tabId: 101, origin: 'https://newsite.example.test' }, popupSender)).toEqual({ ok: true, data: null });
+    await router({ type: 'STAGE_PENDING_SAVE', username: 'u6', password: 'pw6' }, tab1Sender);
+    expect(await router({ type: 'GET_PENDING_SAVE', tabId: 101, origin: 'https://newsite.example.test' }, popupSender)).toEqual({ ok: true, data: null });
   });
 });

@@ -15,6 +15,7 @@ const scope: Validator = (value) => value === 'project' || value === 'category' 
 const reason: Validator = (value) => value === 'manual' || value === 'moved' || value === 'deleted';
 const teamWorkspaceKind: Validator = (value) => value === 'company' || value === 'client';
 const role: Validator = (value) => projectRoles.some((candidate) => candidate === value);
+const userStatus: Validator = (value) => value === 'active' || value === 'disabled' || value === 'invited';
 const secretMeta = { projectId: id, categoryId: nullableId, version };
 const secretRevealMeta = { ...secretMeta, keyId: optionalId };
 const grantMeta = { targetType: scope, targetId: id, level };
@@ -64,12 +65,13 @@ const schemas: {
   },
   'grant.created': { target: 'grant', fields: grantMeta },
   'grant.revoked': { target: 'grant', fields: { ...grantMeta, reason } },
+  'agent.key_issued': { target: 'agent_key', fields: { agentId: id } },
   'category.created': { target: 'category', fields: { projectId: id, slug } },
   'user.status_changed': { target: 'user', fields: { status: managedStatus, revocationEpoch: epoch } },
   'agent.created': { target: 'agent', fields: { userId: id } },
   'agent.status_changed': { target: 'agent', fields: { status: managedStatus } },
   'agent.key_created': { target: 'agent', fields: { keyId: id, expiresAt: isoDate } },
-  'agent.key_revoked': { target: 'agent', fields: { keyId: id } },
+  'agent.key_revoked': { target: 'agent_key', fields: { agentId: id } },
   'auth.login': { target: 'user', fields: authMeta },
   'auth.login_failed': { target: 'user', fields: authMeta },
   'auth.logout': { target: 'user', fields: {} },
@@ -79,6 +81,10 @@ const schemas: {
   'user.permissions_changed': { target: 'user', fields: { canCreateProjects: bool } },
   'user.deleted': { target: 'user', fields: { personalProjectId: nullableId, secretsDestroyed: epoch } },
   'project.transferred': { target: 'project', fields: { toUserId: id, demotedUserIds: ids } },
+  'server.backup_requested': { target: 'user', fields: {} },
+  'server.restore_requested': { target: 'user', fields: {} },
+  'backup.exported': { target: 'project', fields: { count: epoch } },
+  'backup.imported': { target: 'project', fields: { count: epoch } },
   'project.deleted': { target: 'project', fields: { secretsDestroyed: epoch } },
 };
 
@@ -105,7 +111,11 @@ export function makeAuditEvent(input: AuditInput): AuditEvent {
     throw new DomainError('INVALID_AUDIT');
   }
 
-  const schema = schemas[action];
+  const schema: { target: AuditTargetType; fields: Record<string, Validator> } = action === 'user.status_changed' && Object.hasOwn(meta, 'previous')
+    ? { target: 'user', fields: { previous: userStatus, current: userStatus, ...(Object.hasOwn(meta, "status") ? schemas["user.status_changed"].fields : {}) } }
+    : action === 'user.invited' && !Object.hasOwn(meta, 'email') ? { target: 'user', fields: {} }
+    : action === 'agent.key_revoked' && Object.hasOwn(meta, 'keyId')
+      ? { target: 'agent', fields: { keyId: id } } : schemas[action];
   const allowed: Record<string, unknown> = {};
   for (const [key, validate] of Object.entries<Validator>(schema.fields)) {
     const property = Object.getOwnPropertyDescriptor(meta, key);

@@ -4,6 +4,7 @@ export interface RateLimit {
 }
 
 export interface ApiConfig {
+  webAppUrl?: string;
   /** Origins allowed to send cookie-authenticated mutations (CSRF defence). */
   allowedOrigins: readonly string[];
   cookieName: string;

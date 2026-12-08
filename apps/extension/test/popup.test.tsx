@@ -29,6 +29,86 @@ function makeTransport(
 }
 
 describe('Extension Popup UI', () => {
+  it('groups personal entries without editing secrets and restores the folder after reopening', async () => {
+    let saved: import('@passw-share/core').SavedLayout = { version: 0, sort: 'title-asc', folders: [] };
+    const { transport, sent } = makeTransport(async (msg) => {
+      switch (msg.type) {
+        case 'GET_STATUS': return { apiBaseUrl: 'https://vault.test/api', user: userProfile };
+        case 'LIST_PROJECTS': return [{ id: 'p', name: 'Personal', createdBy: userProfile.id, isPersonal: true }];
+        case 'LIST_CATEGORIES': return [];
+        case 'LIST_SECRETS': return [{ id: 's', projectId: 'p', title: 'Database', version: 1 }];
+        case 'GET_PERSONAL_LAYOUT': return saved;
+        case 'SAVE_PERSONAL_LAYOUT': saved = { ...msg.layout, version: saved.version + 1 }; return saved;
+        default: return null;
+      }
+    }, {});
+    const user = userEvent.setup();
+    const panel = render(<PopupApp transport={transport} />);
+    await user.click(await screen.findByRole('button', { name: 'Manage folders' }));
+    await user.type(screen.getByLabelText('Folder name'), 'Work');
+    await user.click(screen.getByRole('button', { name: 'Add folder' }));
+    await user.selectOptions(screen.getByLabelText('Folder'), 'Work');
+    await user.selectOptions(screen.getByLabelText('Sort entries'), 'title-desc');
+    panel.unmount();
+    render(<PopupApp transport={transport} />);
+    expect(await screen.findByRole('heading', { name: 'Work' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Sort entries')).toHaveValue('title-desc');
+    expect(saved.folders[0]?.entries).toEqual(['s']);
+    expect(sent.some((m) => m.type === 'UPDATE_SECRET')).toBe(false);
+  });
+  it('saves a revealed entry using its original version and retains hidden metadata', async () => {
+    const secret = { id: 'db', projectId: 'p', title: 'DB', version: 3 };
+    const payload = { password: 'old', notes: 'memo', fields: { port: '5432' } };
+    const { transport, sent } = makeTransport(async (msg) => {
+      switch (msg.type) {
+        case 'GET_STATUS': return { apiBaseUrl: 'https://vault.test/api', user: userProfile };
+        case 'LIST_PROJECTS': return [{ id: 'p', name: 'Personal', isPersonal: true }];
+        case 'LIST_CATEGORIES': return [];
+        case 'LIST_SECRETS': return [secret];
+        case 'REVEAL_SECRET': return payload;
+        case 'UPDATE_SECRET': return { ...secret, title: msg.input.title, version: 4 };
+        default: return null;
+      }
+    }, {});
+    const user = userEvent.setup();
+    render(<PopupApp transport={transport} />);
+    await user.click(await screen.findByRole('button', { name: 'Reveal' }));
+    await user.click(await screen.findByRole('button', { name: 'Edit' }));
+    const editor = within(screen.getByRole('form', { name: 'Edit secret' }));
+    await user.type(editor.getByLabelText('Title'), ' backup');
+    await user.clear(editor.getByLabelText('Password'));
+    await user.type(editor.getByLabelText('Password'), 'changed');
+    await user.click(editor.getByRole('button', { name: 'Save changes' }));
+    expect(await screen.findByText('DB backup')).toBeInTheDocument();
+    expect(sent.find((msg) => msg.type === 'UPDATE_SECRET')?.input).toMatchObject({
+      expectedVersion: 3, preserveUrl: true, payload: { ...payload, password: 'changed' },
+    });
+    expect(screen.queryByRole('form', { name: 'Edit secret' })).not.toBeInTheDocument();
+  });
+
+  it('saves an archive password without sending any website or username fields', async () => {
+    const { transport, sent } = makeTransport(async (message) => {
+      switch (message.type) {
+        case 'GET_STATUS': return { apiBaseUrl: 'https://vault.test/api', user: userProfile };
+        case 'LIST_PROJECTS': return [{ id: 'personal', name: 'Personal', isPersonal: true }];
+        case 'CREATE_SECRET': return { id: 'archive', ...message.input, version: 1 };
+        case 'LIST_CATEGORIES':
+        case 'LIST_SECRETS': return [];
+        default: return null;
+      }
+    });
+    const user = userEvent.setup();
+    render(<PopupApp transport={transport} />);
+    await user.click(await screen.findByRole('button', { name: 'Add' }));
+    expect(screen.getByRole('group', { name: 'Website (optional)' })).toBeInTheDocument();
+    await user.type(screen.getByLabelText('Title'), 'Backup.zip');
+    await user.type(screen.getByLabelText('Password'), 'archive-pass');
+    await user.click(screen.getByRole('button', { name: 'Save secret' }));
+    expect(sent.find((message) => message.type === 'CREATE_SECRET')?.input).toEqual({
+      projectId: 'personal', title: 'Backup.zip', payload: { password: 'archive-pass' },
+    });
+  });
+
   it('validates HTTPS server URL locally before signing in', async () => {
     let authedUrl: string | null = null;
     const { transport, sent } = makeTransport(async (msg) => {
@@ -133,16 +213,34 @@ describe('Extension Popup UI', () => {
     });
 
     const user = userEvent.setup();
-    render(<PopupApp transport={transport} />);
-    await user.click(await screen.findByRole('button', { name: 'Quick save' }));
+    const drafts: Record<string, unknown> = {};
+    vi.stubGlobal('chrome', { storage: { session: {
+      get: async () => ({ ...drafts }),
+      set: async (values: Record<string, unknown>) => Object.assign(drafts, values),
+      remove: async (key: string) => { delete drafts[key]; },
+    } } });
+    const panel = render(<PopupApp transport={transport} />);
+    await user.click(await screen.findByRole('button', { name: 'Add' }));
 
-    // Auto-prefilled URL must contain only origin (never path/query/fragment tokens).
+    for (const field of ['Title', 'Domain', 'URL', 'Username', 'Password']) {
+      expect(screen.getByLabelText(field)).toHaveValue('');
+    }
+    await user.click(screen.getByRole('button', { name: 'Fill from site' }));
     expect(screen.getByLabelText('URL')).toHaveValue('https://github.com');
+    expect(screen.getByLabelText('Domain')).toHaveValue('github.com');
+    expect(screen.getByLabelText('Title')).toHaveValue('github.com');
+    expect(screen.getByLabelText('Username')).toHaveValue('');
+    expect(screen.getByLabelText('Password')).toHaveValue('');
 
     // Manual URL with embedded credentials is rejected locally without wiping typed fields.
     await user.selectOptions(screen.getByLabelText('Project'), 'p-ro');
     await user.type(screen.getByLabelText('Username'), 'ops');
     await user.type(screen.getByLabelText('Password'), 'new-secret-pw');
+    panel.unmount();
+    render(<PopupApp transport={transport} />);
+    expect(await screen.findByLabelText('Password')).toHaveValue('new-secret-pw');
+    expect(screen.getByLabelText('Username')).toHaveValue('ops');
+    expect(screen.getByLabelText('Project')).toHaveValue('p-ro');
     const urlField = screen.getByLabelText('URL');
     await user.clear(urlField);
     await user.type(urlField, 'https://bad:cred@github.com');
@@ -162,6 +260,8 @@ describe('Extension Popup UI', () => {
     await user.selectOptions(screen.getByLabelText('Project'), 'p-me');
     await user.click(screen.getByRole('button', { name: 'Save secret' }));
     expect(await screen.findByTestId('ext-secret-s-new')).toBeInTheDocument();
+    expect(drafts).toEqual({});
+    vi.unstubAllGlobals();
   }, 15_000);
 
   it('connects with a single-use connect string via atomic CONNECT_WITH_CODE', async () => {
@@ -220,6 +320,7 @@ describe('Extension Popup UI', () => {
     const { transport } = makeTransport(async (msg) => {
       switch (msg.type) {
         case 'GET_STATUS': return buildStatus();
+        case 'GET_WEB_APP_URL': return msg.profileId === 'p-home' ? 'https://home.test/' : 'https://portal.test/team/';
         case 'UNLOCK_VAULT':
           if (msg.masterPassword !== 'master-1234') throw new PopupError('INVALID_MASTER_PASSWORD');
           locked = false;
@@ -251,8 +352,10 @@ describe('Extension Popup UI', () => {
     expect(await screen.findByText('dana@example.test')).toBeInTheDocument();
 
     // Switch to Corp server profile -> header switches to Corp user.
+    expect(await screen.findByRole('link', { name: 'https://home.test/' })).toHaveAttribute('href', 'https://home.test/');
     await user.selectOptions(screen.getByLabelText('Server profile'), 'p-corp');
     expect(await screen.findByText('dana@corp.test')).toBeInTheDocument();
+    expect(await screen.findByRole('link', { name: 'https://portal.test/team/' })).toHaveAttribute('href', 'https://portal.test/team/');
 
     // Remove Corp server profile via trash button + confirmation -> falls back to Personal.
     await user.click(screen.getByRole('button', { name: 'Remove server' }));
@@ -295,4 +398,88 @@ describe('Extension Popup UI', () => {
     await user.click(within(screen.getByTestId('ext-secret-s-direct')).getByRole('button', { name: 'Reveal' }));
     expect(await screen.findByTestId('ext-revealed-password')).toHaveTextContent('shared-db-password');
   });
+
+  it('shows pending-save banner with prefilled Quick Save and lets user disable save badge or manage excluded domains', async () => {
+    let savePromptEnabled = true;
+    let neverSaveDomains = ['skip.example.test'];
+    let pendingDraft: { id: string; domain: string; origin: string; username: string; password: string; expiresAt: number } | null = {
+      id: 'ps_1',
+      domain: 'github.com',
+      origin: 'https://github.com',
+      username: 'new-dana',
+      password: 'new-typed-password',
+      expiresAt: Date.now() + 60_000,
+    };
+
+    const { transport, sent } = makeTransport(async (msg) => {
+      switch (msg.type) {
+        case 'GET_STATUS':
+          return {
+            apiBaseUrl: 'https://vault.test/api',
+            user: userProfile,
+            savePromptEnabled,
+            neverSaveDomains,
+          };
+        case 'LIST_PROJECTS':
+          return [{ id: 'p1', workspaceId: 'w1', name: 'Personal', createdBy: 'u1', isPersonal: true }];
+        case 'LIST_CATEGORIES':
+          return [];
+        case 'LIST_SECRETS':
+          return [];
+        case 'GET_PENDING_SAVE':
+          return pendingDraft;
+        case 'CREATE_SECRET':
+          pendingDraft = null;
+          return { id: 's-saved', projectId: msg.input.projectId, title: msg.input.title, domain: msg.input.domain, username: msg.input.username, version: 1 };
+        case 'SET_SAVE_PROMPT_SETTINGS':
+          if (msg.enabled !== undefined) savePromptEnabled = msg.enabled;
+          if (msg.removeNeverDomain) neverSaveDomains = neverSaveDomains.filter((d) => d !== msg.removeNeverDomain);
+          return {
+            apiBaseUrl: 'https://vault.test/api',
+            user: userProfile,
+            savePromptEnabled,
+            neverSaveDomains,
+          };
+        default:
+          return null;
+      }
+    }, { tabId: 42, url: 'https://github.com', hostname: 'github.com' });
+
+    const user = userEvent.setup();
+    render(<PopupApp transport={transport} />);
+
+    // Returning focus between pointer down and up must not replace the clicked button.
+    expect(await screen.findByText(/Save new login for/i)).toBeInTheDocument();
+    const saveButton = screen.getByRole('button', { name: 'Save…' });
+    const projectReads = sent.filter((msg) => msg.type === 'LIST_PROJECTS').length;
+    await user.pointer({ target: saveButton, keys: '[MouseLeft>]' });
+    await act(async () => { window.dispatchEvent(new Event('focus')); });
+    expect(screen.getByRole('button', { name: 'Save…' })).toBe(saveButton);
+    expect(sent.filter((msg) => msg.type === 'LIST_PROJECTS')).toHaveLength(projectReads);
+    await user.pointer({ target: saveButton, keys: '[/MouseLeft]' });
+    expect(screen.getByLabelText('Username')).toHaveValue('new-dana');
+    expect(screen.getByLabelText('Password')).toHaveValue('new-typed-password');
+    await user.click(screen.getByRole('button', { name: 'Save secret' }));
+
+    expect(await screen.findByTestId('ext-secret-s-saved')).toBeInTheDocument();
+    expect(sent).toContainEqual(expect.objectContaining({
+      type: 'CREATE_SECRET',
+      pendingSaveId: 'ps_1',
+      pendingSaveTabId: 42,
+      pendingSaveOrigin: 'https://github.com',
+    }));
+
+    // Security settings let user disable the badge 100% and remove excluded domains.
+    await user.click(screen.getByRole('button', { name: 'Security' }));
+    const checkbox = await screen.findByRole('checkbox', { name: /Show .* badge on icon/i });
+    expect(checkbox).toBeChecked();
+    await user.click(checkbox);
+    expect(sent).toContainEqual({ type: 'SET_SAVE_PROMPT_SETTINGS', enabled: false });
+    expect(checkbox).not.toBeChecked();
+
+    expect(screen.getByText('skip.example.test')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Remove' }));
+    expect(sent).toContainEqual({ type: 'SET_SAVE_PROMPT_SETTINGS', removeNeverDomain: 'skip.example.test' });
+    expect(screen.queryByText('skip.example.test')).not.toBeInTheDocument();
+  }, 15_000);
 });

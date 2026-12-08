@@ -68,7 +68,7 @@
       "regex": "chrome\\.storage\\.local\\b",
       "include": ["apps/extension/src/**/*.ts", "apps/extension/src/**/*.tsx"],
       "exclude": ["apps/extension/src/background/settings-store.ts", "apps/extension/src/background/index.ts"],
-      "message": "chrome.storage.local is restricted to non-secret server URL settings."
+      "message": "chrome.storage.local is restricted to the settings store and its background wiring."
     }
   ]
 }

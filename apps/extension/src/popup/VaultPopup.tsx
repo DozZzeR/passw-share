@@ -1,30 +1,66 @@
+import { BackupPanel } from '../../../shared/BackupPanel.jsx';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AUTO_HIDE_MS, CLIPBOARD_CLEAR_MS } from '../shared/types.js';
-import type { Category, Id, Project, SecretPayload, SecretSummary } from '../shared/types.js';
+import type { Category, Id, PendingSaveSummary, Project, SecretPayload, SecretSummary } from '../shared/types.js';
 import { formatPopupError, PopupError } from './messenger.js';
 import type { ActiveTabInfo, PopupTransport } from './messenger.js';
 import { QuickSaveForm } from './QuickSaveForm.js';
+import { EditSecretForm } from './EditSecretForm.js';
+import { groupEntries, PersonalFolders } from './PersonalFolders.js';
+import { usePersonalLayout } from './usePersonalLayout.js';
+import { manualDraftKey } from '../shared/manual-draft.js';
+import type { ManualDraft } from '../shared/manual-draft.js';
 
 export const SHARED_PROJECT_ID = '__shared__';
 
 interface VaultPopupProps {
+  server: string;
+  userId: Id;
   transport: PopupTransport;
   profileId?: Id;
   activeTab: ActiveTabInfo;
   onUnauthorized: () => void;
+  onSettingsChanged?: () => void;
 }
 
-export function VaultPopup({ transport, profileId, activeTab, onUnauthorized }: VaultPopupProps) {
+export function VaultPopup({ transport, profileId, server, userId, activeTab, onUnauthorized, onSettingsChanged }: VaultPopupProps) {
+  const preferences = usePersonalLayout(transport, server, userId, profileId);
   const [projects, setProjects] = useState<Project[]>([]);
   const [projectId, setProjectId] = useState<Id>('');
   const [categories, setCategories] = useState<Category[]>([]);
   const [categoryId, setCategoryId] = useState<Id>('');
   const [query, setQuery] = useState(activeTab.hostname ?? '');
   const [secrets, setSecrets] = useState<SecretSummary[]>([]);
-  const [revealed, setRevealed] = useState<{ secretId: Id; password: string } | null>(null);
+  const [revealed, setRevealed] = useState<{ secret: SecretSummary; payload: SecretPayload; editing: boolean } | null>(null);
+  const [listRevision, setListRevision] = useState(0);
   const [copiedId, setCopiedId] = useState<Id | null>(null);
   const [showQuickSave, setShowQuickSave] = useState(false);
+  const [pendingSave, setPendingSave] = useState<PendingSaveSummary | null>(null);
+  const [quickSaveDraft, setQuickSaveDraft] = useState<PendingSaveSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const draftKey = manualDraftKey(profileId ?? 'default', userId, activeTab.windowId);
+  const draftStorage = typeof chrome === 'undefined' ? undefined : chrome.storage?.session;
+  const [restored, setRestored] = useState<ManualDraft | null>(null);
+  const [ready, setReady] = useState(!draftStorage);
+  useEffect(() => {
+    if (!draftStorage) return;
+    let current = true;
+    void draftStorage.get(draftKey).then((values) => {
+      if (!current) return;
+      const saved = values[draftKey] as ManualDraft | undefined;
+      if (saved) {
+        setRestored(saved);
+        setShowQuickSave(true);
+      }
+      setReady(true);
+    }).catch(() => { if (current) { setReady(true); setError('Could not restore the draft.'); } });
+    return () => { current = false; };
+  }, [draftStorage, draftKey]);
+
+  const discardManual = () => {
+    setRestored(null);
+    void draftStorage?.remove(draftKey).catch(() => setError('Could not clear the draft.'));
+  };
 
   const revealTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const revealGen = useRef(0);
@@ -47,6 +83,51 @@ export function VaultPopup({ transport, profileId, activeTab, onUnauthorized }: 
   }, [hideReveal, onUnauthorized]);
 
   useEffect(() => () => hideReveal(), [hideReveal]);
+
+  useEffect(() => {
+    setPendingSave(null);
+  }, [activeTab.tabId, activeTab.url]);
+
+  useEffect(() => {
+    if (typeof activeTab.tabId !== 'number') return;
+    let active = true;
+    transport.send<PendingSaveSummary | null>({
+      type: 'GET_PENDING_SAVE',
+      tabId: activeTab.tabId,
+      ...(activeTab.url ? { origin: activeTab.url } : {}),
+    }).then(
+      (draft) => {
+        if (active) setPendingSave(draft);
+      },
+      () => { if (active) setPendingSave(null); },
+    );
+    return () => {
+      active = false;
+    };
+  }, [transport, activeTab]);
+
+  useEffect(() => {
+    if (!pendingSave) return;
+    const remaining = pendingSave.expiresAt - Date.now();
+    if (remaining <= 0) {
+      setPendingSave(null);
+      return;
+    }
+    const timer = setTimeout(() => setPendingSave(null), remaining);
+    return () => clearTimeout(timer);
+  }, [pendingSave]);
+
+  const discardPendingSave = async (neverForDomain: boolean) => {
+    if (!pendingSave) return;
+    const target = pendingSave;
+    setPendingSave(null);
+    await transport.send({
+      type: 'DISCARD_PENDING_SAVE',
+      pendingSaveId: target.id,
+      ...(neverForDomain ? { neverForDomain: true, domain: target.domain } : {}),
+    }).catch(() => undefined);
+    if (neverForDomain) onSettingsChanged?.();
+  };
 
   useEffect(() => {
     let active = true;
@@ -95,21 +176,26 @@ export function VaultPopup({ transport, profileId, activeTab, onUnauthorized }: 
       else handleError(secRes.reason);
       if (catRes.status === 'fulfilled') setCategories(catRes.value);
     }, () => undefined);
-  }, [projectId, profileId, transport, hideReveal, handleError]);
+  }, [projectId, profileId, transport, hideReveal, handleError, listRevision]);
 
-  const handleReveal = async (secretId: Id) => {
+  const scheduleHide = () => {
+    if (revealTimer.current !== null) clearTimeout(revealTimer.current);
+    revealTimer.current = setTimeout(hideReveal, AUTO_HIDE_MS);
+  };
+
+  const handleReveal = async (secret: SecretSummary) => {
     hideReveal();
     const mine = revealGen.current;
     setError(null);
     try {
       const payload = await transport.send<SecretPayload>({
         type: 'REVEAL_SECRET',
-        secretId,
+        secretId: secret.id,
         ...(profileId ? { profileId } : {}),
       });
       if (mine !== revealGen.current) return;
-      setRevealed({ secretId, password: payload.password });
-      revealTimer.current = setTimeout(hideReveal, AUTO_HIDE_MS);
+      setRevealed({ secret, payload, editing: false });
+      scheduleHide();
     } catch (caught) {
       if (mine === revealGen.current) handleError(caught);
     }
@@ -128,6 +214,8 @@ export function VaultPopup({ transport, profileId, activeTab, onUnauthorized }: 
 
   const knownProjectIds = useMemo(() => new Set(projects.map((p) => p.id)), [projects]);
   const normalizedQuery = query.trim().toLowerCase();
+  const personal = projects.some((project) => project.id === projectId && project.isPersonal && project.createdBy === userId);
+  const layout = personal ? preferences.layout : null;
   const visibleSecrets = secrets.filter((item) => {
     if (projectId === SHARED_PROJECT_ID && knownProjectIds.has(item.projectId)) return false;
     if (categoryId && item.categoryId !== categoryId) return false;
@@ -146,12 +234,22 @@ export function VaultPopup({ transport, profileId, activeTab, onUnauthorized }: 
         projects={projects}
         defaultProjectId={(projectId && projectId !== SHARED_PROJECT_ID ? projectId : '') || personal?.id || ''}
         activeTab={activeTab}
+        initialDraft={quickSaveDraft}
+        manualDraft={restored}
+        onDraftChange={(draft) => draftStorage?.set({ [draftKey]: draft })}
         onSaved={(created) => {
+          if (!quickSaveDraft) discardManual();
           setShowQuickSave(false);
+          if (quickSaveDraft && pendingSave?.id === quickSaveDraft.id) setPendingSave(null);
+          setQuickSaveDraft(null);
           if (created.projectId === projectId) setSecrets((list) => [...list, created]);
           else setProjectId(created.projectId);
         }}
-        onCancel={() => setShowQuickSave(false)}
+        onCancel={() => {
+          if (!quickSaveDraft) discardManual();
+          setShowQuickSave(false);
+          setQuickSaveDraft(null);
+        }}
       />
     );
   }
@@ -159,6 +257,35 @@ export function VaultPopup({ transport, profileId, activeTab, onUnauthorized }: 
   return (
     <section aria-label="Extension vault" className="pws-vault">
       {error ? <p role="alert" className="pws-alert">{error}</p> : null}
+      {projects.some(p => p.id === projectId && p.isPersonal) && <BackupPanel key={projectId} allowExport allowImport
+        run={(action, body) => transport.send({ type: 'VAULT_BACKUP', action, profileId, projectId, ...body })}
+        onRestore={() => { preferences.retry(); setListRevision(n => n + 1); }} />}
+      {pendingSave ? (
+        <div role="status" className="pws-banner">
+          <div>
+            Save new login for <strong>{pendingSave.domain}</strong>
+            {pendingSave.username ? ` (${pendingSave.username})` : ''}?
+          </div>
+          <div className="pws-row" style={{ marginTop: '6px' }}>
+            <button
+              type="button"
+              className="pws-btn pws-btn--primary"
+              onClick={() => {
+                setQuickSaveDraft(pendingSave);
+                setShowQuickSave(true);
+              }}
+            >
+              Save…
+            </button>
+            <button type="button" className="pws-btn" onClick={() => void discardPendingSave(false)}>
+              Dismiss
+            </button>
+            <button type="button" className="pws-btn" onClick={() => void discardPendingSave(true)}>
+              Never for this site
+            </button>
+          </div>
+        </div>
+      ) : null}
       <div className="pws-controls">
         <label className="pws-field">
           <span>Project</span>
@@ -196,18 +323,22 @@ export function VaultPopup({ transport, profileId, activeTab, onUnauthorized }: 
               This site ({activeTab.hostname})
             </button>
           ) : null}
-          <button type="button" className="pws-btn pws-btn--primary" onClick={() => setShowQuickSave(true)}>
-            Quick save
+          <button type="button" disabled={!ready || !projects.length} className="pws-btn pws-btn--primary" onClick={() => setShowQuickSave(true)}>
+            Add
           </button>
         </div>
       </div>
 
+      {layout && <PersonalFolders layout={layout} ready={preferences.ready} save={preferences.save} />}
+      {personal && preferences.error && <p role="status">{preferences.error} <button type="button" onClick={preferences.retry}>Refresh layout</button></p>}
       {visibleSecrets.length === 0 ? (
         <p className="pws-hint">No matching secrets.</p>
       ) : (
-        <ul className="pws-list">
-          {visibleSecrets.map((secret) => {
-            const isRevealed = revealed?.secretId === secret.id;
+        groupEntries(visibleSecrets, layout).filter((group) => group.items.length).map((group) => <div key={group.id}>
+          {layout && <h3>{group.name}</h3>}
+          <ul className="pws-list">
+          {group.items.map((secret) => {
+            const isRevealed = revealed?.secret.id === secret.id;
             return (
               <li key={secret.id} data-testid={`ext-secret-${secret.id}`} className="pws-item">
                 <div className="pws-item__head">
@@ -215,27 +346,57 @@ export function VaultPopup({ transport, profileId, activeTab, onUnauthorized }: 
                   {secret.domain ? <span className="pws-meta"> · {secret.domain}</span> : null}
                   {secret.username ? <div className="pws-meta">{secret.username}</div> : null}
                 </div>
-                {isRevealed ? (
+                {layout && layout.folders.length > 0 && <label className="pws-field">Folder
+                  <select disabled={!preferences.ready} value={group.id} onChange={(e) => {
+                    const target = e.target.value;
+                    void preferences.save({ ...layout, folders: layout.folders.map((f) => ({
+                      ...f, entries: f.id === target ? [...f.entries, secret.id] : f.entries.filter((id) => id !== secret.id),
+                    })) });
+                  }}>
+                    <option value="">Unfiled</option>
+                    {layout.folders.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
+                  </select>
+                </label>}
+                {isRevealed && revealed.editing ? (
+                  <EditSecretForm secret={revealed.secret} payload={revealed.payload}
+                    onActivity={scheduleHide} cancel={hideReveal}
+                    reload={() => setListRevision((revision) => revision + 1)}
+                    save={async (input) => {
+                      const ticket = revealGen.current;
+                      const updated = await transport.send<SecretSummary>({
+                        type: 'UPDATE_SECRET', secretId: secret.id, input, ...(profileId ? { profileId } : {}),
+                      });
+                      setSecrets((list) => list.map((item) =>
+                        item.id === updated.id && item.version < updated.version ? updated : item));
+                      if (ticket === revealGen.current) hideReveal();
+                    }}
+                  />
+                ) : isRevealed ? (
                   <div className="pws-revealed">
-                    <code data-testid="ext-revealed-password">{revealed.password}</code>
+                    <code data-testid="ext-revealed-password">{revealed.payload.password}</code>
                     <button
                       type="button"
                       className="pws-btn"
-                      onClick={() => void handleCopy(secret.id, revealed.password)}
+                      onClick={() => void handleCopy(secret.id, revealed.payload.password)}
                     >
-                      {copiedId === secret.id ? 'Copied (45s)' : 'Copy'}
+                      {copiedId === secret.id ? 'Copied · clear requested' : 'Copy'}
                     </button>
+                    <button type="button" className="pws-btn" onClick={() => {
+                      setRevealed({ ...revealed, editing: true });
+                      scheduleHide();
+                    }}>Edit</button>
                     <button type="button" className="pws-btn" onClick={hideReveal}>Hide</button>
                   </div>
                 ) : (
-                  <button type="button" className="pws-btn" onClick={() => void handleReveal(secret.id)}>
+                  <button type="button" className="pws-btn" onClick={() => void handleReveal(secret)}>
                     Reveal
                   </button>
                 )}
               </li>
             );
           })}
-        </ul>
+          </ul>
+        </div>)
       )}
     </section>
   );

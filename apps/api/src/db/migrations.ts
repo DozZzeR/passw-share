@@ -208,6 +208,7 @@ export const migrations: readonly Migration[] = Object.freeze([
     version: '006_rate_limits_and_expiry',
     sql: `
       -- Fixed-window counters shared by every API replica; keys are SHA-256 digests (no emails or IPs at rest).
+      DO $compat$ BEGIN IF EXISTS (SELECT FROM information_schema.columns WHERE table_schema=current_schema() AND table_name='rate_limits' AND column_name='bucket') THEN ALTER TABLE rate_limits RENAME COLUMN bucket TO key_hash; ALTER TABLE rate_limits RENAME COLUMN hits TO count; ALTER TABLE rate_limits RENAME COLUMN expires_at TO reset_at; ALTER TABLE rate_limits ALTER COLUMN reset_at TYPE BIGINT USING (extract(epoch FROM reset_at)*1000)::BIGINT; END IF; END; $compat$;
       CREATE TABLE IF NOT EXISTS rate_limits (
         key_hash TEXT PRIMARY KEY,
         count INTEGER NOT NULL,
@@ -230,5 +231,13 @@ export const migrations: readonly Migration[] = Object.freeze([
       ALTER TABLE users ADD CONSTRAINT users_status_check
         CHECK (status IN ('invited', 'active', 'disabled', 'deleted'));
     `,
+  },
+  {
+    version: '008_personal_layouts',
+    sql: `CREATE TABLE personal_layouts (
+      user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+      version INTEGER NOT NULL CHECK (version > 0),
+      layout JSONB NOT NULL
+    )`,
   },
 ]);

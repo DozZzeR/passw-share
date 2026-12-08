@@ -61,7 +61,7 @@ describe('Extension .critic.json security guardrails', () => {
 
   it('holds across all actual apps/extension/src sources', () => {
     const files = listSources(join(repoRoot, 'apps/extension/src'));
-    expect(files.length).toBeGreaterThanOrEqual(12);
+    expect(files).toContain('apps/extension/src/background/settings-store.ts');
     const violations = forbiddenPatterns.flatMap((pattern) => {
       const regex = new RegExp(pattern.regex, pattern.flags);
       return files

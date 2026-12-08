@@ -207,8 +207,8 @@ export class PostgresSessionStore implements SessionStore {
     await this.pool.query('DELETE FROM sessions WHERE id = $1', [sessionId]);
   }
 
-  async revokeUser(userId: Id): Promise<void> {
-    await this.pool.query('DELETE FROM sessions WHERE user_id = $1', [userId]);
+  async revokeUser(userId: Id, beforeEpoch: number): Promise<void> {
+    await this.pool.query('DELETE FROM sessions WHERE user_id = $1 AND user_revocation_epoch < $2', [userId, beforeEpoch]);
   }
 
   async #issue(client: PoolClient, sessionId: Id, kind: CredentialKind | 'refresh', expiresAt: number): Promise<string> {
@@ -290,7 +290,7 @@ export class PostgresConnectCodeStore implements ConnectCodeStore {
     await this.pool.query('DELETE FROM connect_codes WHERE code_hash = $1', [codeHash]);
   }
 
-  async revokeUser(userId: Id): Promise<void> {
-    await this.pool.query('DELETE FROM connect_codes WHERE user_id = $1', [userId]);
+  async revokeUser(userId: Id, beforeEpoch: number): Promise<void> {
+    await this.pool.query('DELETE FROM connect_codes WHERE user_id = $1 AND user_revocation_epoch < $2', [userId, beforeEpoch]);
   }
 }

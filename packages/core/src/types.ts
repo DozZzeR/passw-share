@@ -139,6 +139,11 @@ export interface VaultSnapshot {
   grants: ReadonlyMap<Id, AccessGrant>;
 }
 
+export type SecretDirectory = Omit<VaultSnapshot, 'users' | 'secrets'> & {
+  users: ReadonlyMap<Id, Pick<User, 'id' | 'status' | 'systemRole'>>;
+  secrets: ReadonlyMap<Id, SecretSummary>;
+};
+
 export type DomainErrorCode =
   | 'FORBIDDEN'
   | 'NOT_FOUND'
@@ -162,6 +167,10 @@ export class DomainError extends Error {
 }
 
 export interface AuditMeta {
+  'server.backup_requested': Record<string, never>;
+  'server.restore_requested': Record<string, never>;
+  'backup.exported': { count: number };
+  'backup.imported': { count: number };
   'user.registered': { projectId: Id };
   'user.bootstrapped': { projectId: Id };
   'workspace.created': { kind: Exclude<WorkspaceKind, 'personal'> };
@@ -190,12 +199,13 @@ export interface AuditMeta {
     level: GrantLevel;
     reason: 'manual' | 'moved' | 'deleted';
   };
+  'agent.key_issued': { agentId: Id };
   'category.created': { projectId: Id; slug: string };
-  'user.status_changed': { status: 'active' | 'disabled'; revocationEpoch: number };
+  'user.status_changed': { status?: 'active' | 'disabled'; revocationEpoch?: number; previous?: UserStatus; current?: UserStatus };
   'agent.created': { userId: Id };
   'agent.status_changed': { status: 'active' | 'disabled' };
   'agent.key_created': { keyId: Id; expiresAt: string };
-  'agent.key_revoked': { keyId: Id };
+  'agent.key_revoked': { keyId?: Id; agentId?: Id };
   'auth.login': { ip?: string; clientType?: 'web' | 'extension' | 'connect_code' };
   'auth.login_failed': { ip?: string; clientType?: 'web' | 'extension' | 'connect_code' };
   'auth.logout': Record<string, never>;
@@ -209,7 +219,7 @@ export interface AuditMeta {
 }
 
 export type AuditAction = keyof AuditMeta;
-export type AuditTargetType = 'user' | 'project' | 'category' | 'secret' | 'grant' | 'workspace' | 'group' | 'agent';
+export type AuditTargetType = 'user' | 'project' | 'category' | 'secret' | 'grant' | 'workspace' | 'group' | 'agent' | 'agent_key';
 
 export type AuditEvent = {
   [Action in AuditAction]: {

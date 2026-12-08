@@ -30,6 +30,14 @@ export function originPermissionPattern(apiBaseUrl: string): string {
   return `${parsed.protocol}//${parsed.hostname}/*`;
 }
 
+/** Normalizes a hostname for domain matching and exclusion lists (lowercase, no trailing dots). */
+export function canonicalizeDomain(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  const cleaned = raw.trim().toLowerCase().replace(/\.+$/, '');
+  if (!cleaned || cleaned.length > 253 || !/^[a-z0-9.-]+$/.test(cleaned)) return null;
+  return cleaned;
+}
+
 /**
  * Extracts a fillable hostname from a tab/frame URL.
  * Returns null for non-HTTPS origins (except localhost / 127.0.0.1) or chrome:// pages.
@@ -42,7 +50,7 @@ export function extractFillableHostname(rawUrl: string | undefined): string | nu
   } catch {
     return null;
   }
-  const host = parsed.hostname.toLowerCase();
+  const host = canonicalizeDomain(parsed.hostname);
   if (!host) return null;
   if (parsed.protocol === 'https:') return host;
   if (parsed.protocol === 'http:' && localHosts.has(host)) return host;
@@ -108,28 +116,4 @@ export function parseConnectString(raw: string): { apiBaseUrl: string; code: str
   }
   const apiBaseUrl = validateApiBaseUrl(rawApi);
   return { apiBaseUrl, code };
-}
-
-/**
- * Turns whatever a user typed into the "Domain" field (`https://www.GitHub.com/login`, `github.com:443`…)
- * into the bare hostname the autofill lookup compares against. A leading `www.` is dropped.
- */
-export function normalizeDomain(raw: string): string {
-  let value = raw.trim().toLowerCase();
-  if (!value) return '';
-  if (!/^[a-z][a-z0-9+.-]*:\/\//.test(value)) value = `https://${value}`;
-  let host: string;
-  try {
-    host = new URL(value).hostname;
-  } catch {
-    return raw.trim().toLowerCase();
-  }
-  host = host.replace(/\.$/, '');
-  return host.startsWith('www.') ? host.slice(4) : host;
-}
-
-/** Hostnames a page's saved logins may be stored under: the page host itself and, for `www.x`, `x`. */
-export function candidateDomains(hostname: string): string[] {
-  const host = hostname.toLowerCase();
-  return host.startsWith('www.') && host.length > 4 ? [host, host.slice(4)] : [host];
 }

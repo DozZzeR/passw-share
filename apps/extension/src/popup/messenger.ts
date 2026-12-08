@@ -13,6 +13,9 @@ export class PopupError extends Error {
 }
 
 export interface ActiveTabInfo {
+  windowId?: number;
+  title?: string;
+  tabId?: number;
   url?: string;
   hostname?: string;
 }
@@ -40,7 +43,13 @@ export function createChromeTransport(): PopupTransport {
         const rawUrl = tab?.url;
         const url = extractSafeTabOrigin(rawUrl) ?? undefined;
         const hostname = extractFillableHostname(rawUrl) ?? undefined;
-        return { ...(url ? { url } : {}), ...(hostname ? { hostname } : {}) };
+        return {
+          ...(tab?.windowId !== undefined ? { windowId: tab.windowId } : {}),
+          ...(url && tab?.title ? { title: tab.title } : {}),
+          ...(typeof tab?.id === 'number' ? { tabId: tab.id } : {}),
+          ...(url ? { url } : {}),
+          ...(hostname ? { hostname } : {}),
+        };
       } catch {
         return {};
       }
@@ -68,6 +77,7 @@ export function formatPopupError(error: unknown): string {
     if (error.code === 'WEAK_MASTER_PASSWORD') return 'Master password must be at least 8 characters.';
     if (error.code === 'LOCKED') return 'Vault is locked. Unlock with your master password or sign in again.';
     if (error.code === 'PROFILE_CHANGED') return 'Active server changed. Re-open the menu to fill.';
+    if (error.code === 'PENDING_SAVE_EXPIRED') return 'Pending login expired or changed. Please re-enter the password if you still want to save it.';
     if (error.code === 'NETWORK_ERROR') return 'Network error. If pairing with a one-time code, generate a new connect string.';
     if (error.code === 'AUTHENTICATION_FAILED') return 'Invalid credentials, expired code, or session expired.';
     if (error.code === 'FORBIDDEN') return 'You do not have permission for this action.';

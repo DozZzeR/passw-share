@@ -1,7 +1,7 @@
 import {
   canCreateProject, canCreateSecret, canGrantAccess, canManageAgentCredentials, canManageProjectMembers,
-  canMoveSecret, canPreserveSecretGrant, canRevokeAccess, canRotateDeks, evaluateProjectAccess,
-  evaluateSecretAccess, hasAccess, isPrivateProject, resolveTargetProject,
+  canMoveSecret, canPreserveSecretGrant, canRevokeAccess, canRotateDeksForUser, evaluateProjectAccess,
+  evaluateSecretAccess, hasAccess, resolveTargetProject, isPrivateProject,
 } from './access.js';
 import type { MoveDestination } from './access.js';
 import { makeAuditEvent } from './audit.js';
@@ -10,7 +10,7 @@ import { DomainError } from './types.js';
 import type {
   AccessGrant, AuditAction, AuditEvent, AuditMeta, Category, DomainErrorCode, GrantFilter, GrantRequest,
   GrantTarget, Group, Id, Project, ProjectMember, ProjectRole, Secret, SecretMetadata, SecretPayload,
-  SecretSummary, User, UserStatus, VaultSnapshot, Workspace, WorkspaceKind,
+  SecretDirectory, SecretSummary, User, UserStatus, VaultSnapshot, Workspace, WorkspaceKind,
 } from './types.js';
 import {
   queryCategories, queryGrants, queryGroups, queryProjectMembers, queryUsers, queryWorkspaces,
@@ -59,6 +59,7 @@ export interface CreateSecret extends SecretMetadata {
 }
 
 export interface UpdateSecret extends SecretMetadata {
+  preserveUrl?: boolean;
   expectedVersion: number;
   payload: SecretPayload;
 }
@@ -81,6 +82,7 @@ export interface AddProjectMember {
 export type ExternalAuditAction =
   | 'auth.login' | 'auth.login_failed' | 'auth.logout' | 'auth.connect_code_issued' | 'auth.refresh_replayed'
   | 'user.invited'
+  | 'server.backup_requested' | 'server.restore_requested'
   | 'agent.created' | 'agent.status_changed' | 'agent.key_created' | 'agent.key_revoked';
 
 export type ExternalAuditEvent = {
@@ -119,7 +121,7 @@ function metadata({ title, url, domain, username }: SecretMetadata): SecretMetad
   return { title: required(title), url, domain, username };
 }
 
-function summary(secret: Secret): SecretSummary {
+function summary(secret: SecretSummary): SecretSummary {
   const { id, projectId, categoryId, title, domain, username, version } = secret;
   return { id, projectId, categoryId, title, domain, username, version };
 }
@@ -140,7 +142,7 @@ function isAdmin(user: User | undefined): user is User {
 
 const externalAuditActions: readonly AuditAction[] = [
   'auth.login', 'auth.login_failed', 'auth.logout', 'auth.connect_code_issued', 'auth.refresh_replayed',
-  'user.invited', 'agent.created', 'agent.status_changed', 'agent.key_created', 'agent.key_revoked',
+  'server.backup_requested', 'server.restore_requested', 'user.invited', 'agent.created', 'agent.status_changed', 'agent.key_created', 'agent.key_revoked',
 ];
 
 function secretMeta(secret: Secret): AuditMeta['secret.created'] {
@@ -157,6 +159,12 @@ function approve(allowed: boolean): void {
 
 function checkVersion(secret: Secret, expected: number): void {
   if (secret.version !== expected) throw new DomainError('VERSION_CONFLICT');
+}
+
+function isTeamProject(snapshot: SecretDirectory, projectId: Id): boolean {
+  const project = snapshot.projects.get(projectId);
+  const workspace = project && snapshot.workspaces.get(project.workspaceId);
+  return !!project && !project.isPersonal && !!workspace && workspace.kind !== 'personal';
 }
 
 function secretTarget(targetId: Id): GrantTarget {
@@ -303,21 +311,16 @@ export class VaultService {
     });
   }
 
-  /** `excludePrivate` hides personal-vault secrets (AI agent keys never see them). */
-  async listSecrets(
-    actorId: Id, projectId?: Id, domain?: string, options: { excludePrivate?: boolean } = {},
-  ): Promise<SecretSummary[]> {
+  async listSecrets(actorId: Id, projectId?: Id, domain?: string, teamOnly = false): Promise<SecretSummary[]> {
     const wanted = domain?.trim().toLowerCase();
-    const snapshot = await this.store.read({
-      projects: projectId === undefined ? 'all' : [projectId],
-      secrets: wanted === undefined ? {} : { domain: wanted },
-      envelopes: false,
-    });
+    const snapshot = this.store.readSecretDirectory
+      ? await this.store.readSecretDirectory(actorId, projectId, wanted)
+      : await this.store.read();
     return [...snapshot.secrets.values()]
       .filter((secret) => (projectId === undefined || secret.projectId === projectId) &&
+        (!teamOnly || isTeamProject(snapshot, secret.projectId)) &&
         (wanted === undefined || secret.domain?.trim().toLowerCase() === wanted) &&
-        hasAccess(evaluateSecretAccess(snapshot, actorId, secret.id), 'see') &&
-        !(options.excludePrivate && this.isPrivate(snapshot, secret.projectId)))
+        hasAccess(evaluateSecretAccess(snapshot, actorId, secret.id), 'see'))
       .map(summary);
   }
 
@@ -354,7 +357,7 @@ export class VaultService {
       const updated: User = { ...current, status, revocationEpoch };
       await this.commit({
         users: [updated],
-        audit: [this.event(actorId, 'user.status_changed', userId, { status, revocationEpoch })],
+        audit: [this.event(actorId, 'user.status_changed', userId, { previous: current.status, current: status, status, revocationEpoch })],
       });
       return updated;
     });
@@ -364,17 +367,19 @@ export class VaultService {
     return queryWorkspaces(await this.store.read({ projects: 'all' }), actorId);
   }
 
-  async listProjects(actorId: Id): Promise<Project[]> {
-    const snapshot = await this.store.read({ projects: 'all' });
+  async listProjects(actorId: Id, teamOnly = false): Promise<Project[]> {
+    const snapshot = await this.store.read();
     const active = snapshot.users.get(actorId)?.status === 'active';
     return [...snapshot.projects.values()].filter((project) =>
-      hasAccess(evaluateProjectAccess(snapshot, actorId, project.id), 'see') ||
-      (active && snapshot.projectMembers.some((member) =>
-        member.projectId === project.id && member.userId === actorId)));
+      (!teamOnly || isTeamProject(snapshot, project.id)) &&
+      (hasAccess(evaluateProjectAccess(snapshot, actorId, project.id), 'see') ||
+        (active && snapshot.projectMembers.some((member) => member.projectId === project.id && member.userId === actorId))));
   }
 
-  async listCategories(actorId: Id, projectId: Id): Promise<Category[]> {
-    return queryCategories(await this.store.read({ projects: [projectId] }), actorId, projectId);
+  async listCategories(actorId: Id, projectId: Id, teamOnly = false): Promise<Category[]> {
+    const snapshot = await this.store.read();
+    if (teamOnly) approve(isTeamProject(snapshot, projectId));
+    return queryCategories(snapshot, actorId, projectId);
   }
 
   async listProjectMembers(actorId: Id, projectId: Id): Promise<ProjectMember[]> {
@@ -681,6 +686,7 @@ export class VaultService {
   async revealSecret(actorId: Id, secretId: Id, context?: { keyId?: Id }): Promise<SecretPayload> {
     return this.withTarget(secretTarget(secretId), [], async (snapshot) => {
       const secret = secretRecord(snapshot, secretId);
+      if (context?.keyId !== undefined) approve(isTeamProject(snapshot, secret.projectId));
       approve(hasAccess(evaluateSecretAccess(snapshot, actorId, secret.id), 'read'));
       approve(context?.keyId === undefined || !this.isPrivate(snapshot, secret.projectId));
       const payload = this.crypto.decryptSecret(secret.id, secret.envelope);
@@ -695,14 +701,13 @@ export class VaultService {
   async updateSecret(actorId: Id, secretId: Id, input: UpdateSecret): Promise<SecretSummary> {
     const { expectedVersion, payload } = input;
     const details = metadata(input);
+    if (input.preserveUrl && details.url !== undefined) throw new DomainError('INVALID_INPUT');
     return this.withTarget(secretTarget(secretId), [], async (snapshot) => {
       const current = secretRecord(snapshot, secretId);
       approve(hasAccess(evaluateSecretAccess(snapshot, actorId, current.id), 'write'));
       checkVersion(current, expectedVersion);
-      // The URL is never sent back to clients, so an omitted `url` keeps the stored one and `''` clears it.
-      const url = input.url === undefined ? current.url : (input.url.trim() || undefined);
       const updated: Secret = {
-        ...current, ...details, url, updatedBy: actorId, version: current.version + 1,
+        ...current, ...details, url: input.preserveUrl ? current.url : details.url, updatedBy: actorId, version: current.version + 1,
         envelope: this.crypto.encryptSecret(current.id, payload),
         envelopeRevision: current.envelopeRevision + 1,
       };
@@ -790,14 +795,19 @@ export class VaultService {
   }
 
   async rotateAllDeks(actorId: Id): Promise<RotationReport> {
-    const initial = await this.store.read({ projects: 'all', secrets: {}, envelopes: false });
-    approve(canRotateDeks(initial, actorId));
+    const authorize = async () => {
+      approve(canRotateDeksForUser(await this.getUser(actorId)));
+    };
+    await authorize();
+    const ids = this.store.secretIds?.() ?? (await this.store.read()).secrets.keys();
     const report: RotationReport = { rotated: [], skipped: [], failures: [], referencedKekVersions: [] };
-    for (const id of initial.secrets.keys()) {
+    for await (const id of ids) {
       try {
-        const rotated = await this.withTarget(secretTarget(id), [], async (snapshot) => {
-          approve(canRotateDeks(snapshot, actorId));
-          const current = secretRecord(snapshot, id);
+        const rotated = await this.store.withLocks([`secret:${id}`], async () => {
+          await authorize();
+          const current = this.store.findSecret
+            ? await this.store.findSecret(id) : (await this.store.read()).secrets.get(id);
+          if (!current) throw new DomainError('NOT_FOUND');
           const envelope = this.crypto.rewrapDek(id, current.envelope);
           if (envelope.kekVersion === current.envelope.kekVersion) return false;
           const updated = { ...current, envelope, envelopeRevision: current.envelopeRevision + 1 };
@@ -808,7 +818,7 @@ export class VaultService {
             })],
           });
           return true;
-        }, { envelopes: true });
+        });
         (rotated ? report.rotated : report.skipped).push(id);
       } catch (error) {
         if (error instanceof DomainError && error.code === 'NOT_FOUND') {
@@ -818,9 +828,10 @@ export class VaultService {
         }
       }
     }
-    const remaining = await this.store.read({ projects: 'all', secrets: {}, envelopes: false });
-    report.referencedKekVersions = [...new Set([...remaining.secrets.values()]
-      .map((secret) => secret.envelope.kekVersion))].sort((left, right) => left - right);
+    report.referencedKekVersions = this.store.referencedKekVersions
+      ? await this.store.referencedKekVersions()
+      : [...new Set([...(await this.store.read()).secrets.values()].map((secret) => secret.envelope.kekVersion))]
+        .sort((left, right) => left - right);
     return report;
   }
 

@@ -1,122 +1,144 @@
 import type { DomainCandidate, ExtRequest, ExtResponse } from '../shared/types.js';
-import { captureFormTarget, isFillableInput, setInputValue, verifyFormTarget } from './form-detector.js';
+import {
+  captureFormTarget, getScopePasswords, isNewPasswordField, setInputValue, verifyFormTarget, verifyUsernameTarget,
+} from './form-detector.js';
+import type { LoginAnchor } from './form-detector.js';
 
 export type SendMessage = <T = unknown>(message: ExtRequest) => Promise<ExtResponse<T>>;
 
-export interface FillOverlay {
+export interface FillPortal {
   host: HTMLElement;
-  open(): Promise<void>;
+  sync(anchors: readonly LoginAnchor[], serverLabel?: string): void;
+  reposition(): void;
+  open(anchor: LoginAnchor): Promise<void>;
   close(): void;
   destroy(): void;
 }
 
-const TRIGGER_SIZE = 22;
-const EDGE_INSET = 6;
-const MENU_WIDTH = 240;
-/** How many page-owned overlays (show-password eyes, clear/submit icons…) we step over at most. */
-const MAX_COLLISION_STEPS = 3;
+const CORNER_SIZE = 11;
 
-/*
- * The host is a zero-size, fixed-position box hung on <html>: it never takes part in the page's
- * layout (no extra flex/grid item, no broken `input + label` / `input ~ .eye` sibling selectors,
- * no new Tab stop). Children are positioned from the field's getBoundingClientRect().
- */
-const OVERLAY_STYLES = `
-  :host { all: initial; position: fixed; top: 0; left: 0; width: 0; height: 0; z-index: 2147483646; font-family: system-ui, sans-serif; }
-  .pws-trigger {
-    position: absolute; display: none; box-sizing: border-box;
-    width: ${TRIGGER_SIZE}px; height: ${TRIGGER_SIZE}px; padding: 0; margin: 0;
-    place-items: center; cursor: pointer;
-    border: 1px solid #334155; border-radius: 50%;
-    background: #0f172a; color: #f8fafc;
-    font: 700 11px/1 system-ui, sans-serif;
-    box-shadow: 0 1px 3px rgba(15,23,42,0.25);
-    opacity: .9;
+const PORTAL_STYLES = `
+  :host {
+    all: initial;
+    position: fixed;
+    inset: 0;
+    pointer-events: none;
+    z-index: 2147483647;
+    font-family: system-ui, -apple-system, sans-serif;
   }
-  .pws-trigger:hover { opacity: 1; }
-  .pws-trigger[data-visible] { display: grid; }
+  .pws-corner {
+    position: fixed;
+    width: ${CORNER_SIZE}px;
+    height: ${CORNER_SIZE}px;
+    padding: 0;
+    margin: 0;
+    border: 0;
+    background: #16a34a;
+    clip-path: polygon(0 0, 0 100%, 100% 100%);
+    cursor: pointer;
+    pointer-events: auto;
+    opacity: 0.92;
+    transition: opacity 0.12s ease, background-color 0.12s ease;
+  }
+  .pws-corner:hover, .pws-corner:focus-visible {
+    background: #15803d;
+    opacity: 1;
+    outline: none;
+  }
   .pws-menu {
-    position: absolute; box-sizing: border-box;
-    width: ${MENU_WIDTH}px; max-width: calc(100vw - 16px); max-height: 280px; overflow: auto;
-    display: grid; gap: 2px; padding: 4px;
-    background: #ffffff; color: #0f172a;
-    border: 1px solid #cbd5e1; border-radius: 8px;
-    box-shadow: 0 8px 24px rgba(15,23,42,0.18);
+    position: fixed;
+    min-width: 220px;
+    max-width: 320px;
+    padding: 4px;
+    background: #ffffff;
+    color: #0f172a;
+    border: 1px solid #cbd5e1;
+    border-radius: 6px;
+    box-shadow: 0 8px 24px rgba(15, 23, 42, 0.18);
+    pointer-events: auto;
   }
-  .pws-menu[hidden] { display: none; }
+  .pws-header {
+    padding: 4px 8px 5px;
+    margin-bottom: 2px;
+    border-bottom: 1px solid #e2e8f0;
+    font-size: 11px;
+    font-weight: 600;
+    color: #166534;
+  }
   .pws-item {
-    display: grid; gap: 1px; width: 100%; text-align: left;
-    padding: 6px 8px; border: 0; background: transparent; cursor: pointer;
-    border-radius: 6px; font: 13px/1.3 system-ui, sans-serif; color: inherit;
+    display: block;
+    width: 100%;
+    text-align: left;
+    padding: 6px 8px;
+    border: 0;
+    background: transparent;
+    cursor: pointer;
+    border-radius: 4px;
+    font-size: 13px;
+    color: inherit;
   }
-  .pws-item:hover, .pws-item:focus-visible { background: #e2e8f0; outline: none; }
-  .pws-meta { font-size: 11px; color: #475569; }
-  .pws-status { margin: 4px 6px; font-size: 12px; color: #475569; }
+  .pws-item:hover, .pws-item:focus-visible {
+    background: #e2e8f0;
+    outline: none;
+  }
+  .pws-meta {
+    display: block;
+    font-size: 11px;
+    color: #475569;
+  }
+  .pws-status {
+    margin: 4px 6px;
+    font-size: 12px;
+    color: #475569;
+  }
 `;
 
 const HOST_LOCKED_STYLES: readonly (readonly [string, string])[] = [
-  ['position', 'fixed'], ['top', '0'], ['left', '0'], ['width', '0'], ['height', '0'],
-  ['display', 'block'], ['z-index', '2147483646'], ['opacity', '1'], ['visibility', 'visible'],
-  ['filter', 'none'], ['transform', 'none'], ['clip-path', 'none'], ['mix-blend-mode', 'normal'],
-  ['zoom', '1'], ['content-visibility', 'visible'], ['pointer-events', 'auto'],
+  ['position', 'fixed'], ['inset', '0'], ['display', 'block'], ['z-index', '2147483647'],
+  ['pointer-events', 'none'], ['opacity', '1'], ['visibility', 'visible'], ['filter', 'none'],
+  ['transform', 'none'], ['clip-path', 'none'], ['mix-blend-mode', 'normal'], ['zoom', '1'],
+  ['content-visibility', 'visible'],
 ];
 /** A fill item must have been really visible this long before a click on it counts. */
 const MIN_VISIBLE_MS = 400;
 
-type Rect = Pick<DOMRect, 'left' | 'top' | 'right' | 'bottom' | 'width' | 'height'>;
-
-/**
- * Finds the right edge for our trigger inside the field, stepping left past anything the page
- * already draws over the field's trailing edge (password "eye", clear button, submit arrow…).
- * Returns null when there is not enough free room left.
- */
-function findTriggerRight(doc: Document, input: HTMLInputElement, host: HTMLElement, rect: Rect): number | null {
-  let right = rect.right - EDGE_INSET;
-  const y = rect.top + rect.height / 2;
-  const elementsFromPoint = typeof doc.elementsFromPoint === 'function' ? doc.elementsFromPoint.bind(doc) : null;
-  for (let step = 0; elementsFromPoint && step < MAX_COLLISION_STEPS; step += 1) {
-    const top = elementsFromPoint(right - TRIGGER_SIZE / 2, y).find((el) => el !== host);
-    if (!top || top === input || top.contains(input)) break;
-    right = Math.min(right, top.getBoundingClientRect().left) - 4;
+function isOffscreen(rect: DOMRect, win: Window | null): boolean {
+  if (rect.width === 0 && rect.height === 0 && rect.left === 0 && rect.top === 0) {
+    // Non-layout environments (e.g., jsdom) report all-zero rects for visible elements.
+    return false;
   }
-  return right - TRIGGER_SIZE >= rect.left + 24 ? right : null;
+  if (rect.width < 12 || rect.height < 12) return true;
+  if (!win) return false;
+  return rect.bottom <= 0 || rect.top >= win.innerHeight || rect.right <= 0 || rect.left >= win.innerWidth;
 }
 
 /**
- * Mounts the PasswShare fill trigger & dropdown strictly inside a `closed` Shadow DOM
- * so webpage scripts cannot read the menu DOM or candidate titles.
- * Never autofills on page load: password reveal happens ONLY on explicit user click of an entry.
- * The trigger is shown only while the field is focused (or the menu is open), is not a Tab stop,
- * and never intercepts Enter: Alt+Shift+P opens the menu, ArrowDown moves into it, Escape closes it.
+ * Mounts a single `position: fixed` `closed` Shadow DOM portal on `document.documentElement`
+ * so webpage form DOM/CSS (including native show-password eye buttons) is never mutated.
+ * Renders tiny green bottom-left corner triggers ONLY when PasswShare has saved logins for this site.
  */
-export function attachFillOverlay(
+export function createFillPortal(
   doc: Document,
-  passwordInput: HTMLInputElement,
   sendMessage: SendMessage,
-): FillOverlay {
-  const win = doc.defaultView;
-  const host = doc.createElement('span');
+  options: {
+    onFilledPassword?: (input: HTMLInputElement, value: string) => void;
+    onEmptyCandidates?: () => void;
+  } = {},
+): FillPortal {
+  const host = doc.createElement('div');
   host.setAttribute('data-passwshare-host', '1');
   // Inline !important beats any page stylesheet: a page cannot fade, hide or shrink our UI with CSS
-  // to make a user click a fill item they cannot see. Script tampering is caught by the
-  // visibility check in `fillCandidate`.
+  // to make a user click a fill item they cannot see. Script tampering and covering elements are
+  // caught by the visibility check in `fillCandidate`.
   for (const [prop, value] of HOST_LOCKED_STYLES) host.style.setProperty(prop, value, 'important');
   const shadow = host.attachShadow({ mode: 'closed' });
 
   const style = doc.createElement('style');
-  style.textContent = OVERLAY_STYLES;
+  style.textContent = PORTAL_STYLES;
   shadow.appendChild(style);
 
-  const trigger = doc.createElement('button');
-  trigger.type = 'button';
-  trigger.className = 'pws-trigger';
-  trigger.tabIndex = -1;
-  trigger.textContent = 'P';
-  trigger.title = 'PasswShare (Alt+Shift+P)';
-  trigger.setAttribute('aria-label', 'PasswShare autofill');
-  trigger.setAttribute('aria-haspopup', 'menu');
-  trigger.setAttribute('aria-expanded', 'false');
-  shadow.appendChild(trigger);
+  const cornerLayer = doc.createElement('div');
+  shadow.appendChild(cornerLayer);
 
   const menu = doc.createElement('div');
   menu.className = 'pws-menu';
@@ -124,8 +146,10 @@ export function attachFillOverlay(
   menu.setAttribute('role', 'menu');
   shadow.appendChild(menu);
 
+  const cornerButtons = new Map<HTMLInputElement, { button: HTMLButtonElement; anchor: LoginAnchor }>();
+  let openAnchor: LoginAnchor | null = null;
   let openTicket = 0;
-  let frame: number | null = null;
+  let mounted = false;
   let filling = false;
 
   /*
@@ -145,6 +169,7 @@ export function attachFillOverlay(
       }
     }, { trackVisibility: true, delay: 100 } as IntersectionObserverInit)
     : null;
+  visibilityObserver?.observe(menu);
 
   const menuReallyVisible = (): boolean => {
     if (visibilityObserver) return visibleSince !== null && Date.now() - visibleSince >= MIN_VISIBLE_MS;
@@ -154,93 +179,96 @@ export function attachFillOverlay(
       : true;
   };
 
-  const raf = (cb: () => void): number =>
-    win?.requestAnimationFrame ? win.requestAnimationFrame(cb) : (setTimeout(cb, 16) as unknown as number);
-  const cancelRaf = (id: number) => {
-    if (win?.cancelAnimationFrame) win.cancelAnimationFrame(id);
-    else clearTimeout(id);
+  const ensureMounted = () => {
+    if (mounted && host.isConnected) return;
+    const root = doc.documentElement ?? doc.body;
+    if (!root) return;
+    root.appendChild(host);
+    mounted = true;
   };
 
-  const fieldIsActive = () =>
-    passwordInput.type.toLowerCase() === 'password' && isFillableInput(passwordInput);
+  const unmountIfEmpty = () => {
+    if (cornerButtons.size === 0 && menu.hidden && host.isConnected) {
+      host.remove();
+      mounted = false;
+    }
+  };
 
-  const position = () => {
-    frame = null;
-    const menuOpen = !menu.hidden;
-    const focused = doc.activeElement === passwordInput || doc.activeElement === host;
-    const rect = passwordInput.getBoundingClientRect();
-    const onScreen = rect.width > 0 && rect.height > 0 && rect.bottom > 0 && rect.right > 0
-      && rect.top < (win?.innerHeight ?? Infinity) && rect.left < (win?.innerWidth ?? Infinity);
-
-    if (!fieldIsActive() || !onScreen || (!focused && !menuOpen)) {
-      trigger.removeAttribute('data-visible');
+  const positionCorner = (input: HTMLInputElement, button: HTMLButtonElement) => {
+    const rect = input.getBoundingClientRect();
+    if (isOffscreen(rect, doc.defaultView)) {
+      button.hidden = true;
       return;
     }
-    // The containing block can be shifted (e.g. a transformed <html>): measure our own origin.
-    const origin = host.getBoundingClientRect();
-    const right = findTriggerRight(doc, passwordInput, host, rect);
-    if (right === null) {
-      trigger.removeAttribute('data-visible');
-    } else {
-      trigger.style.left = `${right - TRIGGER_SIZE - origin.left}px`;
-      trigger.style.top = `${rect.top + (rect.height - TRIGGER_SIZE) / 2 - origin.top}px`;
-      trigger.setAttribute('data-visible', '');
-    }
-
-    if (menuOpen) {
-      const viewportW = win?.innerWidth ?? MENU_WIDTH + 16;
-      const viewportH = win?.innerHeight ?? Infinity;
-      const left = Math.min(Math.max(8, rect.right - MENU_WIDTH), Math.max(8, viewportW - MENU_WIDTH - 8));
-      const below = rect.bottom + 4;
-      const menuH = menu.offsetHeight || 0;
-      const top = below + menuH > viewportH && rect.top - 4 - menuH > 0 ? rect.top - 4 - menuH : below;
-      menu.style.left = `${left - origin.left}px`;
-      menu.style.top = `${top - origin.top}px`;
-    }
+    button.hidden = false;
+    button.style.left = `${Math.round(rect.left + 1)}px`;
+    button.style.top = `${Math.round(rect.bottom - CORNER_SIZE - 1)}px`;
   };
 
-  const schedule = () => {
-    if (frame === null) frame = raf(position);
+  const positionMenu = (anchor: LoginAnchor) => {
+    const rect = anchor.anchorInput.getBoundingClientRect();
+    const win = doc.defaultView;
+    const spaceBelow = win ? win.innerHeight - rect.bottom : 300;
+    const left = Math.max(4, Math.round(rect.left));
+    menu.style.left = `${left}px`;
+    if (spaceBelow < 160 && rect.top > 160) {
+      menu.style.top = '';
+      menu.style.bottom = `${Math.max(4, Math.round((win?.innerHeight ?? 600) - rect.top + 4))}px`;
+    } else {
+      menu.style.bottom = '';
+      menu.style.top = `${Math.round(rect.bottom + 4)}px`;
+    }
   };
 
   const close = () => {
     openTicket += 1;
     visibleSince = null;
+    openAnchor = null;
     menu.hidden = true;
     menu.textContent = '';
-    trigger.setAttribute('aria-expanded', 'false');
-    schedule();
+    unmountIfEmpty();
   };
 
-  const renderStatus = (text: string) => {
+  const renderStatus = (text: string, serverLabel?: string) => {
     menu.textContent = '';
+    if (serverLabel) {
+      const header = doc.createElement('div');
+      header.className = 'pws-header';
+      header.textContent = `PasswShare · ${serverLabel}`;
+      menu.appendChild(header);
+    }
     const p = doc.createElement('p');
     p.className = 'pws-status';
     p.textContent = text;
     menu.appendChild(p);
-    schedule();
   };
 
-  const fillCandidate = async (item: DomainCandidate): Promise<void> => {
-    if (filling) return;
-    if (!menuReallyVisible()) {
-      renderStatus('PasswShare menu is covered by the page. Use the PasswShare popup instead.');
-      return;
-    }
-    // Capture exact target inputs at the moment of explicit click and re-verify before writing.
-    const target = captureFormTarget(passwordInput);
-    if (!verifyFormTarget(target)) {
+  const fillCandidate = async (anchor: LoginAnchor, item: DomainCandidate) => {
+    // 2-step login Step 1 (username only): fill directly from metadata without decrypting password.
+    if (anchor.passwordInput === null) {
+      if (anchor.usernameInput && item.username && verifyUsernameTarget(anchor.usernameInput, anchor.form)) {
+        setInputValue(anchor.usernameInput, item.username);
+      }
       close();
       return;
     }
-    // Removing the clicked item below would blur it and close the menu (cancelling this fill):
-    // hand focus back to the field first.
-    if (doc.activeElement !== passwordInput) passwordInput.focus({ preventScroll: true });
+
+    if (filling) return;
+    if (!menuReallyVisible()) {
+      renderStatus('PasswShare menu is covered by the page. Use the PasswShare popup instead.', item.serverLabel);
+      return;
+    }
+    const target = captureFormTarget(anchor.passwordInput, anchor.usernameInput);
+    if (!verifyFormTarget(target) || isNewPasswordField(target.passwordInput, getScopePasswords(target.passwordInput))) {
+      close();
+      return;
+    }
+
     const mine = openTicket;
     filling = true;
     let response: ExtResponse<{ username: string; password: string }>;
     try {
-      renderStatus('Revealing…');
+      renderStatus('Revealing…', item.serverLabel);
       response = await sendMessage<{ username: string; password: string }>({
         type: 'REVEAL_FOR_FILL',
         secretId: item.id,
@@ -248,66 +276,79 @@ export function attachFillOverlay(
     } finally {
       filling = false;
     }
-    // Closed (Escape, click outside, profile change) while the reveal was in flight: do not fill.
+    // Closed (Escape, click outside, another field's menu) while the reveal was in flight: do not fill.
     if (mine !== openTicket) return;
-    if (!response.ok) {
-      if (response.error === 'FILL_EXPIRED') {
-        // The background was restarted and forgot this menu's handles: show a fresh list right away
-        // instead of an error. Never auto-fill from it: the active server may differ from the old list.
-        const fresh = await loadCandidates(mine);
-        if (fresh) renderCandidates(fresh, 'List refreshed. Pick the login again.');
-        return;
-      }
-      renderStatus(response.error === 'AUTHENTICATION_FAILED' ? 'Sign in via PasswShare popup.' : `Fill failed: ${response.error}`);
+    if (!response.ok && response.error === 'FILL_EXPIRED') {
+      // The background was restarted and forgot this menu's handles: show a fresh list right away
+      // instead of an error. Never auto-fill from it: the active server may differ from the old list.
+      await open(anchor, 'List refreshed. Pick the login again.');
       return;
     }
-    if (!verifyFormTarget(target)) {
+    if (!response.ok) {
+      renderStatus(
+        response.error === 'AUTHENTICATION_FAILED' ? 'Sign in via PasswShare popup.' : `Fill failed: ${response.error}`,
+        item.serverLabel,
+      );
+      return;
+    }
+    if (!verifyFormTarget(target) || isNewPasswordField(target.passwordInput, getScopePasswords(target.passwordInput))) {
       close();
       return;
     }
     if (target.usernameInput && response.data.username) {
       setInputValue(target.usernameInput, response.data.username);
       // Re-verify password target after username input/change listeners ran on the host page.
-      if (!verifyFormTarget(target)) {
+      if (!verifyFormTarget(target) || isNewPasswordField(target.passwordInput, getScopePasswords(target.passwordInput))) {
         close();
         return;
       }
     }
+    // Mark as PasswShare-filled BEFORE setInputValue so synchronous requestSubmit() handlers do not trigger save.
+    options.onFilledPassword?.(target.passwordInput, response.data.password);
     setInputValue(target.passwordInput, response.data.password);
     close();
-    passwordInput.focus({ preventScroll: true });
   };
 
-  const items = () => [...menu.querySelectorAll<HTMLButtonElement>('.pws-item')];
+  const open = async (anchor: LoginAnchor, note?: string) => {
+    ensureMounted();
+    const mine = ++openTicket;
+    openAnchor = anchor;
+    menu.hidden = false;
+    positionMenu(anchor);
+    renderStatus('Loading…');
 
-  /** Fetches candidates for this page; null when the menu was closed or reopened meanwhile. */
-  const loadCandidates = async (mine: number): Promise<DomainCandidate[] | null> => {
     const response = await sendMessage<DomainCandidate[]>({ type: 'GET_DOMAIN_CANDIDATES' });
-    if (mine !== openTicket) return null;
+    if (mine !== openTicket) return;
     if (!response.ok) {
+      if (response.error === 'AUTHENTICATION_FAILED' || response.error === 'LOCKED') {
+        options.onEmptyCandidates?.();
+      }
       renderStatus(response.error === 'AUTHENTICATION_FAILED' ? 'Sign in via PasswShare popup.' : `Error: ${response.error}`);
-      return null;
+      return;
     }
-    return response.data;
-  };
-
-  const renderCandidates = (list: DomainCandidate[], note?: string) => {
-    if (list.length === 0) {
+    if (response.data.length === 0) {
+      options.onEmptyCandidates?.();
       renderStatus('No saved logins for this site.');
       return;
     }
+
     menu.textContent = '';
+    const serverLabel = response.data[0]?.serverLabel;
+    const header = doc.createElement('div');
+    header.className = 'pws-header';
+    header.textContent = serverLabel ? `PasswShare · ${serverLabel}` : 'PasswShare';
+    menu.appendChild(header);
     if (note) {
       const p = doc.createElement('p');
       p.className = 'pws-status';
       p.textContent = note;
       menu.appendChild(p);
     }
-    for (const item of list) {
+
+    for (const item of response.data) {
       const btn = doc.createElement('button');
       btn.type = 'button';
       btn.className = 'pws-item';
-      btn.tabIndex = -1;
       btn.setAttribute('role', 'menuitem');
       const title = doc.createElement('span');
       title.textContent = item.title;
@@ -319,105 +360,102 @@ export function attachFillOverlay(
         btn.appendChild(meta);
       }
       btn.addEventListener('click', () => {
-        void fillCandidate(item);
+        void fillCandidate(anchor, item);
       });
       menu.appendChild(btn);
     }
-    schedule();
+    positionMenu(anchor);
   };
 
-  const open = async () => {
-    const mine = ++openTicket;
-    menu.hidden = false;
-    trigger.setAttribute('aria-expanded', 'true');
-    renderStatus('Loading…');
-    const list = await loadCandidates(mine);
-    if (list) renderCandidates(list);
-  };
-
-  // Keep focus in the page field while clicking our UI, so the trigger does not vanish mid-click.
-  trigger.addEventListener('mousedown', (event) => event.preventDefault());
-  menu.addEventListener('mousedown', (event) => event.preventDefault());
-  trigger.addEventListener('click', () => {
-    if (menu.hidden) void open();
-    else close();
-  });
-
-  menu.addEventListener('keydown', (event) => {
-    const list = items();
-    const index = list.indexOf(shadow.activeElement as HTMLButtonElement);
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      close();
-      passwordInput.focus({ preventScroll: true });
-    } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-      event.preventDefault();
-      const delta = event.key === 'ArrowDown' ? 1 : -1;
-      list[(index + delta + list.length) % list.length]?.focus();
-    }
-  });
-
-  // Field-level keys: only Escape / ArrowDown while OUR menu is open. Enter is never touched.
-  const onFieldKeyDown = (event: KeyboardEvent) => {
+  const onOutsideClick = (event: MouseEvent) => {
     if (menu.hidden) return;
-    if (event.key === 'Escape') {
-      event.preventDefault();
-      close();
-    } else if (event.key === 'ArrowDown') {
-      const first = items()[0];
-      if (first) {
-        event.preventDefault();
-        first.focus();
-      }
-    }
+    const path = typeof event.composedPath === 'function' ? event.composedPath() : [];
+    if (path.includes(host) || event.target === host) return;
+    close();
   };
 
-  const onFocusOut = (event: FocusEvent) => {
-    const next = event.relatedTarget;
-    if (next === host || next === passwordInput) return;
-    if (!menu.hidden) close();
-    schedule();
+  const onEscape = (event: KeyboardEvent) => {
+    if (event.key === 'Escape' && !menu.hidden) close();
   };
 
-  const onDocPointerDown = (event: Event) => {
-    if (menu.hidden) return;
-    const path = event.composedPath();
-    if (!path.includes(host) && !path.includes(passwordInput)) close();
-  };
-
-  passwordInput.addEventListener('focus', schedule);
-  passwordInput.addEventListener('focusout', onFocusOut);
-  passwordInput.addEventListener('keydown', onFieldKeyDown);
-  host.addEventListener('focusout', onFocusOut);
-  doc.addEventListener('pointerdown', onDocPointerDown, true);
-  win?.addEventListener('scroll', schedule, { capture: true, passive: true });
-  win?.addEventListener('resize', schedule, { passive: true });
-  const resizeObserver = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(schedule) : null;
-  resizeObserver?.observe(passwordInput);
-  visibilityObserver?.observe(menu);
-
-  (doc.documentElement ?? doc.body).appendChild(host);
-  schedule();
+  doc.addEventListener('mousedown', onOutsideClick, true);
+  doc.addEventListener('keydown', onEscape, true);
 
   return {
     host,
-    async open() {
-      await open();
+
+    sync(anchors: readonly LoginAnchor[], serverLabel?: string) {
+      const nextInputs = new Set(anchors.map((a) => a.anchorInput));
+      for (const [input, entry] of cornerButtons) {
+        if (!nextInputs.has(input)) {
+          entry.button.remove();
+          cornerButtons.delete(input);
+        }
+      }
+      if (anchors.length > 0) ensureMounted();
+
+      const labelText = serverLabel ? `PasswShare (${serverLabel})` : 'PasswShare autofill';
+      for (const anchor of anchors) {
+        let entry = cornerButtons.get(anchor.anchorInput);
+        if (!entry) {
+          const button = doc.createElement('button');
+          button.type = 'button';
+          button.className = 'pws-corner';
+          button.tabIndex = -1;
+          button.setAttribute('aria-label', labelText);
+          button.title = labelText;
+          button.addEventListener('mousedown', (e) => {
+            // Keep input focus intact when toggling the menu.
+            e.preventDefault();
+          });
+          button.addEventListener('click', () => {
+            const current = cornerButtons.get(anchor.anchorInput)?.anchor ?? anchor;
+            if (!menu.hidden && openAnchor?.anchorInput === current.anchorInput) close();
+            else void open(current);
+          });
+          cornerLayer.appendChild(button);
+          entry = { button, anchor };
+          cornerButtons.set(anchor.anchorInput, entry);
+        } else {
+          entry.anchor = anchor;
+          entry.button.setAttribute('aria-label', labelText);
+          entry.button.title = labelText;
+        }
+        positionCorner(anchor.anchorInput, entry.button);
+      }
+
+      if (openAnchor && !openAnchor.anchorInput.isConnected) close();
+      unmountIfEmpty();
     },
+
+    reposition() {
+      for (const [input, entry] of cornerButtons) {
+        if (!input.isConnected) {
+          entry.button.remove();
+          cornerButtons.delete(input);
+        } else {
+          positionCorner(input, entry.button);
+        }
+      }
+      if (openAnchor) {
+        if (!openAnchor.anchorInput.isConnected) close();
+        else positionMenu(openAnchor);
+      }
+      unmountIfEmpty();
+    },
+
+    open,
     close,
+
     destroy() {
       close();
-      if (frame !== null) cancelRaf(frame);
-      frame = null;
-      passwordInput.removeEventListener('focus', schedule);
-      passwordInput.removeEventListener('focusout', onFocusOut);
-      passwordInput.removeEventListener('keydown', onFieldKeyDown);
-      doc.removeEventListener('pointerdown', onDocPointerDown, true);
-      win?.removeEventListener('scroll', schedule, { capture: true });
-      win?.removeEventListener('resize', schedule);
-      resizeObserver?.disconnect();
+      doc.removeEventListener('mousedown', onOutsideClick, true);
+      doc.removeEventListener('keydown', onEscape, true);
       visibilityObserver?.disconnect();
+      for (const entry of cornerButtons.values()) entry.button.remove();
+      cornerButtons.clear();
       host.remove();
+      mounted = false;
     },
   };
 }

@@ -1,6 +1,7 @@
+import type { SavedLayout } from '@passw-share/core';
 import type {
   Category, CreateSecretInput, Id, ProfileStatus, Project, PublicUser, SecretPayload, SecretSummary,
-  SessionStatus, UnlockMode,
+  SessionStatus, UnlockMode, UpdateSecretInput,
 } from '../shared/types.js';
 import { validateApiBaseUrl } from '../shared/url.js';
 import type { SessionStore, StoredSession } from './session-store.js';
@@ -20,10 +21,11 @@ export class ExtensionApiError extends Error {
 }
 
 interface RequestOptions {
-  method?: 'GET' | 'POST';
+  method?: 'GET' | 'POST' | 'PATCH' | 'PUT';
   body?: unknown;
   query?: Record<string, string | undefined>;
   profileId?: Id;
+  recordActivity?: boolean;
 }
 
 interface RefreshEntry {
@@ -33,6 +35,10 @@ interface RefreshEntry {
 }
 
 const errorCodePattern = /^[A-Z][A-Z_]{1,63}$/;
+
+function refreshDenied(status: number): boolean {
+  return status === 401 || status === 403;
+}
 
 function parseRetryAfter(header: string | null): number | undefined {
   const value = header?.trim();
@@ -122,6 +128,7 @@ export class BackgroundApiClient {
   readonly #generations = new Map<Id, number>();
   readonly #refreshing = new Map<Id, RefreshEntry>();
   readonly #lock: VaultLockManager;
+  readonly #onSessionCleared?: () => Promise<void> | void;
   #selectionGeneration = 0;
   #unlocking: Promise<SessionStatus> | null = null;
   #writeChain: Promise<void> = Promise.resolve();
@@ -130,8 +137,14 @@ export class BackgroundApiClient {
     private readonly settings: SettingsStore,
     private readonly sessions: SessionStore,
     lock?: VaultLockManager,
+    options?: { onSessionCleared?: () => Promise<void> | void },
   ) {
     this.#lock = lock ?? createVaultLockManager(settings, sessions);
+    this.#onSessionCleared = options?.onSessionCleared;
+  }
+
+  async #notifySessionCleared(): Promise<void> {
+    await this.#onSessionCleared?.();
   }
 
   selectionGeneration(): number {
@@ -155,6 +168,17 @@ export class BackgroundApiClient {
     return next;
   }
 
+  async getWebAppUrl(profileId: Id): Promise<string | null> {
+    const base = await this.settings.getApiBaseUrl(profileId);
+    if (!base) return null;
+    const response = await this.#rawFetch(buildUrl(base, '/server-info'), { method: 'GET' });
+    if (!response.ok) return null;
+    const data = await readJson(response);
+    if (!data || typeof data !== 'object' || !('webAppUrl' in data) || typeof data.webAppUrl !== 'string') return null;
+    validateApiBaseUrl(data.webAppUrl);
+    return new URL(data.webAppUrl).href;
+  }
+
   async getStatus(): Promise<SessionStatus> {
     await this.#serializeWrite(() => this.#lock.ensureUnlocked());
     const state = await this.settings.load();
@@ -175,6 +199,8 @@ export class BackgroundApiClient {
       idleLockMinutes: state.idleLockMinutes,
       locked,
       hasEncryptedVault: state.encryptedVault !== null,
+      savePromptEnabled: state.savePromptEnabled,
+      neverSaveDomains: state.neverSaveDomains,
     };
   }
 
@@ -189,6 +215,7 @@ export class BackgroundApiClient {
         for (const profileId of this.#generations.keys()) {
           this.#bumpGeneration(profileId);
         }
+        await this.#notifySessionCleared();
       }
     });
   }
@@ -207,6 +234,7 @@ export class BackgroundApiClient {
         this.#refreshing.delete(profile.id);
         await this.sessions.delete(profile.id);
         await this.#lock.syncEncryptedVault(await this.sessions.getAll());
+        await this.#notifySessionCleared();
       }
       return profile.apiBaseUrl;
     });
@@ -216,6 +244,7 @@ export class BackgroundApiClient {
     await this.#serializeWrite(async () => {
       await this.settings.setActiveProfile(profileId);
       this.#selectionGeneration += 1;
+      await this.#notifySessionCleared();
     });
     return this.getStatus();
   }
@@ -231,6 +260,7 @@ export class BackgroundApiClient {
       await this.sessions.delete(profileId);
       await this.settings.removeProfile(profileId);
       await this.#lock.syncEncryptedVault(await this.sessions.getAll());
+      await this.#notifySessionCleared();
       return { apiBaseUrl: target?.apiBaseUrl, session: existing };
     });
     if (removed.apiBaseUrl && removed.session && removed.session.apiBaseUrl === removed.apiBaseUrl) {
@@ -354,6 +384,7 @@ export class BackgroundApiClient {
       this.#selectionGeneration += 1;
       await this.sessions.delete(targetId);
       await this.#lock.syncEncryptedVault(await this.sessions.getAll());
+      await this.#notifySessionCleared();
       return { apiBaseUrl: profile?.apiBaseUrl, session };
     });
     if (cleared?.apiBaseUrl && cleared.session && cleared.session.apiBaseUrl === cleared.apiBaseUrl) {
@@ -366,6 +397,7 @@ export class BackgroundApiClient {
 
   async setUnlockMode(mode: UnlockMode, options: { idleLockMinutes?: number; masterPassword?: string } = {}): Promise<SessionStatus> {
     await this.#serializeWrite(async () => {
+      if (!await this.#lock.ensureUnlocked()) throw new ExtensionApiError('LOCKED', 401);
       const allSessions = await this.sessions.getAll();
       await this.#lock.setUnlockMode(mode, options, allSessions);
     });
@@ -389,7 +421,7 @@ export class BackgroundApiClient {
             body: JSON.stringify({ refreshToken: entry.refreshToken }),
           });
           const data = await readJson(response);
-          if (response.status === 401 || response.status === 403) {
+          if (refreshDenied(response.status)) {
             // Permanently revoked on server: drop from persisted bundle.
             merged.delete(entry.profileId);
             await this.#serializeWrite(async () => {
@@ -458,6 +490,7 @@ export class BackgroundApiClient {
         this.#bumpGeneration(profileId);
       }
       await this.#lock.lockNow();
+      await this.#notifySessionCleared();
     });
     return this.getStatus();
   }
@@ -466,7 +499,11 @@ export class BackgroundApiClient {
     await this.#serializeWrite(async () => {
       this.#refreshing.clear();
       this.#selectionGeneration += 1;
+      for (const profileId of this.#generations.keys()) {
+        this.#bumpGeneration(profileId);
+      }
       await this.#lock.resetEncryptedVault();
+      await this.#notifySessionCleared();
     });
     return this.getStatus();
   }
@@ -474,6 +511,28 @@ export class BackgroundApiClient {
   async activeProfileId(): Promise<Id | null> {
     const state = await this.settings.load();
     return state.activeProfileId;
+  }
+
+  async activeProfileInfo(): Promise<{ id: Id; label: string } | null> {
+    const state = await this.settings.load();
+    const active = state.profiles.find((p) => p.id === state.activeProfileId) ?? state.profiles[0] ?? null;
+    return active ? { id: active.id, label: active.label } : null;
+  }
+
+  async getSavePromptSettings(): Promise<{ savePromptEnabled: boolean; neverSaveDomains: string[] }> {
+    const state = await this.settings.load();
+    return { savePromptEnabled: state.savePromptEnabled, neverSaveDomains: state.neverSaveDomains };
+  }
+
+  async setSavePromptSettings(update: {
+    enabled?: boolean;
+    addNeverDomain?: string;
+    removeNeverDomain?: string;
+  }): Promise<SessionStatus> {
+    await this.#serializeWrite(async () => {
+      await this.settings.setSavePromptSettings(update);
+    });
+    return this.getStatus();
   }
 
   listProjects(profileId?: Id): Promise<Project[]> {
@@ -486,10 +545,15 @@ export class BackgroundApiClient {
     });
   }
 
-  listSecrets(filter: { projectId?: Id; domain?: string }, profileId?: Id): Promise<SecretSummary[]> {
+  listSecrets(
+    filter: { projectId?: Id; domain?: string },
+    profileId?: Id,
+    options?: { recordActivity?: boolean },
+  ): Promise<SecretSummary[]> {
     return this.#authedRequest<SecretSummary[]>('/secrets', {
       query: filter,
       ...(profileId ? { profileId } : {}),
+      ...(options?.recordActivity !== undefined ? { recordActivity: options.recordActivity } : {}),
     });
   }
 
@@ -505,6 +569,26 @@ export class BackgroundApiClient {
       method: 'POST',
       body: input,
       ...(profileId ? { profileId } : {}),
+    });
+  }
+
+  backup(input: { projectId: Id; action: 'import' | 'export'; password: string; archive?: unknown }, profileId?: Id) {
+    const { projectId, action, password, archive } = input;
+    return this.#authedRequest('/projects/' + encodeURIComponent(projectId) + '/backup/' + (action === 'import' ? 'import' : 'export'), {
+      profileId, method: 'POST', body: { password, archive },
+    });
+  }
+
+  personalLayout(profileId: Id | undefined, layout?: SavedLayout): Promise<SavedLayout> {
+    return this.#authedRequest('/me/personal-layout', {
+      ...(profileId ? { profileId } : {}),
+      ...(layout ? { method: 'PUT', body: layout } : { recordActivity: false }),
+    });
+  }
+
+  updateSecret(secretId: Id, input: UpdateSecretInput, profileId?: Id): Promise<SecretSummary> {
+    return this.#authedRequest<SecretSummary>(`/secrets/${encodeURIComponent(secretId)}`, {
+      method: 'PATCH', body: input, ...(profileId ? { profileId } : {}),
     });
   }
 
@@ -534,12 +618,13 @@ export class BackgroundApiClient {
     if (!profile) throw new ExtensionApiError('API_URL_NOT_CONFIGURED');
 
     const session = await this.#activeSession(profile.id, profile.apiBaseUrl);
+    const shouldRecordActivity = options.recordActivity ?? true;
     const first = await this.#sendWithToken(profile.apiBaseUrl, path, options, session.accessToken);
     if (startLockGen !== this.#lock.generation()) throw new ExtensionApiError('LOCKED', 401);
     if (first.status !== 401) {
       const parsed = await this.#parseResponse<T>(first);
       if (startLockGen !== this.#lock.generation()) throw new ExtensionApiError('LOCKED', 401);
-      await this.#lock.recordActivity();
+      if (shouldRecordActivity) await this.#lock.recordActivity();
       return parsed;
     }
 
@@ -560,12 +645,13 @@ export class BackgroundApiClient {
         if (refreshed.generation === this.#generationOf(profile.id)) {
           await this.sessions.delete(profile.id);
           await this.#lock.syncEncryptedVault(await this.sessions.getAll());
+          await this.#notifySessionCleared();
         }
       });
     }
     const parsed = await this.#parseResponse<T>(second);
     if (startLockGen !== this.#lock.generation()) throw new ExtensionApiError('LOCKED', 401);
-    await this.#lock.recordActivity();
+    if (shouldRecordActivity) await this.#lock.recordActivity();
     return parsed;
   }
 
@@ -629,16 +715,18 @@ export class BackgroundApiClient {
           if (startLockGen !== this.#lock.generation() || failedSession.generation !== this.#generationOf(profileId)) {
             return null;
           }
-          if (response.status === 401 || response.status === 403) {
+          if (!response.ok) {
+            if (!refreshDenied(response.status)) throw toError(response, data);
             await this.sessions.delete(profileId);
             await this.#lock.syncEncryptedVault(await this.sessions.getAll());
+            await this.#notifySessionCleared();
             return null;
           }
           // 5xx, 429 or a proxy error page says nothing about the token: keep it and let the next call retry.
           if (!response.ok) return null;
           const tokens = typeof data === 'object' && data !== null ? (data as Record<string, unknown>) : null;
           if (!tokens || !isNonEmptyString(tokens.accessToken) || !isNonEmptyString(tokens.refreshToken)) {
-            return null;
+            throw new ExtensionApiError('INTERNAL_ERROR', response.status);
           }
           const updated: StoredSession = {
             ...failedSession,
@@ -649,8 +737,6 @@ export class BackgroundApiClient {
           await this.#lock.syncEncryptedVault(await this.sessions.getAll());
           return updated;
         });
-      } catch {
-        return null;
       } finally {
         if (this.#refreshing.get(profileId)?.promise === promise) {
           this.#refreshing.delete(profileId);

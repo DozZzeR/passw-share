@@ -8,6 +8,19 @@ import { mapError } from '../src/http/error-handler.js';
 import { randomKekHex, setup } from './helpers.js';
 
 describe('directory routes, healthcheck, env parsing & db boundaries', () => {
+  it('advertises the configured web page independently of the API request host', async () => {
+    const app = buildApp({
+      store: new InMemoryVaultStore(), crypto: createVaultCrypto(new KeyRing({ 1: Buffer.alloc(32, 1) }, 1)),
+      config: { webAppUrl: 'https://team.example/vault/' },
+    });
+    try {
+      const response = await app.inject({ method: 'GET', url: '/server-info', headers: { host: 'localhost' } });
+      expect(response.statusCode).toBe(200);
+      expect(response.json()).toEqual({ webAppUrl: 'https://team.example/vault/' });
+    } finally {
+      await app.close();
+    }
+  });
   it('exposes /health with 200 ok and 503 when healthCheck fails', async () => {
     const store = new InMemoryVaultStore();
     const crypto = createVaultCrypto(new KeyRing({ 1: Buffer.alloc(32, 1) }, 1));

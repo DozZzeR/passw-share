@@ -67,6 +67,63 @@ function setup(store = new InMemoryVaultStore(world())) {
 }
 
 describe('vault access and lifecycle', () => {
+  it('checks the current project before decrypting for an agent key, including concurrent moves', async () => {
+    const { vault, create, shareSecret, decryptSecret } = setup();
+    const secret = await create('alpha');
+    await shareSecret(secret.id, 'reader');
+    const [moved, ...reveals] = await Promise.all([
+      vault.moveSecret('owner', secret.id, { expectedVersion: secret.version, projectId: 'private', preserveSecretGrants: true }),
+      ...Array.from({ length: 4 }, () => vault.revealSecret('reader', secret.id, { keyId: 'test-agent-key' }).then(
+        (res) => ({ ok: true as const, res }),
+        (err: unknown) => ({ ok: false as const, err }),
+      )),
+    ]);
+    expect(moved.projectId).toBe('private');
+    for (const outcome of reveals) {
+      if (outcome.ok) expect(outcome.res).toEqual(payload);
+      else expect(outcome.err).toMatchObject(forbidden);
+    }
+    decryptSecret.mockClear();
+    expect(await vault.listSecrets('reader', undefined, undefined, true)).toEqual([]);
+    await expect(vault.revealSecret('reader', secret.id, { keyId: 'test-agent-key' })).rejects.toMatchObject(forbidden);
+    expect(decryptSecret).not.toHaveBeenCalled();
+    expect(await vault.revealSecret('reader', secret.id)).toEqual(payload);
+  });
+
+  it('can preserve, replace and explicitly clear an existing URL without revealing it in summaries', async () => {
+    const { store, vault, create } = setup();
+    const secret = await create();
+    let version = secret.version;
+    for (const [options, expectedUrl] of [
+      [{ preserveUrl: true }, marker],
+      [{ url: 'https://new.example.test' }, 'https://new.example.test'],
+      [{}, undefined],
+    ] as const) {
+      const updated = await vault.updateSecret('owner', secret.id, { ...options, expectedVersion: version, title: 'Updated', payload });
+      expect(updated).not.toHaveProperty('url');
+      expect((await store.read()).secrets.get(secret.id)?.url).toBe(expectedUrl);
+      version = updated.version;
+    }
+    await expect(vault.updateSecret('owner', secret.id, {
+      preserveUrl: true, url: 'https://conflict.example.test', expectedVersion: version, title: 'Bad', payload,
+    })).rejects.toMatchObject({ code: 'INVALID_INPUT' });
+  });
+
+  it('audits user status transitions and writes no audit event when unauthorized', async () => {
+    const { store, vault } = setup();
+    const before = store.readAudit().length;
+    await expect(vault.setUserStatus('owner', 'reader', 'disabled')).rejects.toMatchObject(forbidden);
+    expect(store.readAudit()).toHaveLength(before);
+
+    await vault.setUserStatus('root', 'reader', 'disabled');
+    await vault.setUserStatus('root', 'reader', 'active');
+    const statusEvents = store.readAudit().filter((e) => e.action === 'user.status_changed');
+    expect(statusEvents).toEqual([
+      expect.objectContaining({ actorId: 'root', targetId: 'reader', meta: expect.objectContaining({ previous: 'active', current: 'disabled' }) }),
+      expect.objectContaining({ actorId: 'root', targetId: 'reader', meta: expect.objectContaining({ previous: 'disabled', current: 'active' }) }),
+    ]);
+  });
+
   it('registers one personal workspace and project per normalized email, atomically', async () => {
     const { store, vault } = setup();
     const registrations = await Promise.allSettled([' Alice@Example.test ', 'alice@example.test']
@@ -159,8 +216,6 @@ describe('vault access and lifecycle', () => {
     await expect(vault.revokeAccess('reader', role.id)).rejects.toMatchObject(forbidden);
     const updated = await vault.updateSecret('reader', secret.id, { expectedVersion: 1, title: 'Updated', payload });
     expect(updated.version).toBe(2);
-    // The URL is never returned to clients: an edit that omits it must keep it.
-    expect((await store.read()).secrets.get(secret.id)?.url).toBe(marker);
     await expect(vault.deleteSecret('reader', secret.id, 1)).rejects.toMatchObject(conflict);
     expect(await vault.revokeAccess('owner', role.id)).toBe(true);
     expect(await access()).toBe('read');
@@ -172,18 +227,6 @@ describe('vault access and lifecycle', () => {
     await expect(vault.revealSecret('reader', secret.id)).rejects.toMatchObject(forbidden);
     await vault.revokeAccess('owner', project.id);
     expect(await access()).toBe('none');
-  });
-
-  it('keeps the stored URL on edits that omit it and clears it on an explicit empty value', async () => {
-    const { store, vault, create } = setup();
-    const secret = await create();
-    const urlOf = async () => (await store.read()).secrets.get(secret.id)?.url;
-    await vault.updateSecret('owner', secret.id, { expectedVersion: 1, title: 'Kept', payload });
-    expect(await urlOf()).toBe(marker);
-    await vault.updateSecret('owner', secret.id, { expectedVersion: 2, title: 'New', url: 'https://new.example.test', payload });
-    expect(await urlOf()).toBe('https://new.example.test');
-    await vault.updateSecret('owner', secret.id, { expectedVersion: 3, title: 'Cleared', url: '', payload });
-    expect(await urlOf()).toBeUndefined();
   });
 
   it('rejects foreign categories and project roles when granting and evaluating legacy data', async () => {
