@@ -349,8 +349,7 @@ async function applyChange(client: PoolClient, change: VaultChange, audit: reado
       ON CONFLICT (project_id, user_id) DO UPDATE SET role = EXCLUDED.role
     `, [member.projectId, member.userId, member.role]);
   }
-  if (change.secret) {
-    const { id, expected, value } = change.secret;
+  for (const { id, expected, value } of change.secrets ?? (change.secret ? [change.secret] : [])) {
     if (value && value.id !== id) throw new DomainError('INVALID_INPUT');
     if (expected === null) {
       if (!value) throw new DomainError('VERSION_CONFLICT');

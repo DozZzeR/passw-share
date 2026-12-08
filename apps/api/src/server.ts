@@ -66,7 +66,7 @@ export async function startServer(options: StartServerOptions = {}): Promise<Run
     }
 
     app = buildApp({
-      layouts: new PostgresLayoutStore(pool),
+      layouts: new PostgresLayoutStore(pool, () => store.activeClient()),
       store, crypto, sessions, invites, connectCodes, agents, config: settings.apiConfig,
       rateLimits: new PostgresRateLimitStore(pool),
       healthCheck: () => store.ping(),

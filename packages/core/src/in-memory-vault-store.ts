@@ -104,23 +104,24 @@ export class InMemoryVaultStore implements VaultStore {
 
   async commit(change: VaultChange): Promise<void> {
     const state = this.#state;
-    let secrets = state.secrets;
-    if (change.secret) {
-      const { id, expected, value } = change.secret;
+    const updates = change.secrets ?? (change.secret ? [change.secret] : []);
+    const updated = updates.length ? new Map(state.secrets) : undefined;
+    const secrets = updated ?? state.secrets;
+    if (updated) for (const { id, expected, value } of updates) {
       const current = secrets.get(id);
       if (expected === null ? current !== undefined :
         !current || current.version !== expected.version ||
           current.envelopeRevision !== expected.envelopeRevision) {
         throw new DomainError('VERSION_CONFLICT');
       }
-      const updated = new Map(secrets);
+
       if (value) {
         if (value.id !== id) throw new DomainError('INVALID_INPUT');
         updated.set(id, copy(value));
       } else {
         updated.delete(id);
       }
-      secrets = updated;
+
     }
 
     const audit = change.audit.map(makeAuditEvent);

@@ -1,3 +1,5 @@
+import { createBackupService } from './services/backup-service.js';
+import { backupRoutes } from './routes/backups.js';
 import { VaultService } from '@passw-share/core';
 import type { VaultCrypto, VaultStore } from '@passw-share/core';
 import Fastify from 'fastify';
@@ -112,7 +114,9 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   authRoutes(app, services);
   agentRoutes(app, services);
   userRoutes(app, services);
-  personalLayoutRoutes(app, deps.layouts ?? new MemoryLayoutStore());
+  const layouts = deps.layouts ?? new MemoryLayoutStore();
+  personalLayoutRoutes(app, layouts);
+  backupRoutes(app, createBackupService(deps.store, deps.crypto, services, layouts));
   workspaceRoutes(app, services);
   projectRoutes(app, services);
   groupRoutes(app, services);

@@ -21,6 +21,21 @@ Open `http://localhost:8080`.
 
 ---
 
+## Portable vault backups
+
+Open **Encrypted backup** in Personal in the extension or the web vault. Enter your current account password to authorize the operation. It also encrypts the file by default. Select **Use a different backup password** to set a separate passphrase or to open an archive made with a different password. Store the passphrase separately from the file. To transfer accounts or servers, sign into the destination, select its Personal vault and import the file. The source account email is not required. Password changes do not change the password of an existing file.
+
+Project owners can export and import their project from the web vault. To delegate to a current project administrator, set `PROJECT_BACKUP_ADMINS` or `PROJECT_RESTORE_ADMINS` to comma-separated `projectId:userId` pairs and recreate the API container. Existing shares and memberships belong to the target server. The archive carries entry data, categories and Personal folders. Import appends entries and maps folders to their new identifiers. Importing the same file again skips its existing entries. The limit per file is 5,000 entries and 15 MiB of unencrypted JSON.
+
+On a trusted Compose host, use the operator console for a full PostgreSQL backup or an isolated recovery drill:
+
+```sh
+python3 docker/server-backup.py backup /secure/backups
+python3 docker/server-backup.py restore /secure/backups/passwshare-example.dump
+```
+
+The console requires local Compose access and prompts for an application account. Superadmins may run both operations. Delegate them independently to active server admins using comma-separated user IDs in `SERVER_BACKUP_ADMINS` and `SERVER_RESTORE_ADMINS`. The console authenticates against the running API. Operators with host-level Docker access already control the database and can use the offline recovery procedure below. Restore trusted server dumps only. Restore creates a new database and prints its name. Verify it with the matching KEKs, rerun runtime-role provisioning for that database, and invalidate recovered sessions and agent keys before promoting it. PostgreSQL dumps also contain account and session metadata and require protected backup storage.
+
 ## 2. Backup Strategy (Strict Separation of DB and KEK)
 
 **Rule:** Never store PostgreSQL dumps and Master KEKs in the same backup bucket or location.

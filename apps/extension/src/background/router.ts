@@ -85,6 +85,10 @@ export function createMessageRouter(
 
     try {
       switch (message.type) {
+        case 'VAULT_BACKUP': {
+          const profileId = await requireExpectedProfile(message.profileId);
+          return { ok: true, data: await client.backup(message, profileId) };
+        }
         case 'GET_PERSONAL_LAYOUT':
         case 'SAVE_PERSONAL_LAYOUT': {
           const profileId = await requireExpectedProfile(message.profileId);

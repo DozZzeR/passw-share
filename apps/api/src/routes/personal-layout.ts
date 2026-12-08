@@ -5,7 +5,7 @@ import { requireHumanAuth } from '../http/auth-plugin.js';
 import type { LayoutStore } from '../services/personal-layout.js';
 
 const id = z.string().min(1).max(128);
-const body = z.object({
+export const layoutBody = z.object({
   version: z.number().int().min(0).max(2147483646),
   sort: z.enum(['title-asc', 'title-desc']),
   folders: z.array(z.object({
@@ -20,7 +20,7 @@ export function personalLayoutRoutes(app: FastifyInstance, layouts: LayoutStore)
   app.get('/me/personal-layout', (req) => layouts.read(requireHumanAuth(req).user.id));
   app.put('/me/personal-layout', async (req) => {
     const user = requireHumanAuth(req).user.id;
-    const { version, ...layout } = body.parse(req.body);
+    const { version, ...layout } = layoutBody.parse(req.body);
     const saved = await layouts.save(user, version, layout);
     if (!saved) throw new DomainError('VERSION_CONFLICT');
     return saved;
