@@ -82,6 +82,7 @@ export interface AddProjectMember {
 export type ExternalAuditAction =
   | 'auth.login' | 'auth.login_failed' | 'auth.logout' | 'auth.connect_code_issued' | 'auth.refresh_replayed'
   | 'user.invited'
+  | 'server.backup_requested' | 'server.restore_requested'
   | 'agent.created' | 'agent.status_changed' | 'agent.key_created' | 'agent.key_revoked';
 
 export type ExternalAuditEvent = {
@@ -141,7 +142,7 @@ function isAdmin(user: User | undefined): user is User {
 
 const externalAuditActions: readonly AuditAction[] = [
   'auth.login', 'auth.login_failed', 'auth.logout', 'auth.connect_code_issued', 'auth.refresh_replayed',
-  'user.invited', 'agent.created', 'agent.status_changed', 'agent.key_created', 'agent.key_revoked',
+  'server.backup_requested', 'server.restore_requested', 'user.invited', 'agent.created', 'agent.status_changed', 'agent.key_created', 'agent.key_revoked',
 ];
 
 function secretMeta(secret: Secret): AuditMeta['secret.created'] {

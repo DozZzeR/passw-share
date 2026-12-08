@@ -1,3 +1,4 @@
+import { BackupPanel } from '../../../shared/BackupPanel.jsx';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AUTO_HIDE_MS, CLIPBOARD_CLEAR_MS } from '../shared/types.js';
 import type { Category, Id, PendingSaveSummary, Project, SecretPayload, SecretSummary } from '../shared/types.js';
@@ -256,6 +257,9 @@ export function VaultPopup({ transport, profileId, server, userId, activeTab, on
   return (
     <section aria-label="Extension vault" className="pws-vault">
       {error ? <p role="alert" className="pws-alert">{error}</p> : null}
+      {projects.some(p => p.id === projectId && p.isPersonal) && <BackupPanel key={projectId} allowExport allowImport
+        run={(action, body) => transport.send({ type: 'VAULT_BACKUP', action, profileId, projectId, ...body })}
+        onRestore={() => { preferences.retry(); setListRevision(n => n + 1); }} />}
       {pendingSave ? (
         <div role="status" className="pws-banner">
           <div>

@@ -45,6 +45,7 @@ export interface VaultChange {
   /** Workspaces to delete once their projects are gone (a deleted user's personal workspace). */
   removedWorkspaces?: readonly Id[];
   secret?: SecretChange;
+  secrets?: readonly SecretChange[];
   grants?: readonly AccessGrant[];
   audit: readonly AuditEvent[];
 }

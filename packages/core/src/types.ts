@@ -167,6 +167,10 @@ export class DomainError extends Error {
 }
 
 export interface AuditMeta {
+  'server.backup_requested': Record<string, never>;
+  'server.restore_requested': Record<string, never>;
+  'backup.exported': { count: number };
+  'backup.imported': { count: number };
   'user.registered': { projectId: Id };
   'user.bootstrapped': { projectId: Id };
   'workspace.created': { kind: Exclude<WorkspaceKind, 'personal'> };

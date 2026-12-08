@@ -572,6 +572,13 @@ export class BackgroundApiClient {
     });
   }
 
+  backup(input: { projectId: Id; action: 'import' | 'export'; password: string; archive?: unknown }, profileId?: Id) {
+    const { projectId, action, password, archive } = input;
+    return this.#authedRequest('/projects/' + encodeURIComponent(projectId) + '/backup/' + (action === 'import' ? 'import' : 'export'), {
+      profileId, method: 'POST', body: { password, archive },
+    });
+  }
+
   personalLayout(profileId: Id | undefined, layout?: SavedLayout): Promise<SavedLayout> {
     return this.#authedRequest('/me/personal-layout', {
       ...(profileId ? { profileId } : {}),
