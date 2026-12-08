@@ -1,0 +1,55 @@
+import { useState } from 'react';
+import type { FormEvent } from 'react';
+import type { SecretPayload, SecretSummary, UpdateSecretInput } from '../shared/types.js';
+import { validateSecretUrl } from '../shared/url.js';
+import { formatPopupError, PopupError } from './messenger.js';
+
+interface Props {
+  secret: SecretSummary;
+  payload: SecretPayload;
+  save(input: UpdateSecretInput): Promise<void>;
+  cancel(): void;
+  onActivity(): void;
+  reload(): void;
+}
+
+export function EditSecretForm({ secret, payload, save, cancel, onActivity, reload }: Props) {
+  const [pending, setPending] = useState(false);
+  const [error, setError] = useState('');
+  const [conflict, setConflict] = useState(false);
+  const submit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (pending || conflict) return;
+    const data = new FormData(event.currentTarget);
+    const value = (name: string) => String(data.get(name) ?? '');
+    setPending(true);
+    setError('');
+    try {
+      const url = value('url').trim();
+      await save({
+        expectedVersion: secret.version, title: value('title').trim(), username: value('username').trim(),
+        domain: value('domain').trim(), ...(url ? { url: validateSecretUrl(url) } : { preserveUrl: true }),
+        payload: { ...payload, password: value('password') },
+      });
+    } catch (caught) {
+      const stale = caught instanceof PopupError && caught.status === 409;
+      setConflict(stale);
+      setError(stale ? 'This entry has changed. Reload it before editing again.' : formatPopupError(caught));
+    } finally {
+      setPending(false);
+    }
+  };
+  return <form className="pws-form" aria-label="Edit secret" onInput={onActivity} onSubmit={(e) => void submit(e)}>
+    <label className="pws-field">Title<input name="title" required defaultValue={secret.title} /></label>
+    <label className="pws-field">Username<input name="username" autoComplete="off" defaultValue={secret.username} /></label>
+    <label className="pws-field">Password<input name="password" type="password" autoComplete="new-password" defaultValue={payload.password} /></label>
+    <label className="pws-field">Domain (optional)<input name="domain" defaultValue={secret.domain} /></label>
+    <label className="pws-field">Replace URL (optional)<input name="url" type="url" placeholder="Leave blank to keep current URL" /></label>
+    {error && <p role="alert">{error}</p>}
+    <div className="pws-row">
+      <button type="submit" className="pws-btn pws-btn--primary" disabled={pending || conflict}>Save changes</button>
+      {conflict && <button type="button" className="pws-btn" onClick={reload}>Reload entry</button>}
+      <button type="button" className="pws-btn" onClick={cancel}>Cancel</button>
+    </div>
+  </form>;
+}

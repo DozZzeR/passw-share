@@ -20,8 +20,10 @@ Self-hosted team password and secrets sharing service (TypeScript monorepo).
 - `apps/extension` (`@passwshare/extension`) — Chrome Manifest V3 extension (load unpacked from `apps/extension/dist`):
   - `src/background/`: sole `fetch` boundary, multi-server profiles, `chrome.storage.session` token storage, optional master-password encrypted refresh vault, idle lock, single-flight refresh mutex, strict sender/domain verification, offscreen clipboard cleanup after 45s with bounded retries and a session-only digest.
   - `src/content/`: closed Shadow DOM overlay, zero autofill on page load, form target re-verification before fill.
-  - `src/popup/`: React 19 popup with multi-server switcher, Connect code pairing, project/category/domain search, explicit Reveal, and Quick Save.
+  - `src/popup/`: Chrome side panel (116+) with a server switcher, Connect code pairing, vault search, Reveal, and Add. Manual drafts survive closing the panel during the browser session. **Fill from site** copies the page title, domain, and site origin. The selected server advertises its web interface through `GET /server-info`; set `WEB_APP_URL` for a separate web host or path.
 - `packages/mcp` (`@passw-share/mcp`) — zero-dependency stdio MCP server for AI agents (IDE, Playwright, Telegram bots) authenticated with scoped read-only `pws_ag_...` API keys (`PASSWSHARE_API_URL`, `PASSWSHARE_AGENT_KEY`).
+
+Personal vault folders and title sorting are presentation preferences. The extension caches them per server and account and refreshes them at sign-in. Authenticated human clients can read or replace their own layout at `GET /me/personal-layout` and `PUT /me/personal-layout`. A write includes the last read `version`, a `sort` value (`title-asc` or `title-desc`), and an ordered array of `folders` with `id`, `name` and secret IDs in `entries`. A stale write returns 409. Removing a folder leaves its secrets in the vault. Deploy the `008_personal_layouts` migration and runtime grants before enabling this API.
 
 ## Architecture Guardrails (`.critic.json`)
 

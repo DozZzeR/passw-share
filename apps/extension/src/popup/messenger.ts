@@ -13,6 +13,8 @@ export class PopupError extends Error {
 }
 
 export interface ActiveTabInfo {
+  windowId?: number;
+  title?: string;
   tabId?: number;
   url?: string;
   hostname?: string;
@@ -42,6 +44,8 @@ export function createChromeTransport(): PopupTransport {
         const url = extractSafeTabOrigin(rawUrl) ?? undefined;
         const hostname = extractFillableHostname(rawUrl) ?? undefined;
         return {
+          ...(tab?.windowId !== undefined ? { windowId: tab.windowId } : {}),
+          ...(url && tab?.title ? { title: tab.title } : {}),
           ...(typeof tab?.id === 'number' ? { tabId: tab.id } : {}),
           ...(url ? { url } : {}),
           ...(hostname ? { hostname } : {}),

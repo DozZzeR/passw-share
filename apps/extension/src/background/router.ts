@@ -85,6 +85,15 @@ export function createMessageRouter(
 
     try {
       switch (message.type) {
+        case 'GET_PERSONAL_LAYOUT':
+        case 'SAVE_PERSONAL_LAYOUT': {
+          const profileId = await requireExpectedProfile(message.profileId);
+          return { ok: true, data: await client.personalLayout(profileId,
+            message.type === 'SAVE_PERSONAL_LAYOUT' ? message.layout : undefined) };
+        }
+        case 'GET_WEB_APP_URL':
+          await requireExpectedProfile(message.profileId);
+          return { ok: true, data: await client.getWebAppUrl(message.profileId) };
         case 'GET_STATUS':
           return { ok: true, data: await client.getStatus() };
         case 'SET_API_BASE_URL':
@@ -164,6 +173,10 @@ export function createMessageRouter(
         case 'REVEAL_SECRET': {
           const profileId = await requireExpectedProfile(message.profileId);
           return { ok: true, data: await client.revealSecret(message.secretId, profileId) };
+        }
+        case 'UPDATE_SECRET': {
+          const profileId = await requireExpectedProfile(message.profileId);
+          return { ok: true, data: await client.updateSecret(message.secretId, message.input, profileId) };
         }
         case 'CREATE_SECRET': {
           const profileId = await requireExpectedProfile(message.profileId);

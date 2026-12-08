@@ -1,6 +1,7 @@
+import type { SavedLayout } from '@passw-share/core';
 import type {
   Category, CreateSecretInput, Id, ProfileStatus, Project, PublicUser, SecretPayload, SecretSummary,
-  SessionStatus, UnlockMode,
+  SessionStatus, UnlockMode, UpdateSecretInput,
 } from '../shared/types.js';
 import { validateApiBaseUrl } from '../shared/url.js';
 import type { SessionStore, StoredSession } from './session-store.js';
@@ -20,7 +21,7 @@ export class ExtensionApiError extends Error {
 }
 
 interface RequestOptions {
-  method?: 'GET' | 'POST';
+  method?: 'GET' | 'POST' | 'PATCH' | 'PUT';
   body?: unknown;
   query?: Record<string, string | undefined>;
   profileId?: Id;
@@ -165,6 +166,17 @@ export class BackgroundApiClient {
     const next = this.#writeChain.then(task, task);
     this.#writeChain = next.then(() => undefined, () => undefined);
     return next;
+  }
+
+  async getWebAppUrl(profileId: Id): Promise<string | null> {
+    const base = await this.settings.getApiBaseUrl(profileId);
+    if (!base) return null;
+    const response = await this.#rawFetch(buildUrl(base, '/server-info'), { method: 'GET' });
+    if (!response.ok) return null;
+    const data = await readJson(response);
+    if (!data || typeof data !== 'object' || !('webAppUrl' in data) || typeof data.webAppUrl !== 'string') return null;
+    validateApiBaseUrl(data.webAppUrl);
+    return new URL(data.webAppUrl).href;
   }
 
   async getStatus(): Promise<SessionStatus> {
@@ -557,6 +569,19 @@ export class BackgroundApiClient {
       method: 'POST',
       body: input,
       ...(profileId ? { profileId } : {}),
+    });
+  }
+
+  personalLayout(profileId: Id | undefined, layout?: SavedLayout): Promise<SavedLayout> {
+    return this.#authedRequest('/me/personal-layout', {
+      ...(profileId ? { profileId } : {}),
+      ...(layout ? { method: 'PUT', body: layout } : { recordActivity: false }),
+    });
+  }
+
+  updateSecret(secretId: Id, input: UpdateSecretInput, profileId?: Id): Promise<SecretSummary> {
+    return this.#authedRequest<SecretSummary>(`/secrets/${encodeURIComponent(secretId)}`, {
+      method: 'PATCH', body: input, ...(profileId ? { profileId } : {}),
     });
   }
 

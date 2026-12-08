@@ -61,6 +61,7 @@ services:
       # Only Caddy shares the proxy network with api; 1 hop trusts Caddy's forwarded client IP.
       TRUST_PROXY: ${TRUST_PROXY:-1}
       ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:?Set ALLOWED_ORIGINS in docker/.env}
+      WEB_APP_URL: ${WEB_APP_URL:-}
       SECURE_COOKIES: ${SECURE_COOKIES:-true}
       KEK_ACTIVE_VERSION: ${KEK_ACTIVE_VERSION:-1}
       KEK_V1: ${KEK_V1:-}

@@ -1,3 +1,5 @@
+import type { SavedLayout } from '@passw-share/core';
+
 export type Id = string;
 
 export interface PublicUser {
@@ -76,6 +78,11 @@ export interface CreateSecretInput {
 
 export type UnlockMode = 'session' | 'idle_lock' | 'master_password';
 
+export type UpdateSecretInput = Omit<CreateSecretInput, 'projectId' | 'categoryId'> & {
+  expectedVersion: number;
+  preserveUrl?: boolean;
+};
+
 export interface ServerProfile {
   id: Id;
   label: string;
@@ -100,6 +107,9 @@ export interface SessionStatus {
 }
 
 export type ExtRequest =
+  | { type: 'GET_PERSONAL_LAYOUT'; profileId?: Id }
+  | { type: 'SAVE_PERSONAL_LAYOUT'; layout: SavedLayout; profileId?: Id }
+  | { type: 'GET_WEB_APP_URL'; profileId: Id }
   | { type: 'GET_STATUS' }
   | { type: 'SET_API_BASE_URL'; url: string; label?: string; profileId?: Id }
   | { type: 'LOGIN'; email: string; password: string; url?: string; label?: string; profileId?: Id }
@@ -115,6 +125,7 @@ export type ExtRequest =
   | { type: 'LIST_CATEGORIES'; projectId: Id; profileId?: Id }
   | { type: 'LIST_SECRETS'; projectId?: Id; domain?: string; profileId?: Id }
   | { type: 'REVEAL_SECRET'; secretId: Id; profileId?: Id }
+  | { type: 'UPDATE_SECRET'; secretId: Id; input: UpdateSecretInput; profileId?: Id }
   | { type: 'CREATE_SECRET'; input: CreateSecretInput; profileId?: Id; pendingSaveId?: Id; pendingSaveTabId?: number; pendingSaveOrigin?: string }
   | { type: 'SCHEDULE_CLIPBOARD_CLEAR'; expectedValue: string; delayMs?: number }
   | { type: 'SET_SAVE_PROMPT_SETTINGS'; enabled?: boolean; addNeverDomain?: string; removeNeverDomain?: string }

@@ -9,6 +9,10 @@ const SETTINGS_KEY = 'passwshare_settings_v2';
 export const DEFAULT_PROFILE_ID = 'default';
 export const DEFAULT_IDLE_LOCK_MINUTES = 15;
 
+export function layoutCacheStorage() {
+  return typeof chrome === 'undefined' ? undefined : chrome.storage?.local;
+}
+
 export interface PersistedSettings {
   profiles: ServerProfile[];
   activeProfileId: Id | null;

@@ -215,4 +215,12 @@ export const migrations: readonly Migration[] = Object.freeze([
       CREATE INDEX rate_limits_expiry_idx ON rate_limits (expires_at);
     `,
   },
+  {
+    version: '008_personal_layouts',
+    sql: `CREATE TABLE personal_layouts (
+      user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+      version INTEGER NOT NULL CHECK (version > 0),
+      layout JSONB NOT NULL
+    )`,
+  },
 ]);

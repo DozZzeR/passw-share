@@ -15,6 +15,10 @@ export interface ChromeAlarm {
 }
 
 export interface ChromeApi {
+  sidePanel?: {
+    setPanelBehavior(options: { openPanelOnActionClick: boolean }): Promise<void>;
+    open(options: { windowId: number }): Promise<void>;
+  };
   runtime: {
     id: string;
     sendMessage<TRes = unknown>(message: unknown): Promise<TRes>;
@@ -30,16 +34,21 @@ export interface ChromeApi {
     getURL(path: string): string;
   };
   storage: {
+    onChanged?: {
+      addListener(listener: (changes: Record<string, unknown>, area: string) => void): void;
+      removeListener(listener: (changes: Record<string, unknown>, area: string) => void): void;
+    };
     session: ChromeStorageArea;
     local: ChromeStorageArea;
   };
   tabs?: {
-    query(queryInfo: { active?: boolean; currentWindow?: boolean }): Promise<{ id?: number; url?: string }[]>;
+    query(queryInfo: { active?: boolean; currentWindow?: boolean }): Promise<{ id?: number; windowId?: number; url?: string; title?: string }[]>;
     onRemoved?: {
       addListener(listener: (tabId: number) => void): void;
     };
   };
   action?: {
+    onClicked?: { addListener(listener: (tab: { windowId: number }) => void): void };
     setBadgeText(details: { text: string; tabId?: number }): Promise<void> | void;
     setBadgeBackgroundColor?(details: { color: string; tabId?: number }): Promise<void> | void;
   };

@@ -15,6 +15,9 @@ import { groupRoutes } from './routes/groups.js';
 import { projectRoutes } from './routes/projects.js';
 import { secretRoutes } from './routes/secrets.js';
 import { userRoutes } from './routes/users.js';
+import { personalLayoutRoutes } from './routes/personal-layout.js';
+import { MemoryLayoutStore } from './services/personal-layout.js';
+import type { LayoutStore } from './services/personal-layout.js';
 import { workspaceRoutes } from './routes/workspaces.js';
 import { AgentService } from './services/agent-service.js';
 import { InMemoryAgentStore } from './services/agent-stores.js';
@@ -28,6 +31,7 @@ import { RateLimiter } from './services/rate-limiter.js';
 import { SessionService } from './services/session-service.js';
 
 export interface AppDeps {
+  layouts?: LayoutStore;
   store: VaultStore & AuditReader;
   crypto: VaultCrypto;
   limiter?: RequestLimiter;
@@ -88,6 +92,10 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     return payload;
   });
 
+  app.get('/server-info', async () => ({
+    webAppUrl: config.webAppUrl ?? (config.allowedOrigins.length === 1 ? config.allowedOrigins[0] : null),
+  }));
+
   app.get('/health', async (_request, reply) => {
     try {
       await deps.healthCheck?.();
@@ -100,6 +108,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   authRoutes(app, services);
   agentRoutes(app, services);
   userRoutes(app, services);
+  personalLayoutRoutes(app, deps.layouts ?? new MemoryLayoutStore());
   workspaceRoutes(app, services);
   projectRoutes(app, services);
   groupRoutes(app, services);

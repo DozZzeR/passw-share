@@ -3,6 +3,7 @@ import { createVaultCrypto, DomainError, VaultService } from '@passw-share/core'
 import type { FastifyInstance, FastifyServerOptions } from 'fastify';
 import { Pool } from 'pg';
 import { buildApp } from './app.js';
+import { PostgresLayoutStore } from './db/postgres-layout-store.js';
 import { resolveConfig } from './config.js';
 import { runMigrations } from './db/migrate.js';
 import { PostgresRateLimiter } from './db/postgres-rate-limiter.js';
@@ -56,6 +57,7 @@ export async function startServer(options: StartServerOptions = {}): Promise<Run
     }
 
     app = buildApp({
+      layouts: new PostgresLayoutStore(pool),
       store, crypto, sessions, invites, connectCodes, agents, limiter: new PostgresRateLimiter(pool), config: settings.apiConfig,
       healthCheck: () => store.ping(),
       logger: options.logger ?? true,

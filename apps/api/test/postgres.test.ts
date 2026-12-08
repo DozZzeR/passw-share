@@ -202,6 +202,17 @@ describe.skipIf(!PG_TEST_URL)('PostgreSQL integration, persistence & concurrency
       expect(login.statusCode).toBe(200);
       const { accessToken: bearer, user: admin } = login.json<{ accessToken: string; user: { id: string } }>();
 
+      const layoutRoute = { url: '/me/personal-layout', headers: { authorization: `Bearer ${bearer}` } };
+      const initialLayout = { version: 0, sort: 'title-asc', folders: [] };
+      expect((await runtimeServer.app.inject({ method: 'GET', ...layoutRoute })).json()).toEqual(initialLayout);
+      const layoutRequest = { method: 'PUT' as const, ...layoutRoute, payload: {
+        ...initialLayout, folders: [{ id: 'db', name: 'Databases', entries: [] }],
+      } };
+      const writes = await Promise.all([runtimeServer.app.inject(layoutRequest), runtimeServer.app.inject(layoutRequest)]);
+      expect(statuses(writes)).toEqual([200, 409]);
+      const stored = { ...layoutRequest.payload, version: 1 };
+      expect((await runtimeServer.app.inject({ method: 'GET', ...layoutRoute })).json()).toEqual(stored);
+
       const proj = (await runtimeServer.app.inject({
         method: 'POST', url: '/projects', headers: { authorization: `Bearer ${bearer}` }, payload: { name: 'LeastPriv' },
       })).json<{ id: string }>();

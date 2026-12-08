@@ -141,6 +141,8 @@ export function initContentScript(doc: Document, sendMessage: SendMessage): Cont
   const onFocusIn = (event: FocusEvent) => {
     const target = event.target;
     if (!(target instanceof HTMLInputElement)) return;
+    // An SPA can focus a newly inserted form before the debounced DOM scan runs.
+    if (!currentAnchors.some((a) => a.anchorInput === target || a.passwordInput === target)) scan();
     if (currentAnchors.some((a) => a.anchorInput === target || a.passwordInput === target)) {
       maybeRefreshProbe(false);
     }
