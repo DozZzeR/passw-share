@@ -48,4 +48,10 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except subprocess.CalledProcessError as error:
+        step = "Authorization" if "node" in error.cmd else "Database command"
+        raise SystemExit(f"{step} failed (exit code {error.returncode}). Check the account, its permissions and the Compose stack.")
+    except KeyboardInterrupt:
+        raise SystemExit("Cancelled.")

@@ -3,7 +3,24 @@ import { PASSWORD, ROOT, setup } from './helpers.js';
 
 afterEach(() => vi.unstubAllEnvs());
 
-describe('portable backups', () => {
+type T = Awaited<ReturnType<typeof setup>>;
+type C = { cookie: string; bearer: string; userId: string };
+
+const exportVia = (t: T, c: C, projectId: string, password = PASSWORD, via: 'cookie' | 'bearer' = 'cookie') =>
+  t.call({ method: 'POST', url: `/projects/${projectId}/backup/export`, [via]: c[via], payload: { password } });
+const importVia = (t: T, c: C, projectId: string, archive: unknown, password = PASSWORD, via: 'cookie' | 'bearer' = 'cookie') =>
+  t.call({ method: 'POST', url: `/projects/${projectId}/backup/import`, [via]: c[via], payload: { password, archive } });
+
+async function teamProject(t: T, root: C, members: [C, string][]) {
+  const project = (await t.call({ method: 'POST', url: '/projects', cookie: root.cookie, payload: { name: 'Team' } })).json<{ id: string }>();
+  for (const [member, role] of members) {
+    expect((await t.call({ method: 'POST', url: `/projects/${project.id}/members`, cookie: root.cookie,
+      payload: { userId: member.userId, role } })).statusCode).toBe(201);
+  }
+  return project.id;
+}
+
+describe('portable backups', { timeout: 30_000 }, () => {
   it('isolates Personal, transfers folders and secrets across accounts and imports a file once', async () => {
     const t = await setup();
     try {
@@ -15,39 +32,163 @@ describe('portable backups', () => {
       const secret = await t.createSecret(alice,source,'sample archive password');
       await t.call({ method: 'PUT', url: '/me/personal-layout', bearer: alice.bearer,
         payload: { version: 0, sort: 'title-desc', folders: [{ id:'f', name:'Work', entries:[secret.id] }] } });
-      const url = '/projects/' + source + '/backup/export';
-      expect((await t.call({ method:'POST',url,cookie:root.cookie,payload:{password:ROOT.password} })).statusCode).toBe(403);
-      expect((await t.call({ method:'POST',url,bearer:alice.bearer,payload:{password:'wrong'} })).statusCode).toBe(403);
-      const response = await t.call({ method:'POST',url,bearer:alice.bearer,payload:{password:PASSWORD} });
+      expect((await exportVia(t, root, source, ROOT.password)).statusCode).toBe(403);
+      expect((await exportVia(t, alice, source, 'wrong', 'bearer')).statusCode).toBe(403);
+      const response = await exportVia(t, alice, source, PASSWORD, 'bearer');
       expect(response.statusCode).toBe(200);
       const archive = response.json();
       expect(archive.entries).toHaveLength(1);
-      const restore = () => t.call({ method:'POST',url:'/projects/' + target + '/backup/import',bearer:bob.bearer,payload:{password:PASSWORD,archive} });
-      expect((await restore()).json()).toEqual({imported:1});
-      expect((await restore()).json()).toEqual({imported:0});
+      const restore = () => importVia(t, bob, target, archive, PASSWORD, 'bearer');
+      expect((await restore()).json()).toEqual({ imported: 1, skipped: 0 });
+      expect((await restore()).json()).toEqual({ imported: 0, skipped: 1 });
       const layout = (await t.call({method:'GET',url:'/me/personal-layout',bearer:bob.bearer})).json();
       expect(layout.folders).toHaveLength(1);
       const restored = layout.folders[0].entries[0];
       expect(restored).not.toBe(secret.id);
       expect((await t.call({method:'POST',url:'/secrets/' + restored + '/reveal',bearer:bob.bearer})).json()).toEqual({password:'sample archive password'});
-      expect(JSON.stringify(await t.store.readAudit())).not.toContain('sample archive password');
+      const audit = JSON.stringify(await t.store.readAudit());
+      expect(audit).not.toContain('sample archive password');
+      expect(audit).toContain('secret.created');
     } finally { await t.app.close(); }
   });
-  it('restricts project backups to web and server operations to authorized administrators', async () => {
+
+  it('restores only missing entries into the source vault and puts them back in their folder', async () => {
+    const t = await setup();
+    try {
+      const root = await t.root();
+      const alice = await t.onboard(root, 'alice');
+      const personal = await t.personalProject(alice);
+      const kept = await t.createSecret(alice, personal, 'kept-marker');
+      const lost = await t.createSecret(alice, personal, 'lost-marker');
+      await t.call({ method: 'PUT', url: '/me/personal-layout', bearer: alice.bearer,
+        payload: { version: 0, sort: 'title-asc', folders: [{ id: 'f', name: 'Work', entries: [kept.id, lost.id] }] } });
+      const archive = (await exportVia(t, alice, personal)).json();
+      expect((await t.call({ method: 'DELETE', url: `/secrets/${lost.id}?expectedVersion=${lost.version}`, bearer: alice.bearer })).statusCode).toBe(204);
+      expect((await importVia(t, alice, personal, archive)).json()).toEqual({ imported: 1, skipped: 1 });
+      const listed = (await t.call({ method: 'GET', url: `/secrets?projectId=${personal}`, bearer: alice.bearer })).json<{ id: string }[]>();
+      expect(listed).toHaveLength(2);
+      const layout = (await t.call({ method: 'GET', url: '/me/personal-layout', bearer: alice.bearer })).json();
+      expect(layout.folders).toHaveLength(1);
+      expect(layout.folders[0].entries).toHaveLength(2);
+      expect((await importVia(t, alice, personal, archive)).json()).toEqual({ imported: 0, skipped: 2 });
+    } finally { await t.app.close(); }
+  });
+
+  it('skips entries a previous import created after they were moved, and leaves out folders over the limit', async () => {
+    const t = await setup();
+    try {
+      const root = await t.root();
+      const alice = await t.onboard(root, 'alice');
+      const bob = await t.onboard(root, 'bob');
+      const source = await t.personalProject(alice);
+      const target = await t.personalProject(bob);
+      const secret = await t.createSecret(alice, source, 'moved-marker');
+      await t.call({ method: 'PUT', url: '/me/personal-layout', bearer: alice.bearer,
+        payload: { version: 0, sort: 'title-asc', folders: [{ id: 'f', name: 'Work', entries: [secret.id] }] } });
+      const archive = (await exportVia(t, alice, source)).json();
+      const full = Array.from({ length: 100 }, (_, i) => ({ id: 'own' + i, name: 'Own ' + i, entries: [] }));
+      expect((await t.call({ method: 'PUT', url: '/me/personal-layout', bearer: bob.bearer,
+        payload: { version: 0, sort: 'title-asc', folders: full } })).statusCode).toBe(200);
+      expect((await importVia(t, bob, target, archive)).json()).toEqual({ imported: 1, skipped: 0, foldersSkipped: 1 });
+      const team = await teamProject(t, root, [[bob, 'project_admin']]);
+      const imported = (await t.call({ method: 'GET', url: `/secrets?projectId=${target}`, bearer: bob.bearer })).json<{ id: string; version: number }[]>()[0]!;
+      expect((await t.call({ method: 'POST', url: `/secrets/${imported.id}/move`, bearer: bob.bearer,
+        payload: { expectedVersion: imported.version, targetProjectId: team } })).statusCode).toBe(200);
+      expect((await importVia(t, bob, target, archive)).json()).toEqual({ imported: 0, skipped: 1 });
+    } finally { await t.app.close(); }
+  });
+
+  it('grants project export and import only to current project admins, each delegated on its own', async () => {
+    const t = await setup();
+    try {
+      const root = await t.root();
+      const bob = await t.onboard(root, 'bob');
+      const carol = await t.onboard(root, 'carol');
+      const outsider = await t.onboard(root, 'dave');
+      const project = await teamProject(t, root, [[bob, 'project_admin'], [carol, 'lead']]);
+      await t.createSecret(bob, project, 'team-marker');
+      const archive = (await exportVia(t, root, project, ROOT.password)).json();
+      expect(archive.scope).toBe('project');
+      expect((await exportVia(t, root, project, ROOT.password, 'bearer')).statusCode).toBe(403);
+
+      expect((await exportVia(t, bob, project)).statusCode).toBe(403);
+      expect((await importVia(t, bob, project, archive)).statusCode).toBe(403);
+      vi.stubEnv('PROJECT_BACKUP_ADMINS', `${project}:${bob.userId},${project}:${carol.userId}`);
+      expect((await exportVia(t, bob, project)).statusCode).toBe(200);
+      expect((await importVia(t, bob, project, archive)).statusCode).toBe(403);
+      expect((await exportVia(t, carol, project)).statusCode).toBe(403);
+      vi.unstubAllEnvs();
+      vi.stubEnv('PROJECT_RESTORE_ADMINS', `${project}:${bob.userId}`);
+      expect((await exportVia(t, bob, project)).statusCode).toBe(403);
+      expect((await importVia(t, bob, project, archive)).json()).toEqual({ imported: 0, skipped: 1 });
+      vi.unstubAllEnvs();
+
+      const rights = (c: C) => t.call({ method: 'GET', url: `/projects/${project}/backup`, cookie: c.cookie });
+      expect((await rights(outsider)).statusCode).toBe(403);
+      expect((await rights(carol)).statusCode).toBe(403);
+      expect((await rights(bob)).json()).toEqual({ export: false, import: false, scope: 'project' });
+
+      // The creator loses both rights once the project is handed over, and again once removed.
+      expect((await t.call({ method: 'POST', url: `/admin/projects/${project}/transfer`, cookie: root.cookie,
+        payload: { userId: bob.userId } })).statusCode).toBe(200);
+      expect((await exportVia(t, root, project, ROOT.password)).statusCode).toBe(403);
+      expect((await importVia(t, root, project, archive, ROOT.password)).statusCode).toBe(403);
+      expect((await t.call({ method: 'DELETE', url: `/projects/${project}/members/${root.userId}`, cookie: bob.cookie })).statusCode).toBe(204);
+      expect((await exportVia(t, root, project, ROOT.password)).statusCode).toBe(403);
+      expect((await exportVia(t, bob, project)).statusCode).toBe(403);
+      vi.stubEnv('PROJECT_BACKUP_ADMINS', `${project}:${bob.userId}`);
+      expect((await exportVia(t, bob, project)).statusCode).toBe(200);
+    } finally { await t.app.close(); }
+  });
+
+  it('matches project categories by normalized slug and refuses a Personal archive in a project', async () => {
+    const t = await setup();
+    try {
+      const root = await t.root();
+      const alice = await t.onboard(root, 'alice');
+      const project = await teamProject(t, root, []);
+      const existing = (await t.call({ method: 'POST', url: `/projects/${project}/categories`, cookie: root.cookie,
+        payload: { name: 'Foo Bar' } })).json<{ id: string; slug: string }>();
+      expect(existing.slug).toBe('foo-bar');
+      const archive = { version: 1, archiveId: '6f1d3c55-5d3f-4b8e-9d0e-0a6a3c2f9b11', scope: 'project',
+        categories: [{ id: 'c1', name: ' Foo Bar ', slug: 'Foo Bar' }, { id: 'c2', name: 'Ops', slug: 'OPS' }],
+        entries: [{ id: 'e1', title: 'One', categoryId: 'c1', payload: { password: 'one-marker' } },
+          { id: 'e2', title: 'Two', categoryId: 'c2', payload: { password: 'two-marker' } }] };
+      expect((await importVia(t, root, project, archive, ROOT.password)).json()).toEqual({ imported: 2, skipped: 0 });
+      const categories = (await t.call({ method: 'GET', url: `/projects/${project}/categories`, cookie: root.cookie })).json<{ id: string; slug: string }[]>();
+      expect(categories.map(c => c.slug).sort()).toEqual(['foo-bar', 'ops']);
+      const listed = (await t.call({ method: 'GET', url: `/secrets?projectId=${project}`, cookie: root.cookie })).json<{ title: string; categoryId?: string }[]>();
+      expect(listed.find(s => s.title === 'One')?.categoryId).toBe(existing.id);
+
+      const personal = await t.personalProject(alice);
+      await t.createSecret(alice, personal, 'alice-marker');
+      const personalArchive = (await exportVia(t, alice, personal)).json();
+      expect((await importVia(t, root, project, personalArchive, ROOT.password)).statusCode).toBe(400);
+    } finally { await t.app.close(); }
+  });
+
+  it('restricts server operations to authorized administrators', async () => {
     const t = await setup();
     try {
       const root = await t.root();
       const other = await t.onboard(root,'other');
-      const project = (await t.call({method:'POST',url:'/projects',cookie:root.cookie,payload:{name:'Team'}})).json();
-      const url = '/projects/' + project.id + '/backup/export';
-      expect((await t.call({method:'POST',url,cookie:root.cookie,payload:{password:ROOT.password}})).statusCode).toBe(200);
-      expect((await t.call({method:'POST',url,bearer:root.bearer,payload:{password:ROOT.password}})).statusCode).toBe(403);
-      expect((await t.call({method:'POST',url,cookie:other.cookie,payload:{password:PASSWORD}})).statusCode).toBe(403);
       for (const action of ['backup','restore']) {
         const request = {method:'POST' as const,url:'/admin/server-backups/authorize',payload:{action}};
         expect((await t.call({...request,bearer:other.bearer})).statusCode).toBe(403);
         expect((await t.call({...request,bearer:root.bearer})).statusCode).toBe(204);
       }
+      // A plain server admin needs a delegation entry, separately for backup and restore.
+      const user = (await t.store.read({ projects: [] })).users.get(other.userId)!;
+      await t.store.commit({ users: [{ ...user, systemRole: 'admin' }], audit: [] });
+      const authorize = (action: string) => t.call({ method: 'POST', url: '/admin/server-backups/authorize', bearer: other.bearer, payload: { action } });
+      expect((await authorize('backup')).statusCode).toBe(403);
+      vi.stubEnv('SERVER_BACKUP_ADMINS', other.userId);
+      expect((await authorize('backup')).statusCode).toBe(204);
+      expect((await authorize('restore')).statusCode).toBe(403);
+      vi.unstubAllEnvs();
+      vi.stubEnv('SERVER_RESTORE_ADMINS', other.userId);
+      expect((await authorize('restore')).statusCode).toBe(204);
+      expect((await authorize('backup')).statusCode).toBe(403);
     } finally { await t.app.close(); }
   });
 });
