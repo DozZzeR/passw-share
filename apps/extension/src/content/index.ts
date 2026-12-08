@@ -107,7 +107,10 @@ export function initContentScript(doc: Document, sendMessage: SendMessage): Cont
   };
 
   const onKeyDown = (event: KeyboardEvent) => {
-    if (!(event.altKey && event.shiftKey && event.key.toLowerCase() === 'p')) return;
+    // Only a real key press: a page script must not be able to pop our menu open with a synthetic event.
+    if (!event.isTrusted) return;
+    // `code`, not `key`: on macOS Alt+Shift+P types "∏".
+    if (!(event.altKey && event.shiftKey && (event.code === 'KeyP' || event.key.toLowerCase() === 'p'))) return;
     const active = doc.activeElement;
     if (!(active instanceof HTMLInputElement)) return;
     currentAnchors = findLoginAnchors(doc);

@@ -93,6 +93,15 @@ const PORTAL_STYLES = `
   }
 `;
 
+const HOST_LOCKED_STYLES: readonly (readonly [string, string])[] = [
+  ['position', 'fixed'], ['inset', '0'], ['display', 'block'], ['z-index', '2147483647'],
+  ['pointer-events', 'none'], ['opacity', '1'], ['visibility', 'visible'], ['filter', 'none'],
+  ['transform', 'none'], ['clip-path', 'none'], ['mix-blend-mode', 'normal'], ['zoom', '1'],
+  ['content-visibility', 'visible'],
+];
+/** A fill item must have been really visible this long before a click on it counts. */
+const MIN_VISIBLE_MS = 400;
+
 function isOffscreen(rect: DOMRect, win: Window | null): boolean {
   if (rect.width === 0 && rect.height === 0 && rect.left === 0 && rect.top === 0) {
     // Non-layout environments (e.g., jsdom) report all-zero rects for visible elements.
@@ -118,6 +127,10 @@ export function createFillPortal(
 ): FillPortal {
   const host = doc.createElement('div');
   host.setAttribute('data-passwshare-host', '1');
+  // Inline !important beats any page stylesheet: a page cannot fade, hide or shrink our UI with CSS
+  // to make a user click a fill item they cannot see. Script tampering and covering elements are
+  // caught by the visibility check in `fillCandidate`.
+  for (const [prop, value] of HOST_LOCKED_STYLES) host.style.setProperty(prop, value, 'important');
   const shadow = host.attachShadow({ mode: 'closed' });
 
   const style = doc.createElement('style');
@@ -137,6 +150,34 @@ export function createFillPortal(
   let openAnchor: LoginAnchor | null = null;
   let openTicket = 0;
   let mounted = false;
+  let filling = false;
+
+  /*
+   * Clickjacking guard. IntersectionObserver v2 (`trackVisibility`) reports whether the menu is really
+   * painted unobscured: not covered by a page element, not transparent, not filtered. Where it is not
+   * available we fall back to `checkVisibility()` on the menu.
+   */
+  let visibleSince: number | null = null;
+  const supportsTrackVisibility = typeof IntersectionObserver !== 'undefined'
+    && typeof IntersectionObserverEntry !== 'undefined'
+    && 'isVisible' in IntersectionObserverEntry.prototype;
+  const visibilityObserver = supportsTrackVisibility
+    ? new IntersectionObserver((entries) => {
+      for (const entry of entries) {
+        const visible = (entry as IntersectionObserverEntry & { isVisible?: boolean }).isVisible === true;
+        visibleSince = visible ? (visibleSince ?? Date.now()) : null;
+      }
+    }, { trackVisibility: true, delay: 100 } as IntersectionObserverInit)
+    : null;
+  visibilityObserver?.observe(menu);
+
+  const menuReallyVisible = (): boolean => {
+    if (visibilityObserver) return visibleSince !== null && Date.now() - visibleSince >= MIN_VISIBLE_MS;
+    const check = (menu as HTMLElement & { checkVisibility?: (o?: object) => boolean }).checkVisibility;
+    return typeof check === 'function'
+      ? check.call(menu, { opacityProperty: true, visibilityProperty: true, contentVisibilityAuto: true })
+      : true;
+  };
 
   const ensureMounted = () => {
     if (mounted && host.isConnected) return;
@@ -181,6 +222,7 @@ export function createFillPortal(
 
   const close = () => {
     openTicket += 1;
+    visibleSince = null;
     openAnchor = null;
     menu.hidden = true;
     menu.textContent = '';
@@ -211,17 +253,37 @@ export function createFillPortal(
       return;
     }
 
+    if (filling) return;
+    if (!menuReallyVisible()) {
+      renderStatus('PasswShare menu is covered by the page. Use the PasswShare popup instead.', item.serverLabel);
+      return;
+    }
     const target = captureFormTarget(anchor.passwordInput, anchor.usernameInput);
     if (!verifyFormTarget(target) || isNewPasswordField(target.passwordInput, getScopePasswords(target.passwordInput))) {
       close();
       return;
     }
 
-    renderStatus('Revealing…', item.serverLabel);
-    const response = await sendMessage<{ username: string; password: string }>({
-      type: 'REVEAL_FOR_FILL',
-      secretId: item.id,
-    });
+    const mine = openTicket;
+    filling = true;
+    let response: ExtResponse<{ username: string; password: string }>;
+    try {
+      renderStatus('Revealing…', item.serverLabel);
+      response = await sendMessage<{ username: string; password: string }>({
+        type: 'REVEAL_FOR_FILL',
+        secretId: item.id,
+      });
+    } finally {
+      filling = false;
+    }
+    // Closed (Escape, click outside, another field's menu) while the reveal was in flight: do not fill.
+    if (mine !== openTicket) return;
+    if (!response.ok && response.error === 'FILL_EXPIRED') {
+      // The background was restarted and forgot this menu's handles: show a fresh list right away
+      // instead of an error. Never auto-fill from it: the active server may differ from the old list.
+      await open(anchor, 'List refreshed. Pick the login again.');
+      return;
+    }
     if (!response.ok) {
       renderStatus(
         response.error === 'AUTHENTICATION_FAILED' ? 'Sign in via PasswShare popup.' : `Fill failed: ${response.error}`,
@@ -247,7 +309,7 @@ export function createFillPortal(
     close();
   };
 
-  const open = async (anchor: LoginAnchor) => {
+  const open = async (anchor: LoginAnchor, note?: string) => {
     ensureMounted();
     const mine = ++openTicket;
     openAnchor = anchor;
@@ -276,6 +338,12 @@ export function createFillPortal(
     header.className = 'pws-header';
     header.textContent = serverLabel ? `PasswShare · ${serverLabel}` : 'PasswShare';
     menu.appendChild(header);
+    if (note) {
+      const p = doc.createElement('p');
+      p.className = 'pws-status';
+      p.textContent = note;
+      menu.appendChild(p);
+    }
 
     for (const item of response.data) {
       const btn = doc.createElement('button');
@@ -383,6 +451,7 @@ export function createFillPortal(
       close();
       doc.removeEventListener('mousedown', onOutsideClick, true);
       doc.removeEventListener('keydown', onEscape, true);
+      visibilityObserver?.disconnect();
       for (const entry of cornerButtons.values()) entry.button.remove();
       cornerButtons.clear();
       host.remove();

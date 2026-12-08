@@ -223,7 +223,7 @@ describe('Background Service Worker isolation, refresh mutex & domain binding', 
     const fillHandle = issued[0]!.id;
 
     // Raw unissued secretId and cross-domain reveal attempt from evil tab are rejected
-    expect(await router({ type: 'REVEAL_FOR_FILL', secretId: 's1' }, appTabSender)).toEqual({ ok: false, error: 'PROFILE_CHANGED' });
+    expect(await router({ type: 'REVEAL_FOR_FILL', secretId: 's1' }, appTabSender)).toEqual({ ok: false, error: 'FILL_EXPIRED' });
     expect(await router({ type: 'REVEAL_FOR_FILL', secretId: fillHandle }, evilTabSender)).toEqual({ ok: false, error: 'PROFILE_CHANGED' });
 
     // Matching domain reveal with issued handle succeeds

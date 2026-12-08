@@ -42,13 +42,10 @@ export function LoginView({
         return;
       }
       const trimmedLabel = label.trim() || undefined;
-      const saved = await transport.send<{ apiBaseUrl: string }>({
-        type: 'SET_API_BASE_URL',
-        url: normalized,
-        ...(trimmedLabel ? { label: trimmedLabel } : {}),
-        ...(profileId ? { profileId } : {}),
-      });
-      const res = await transport.send<{ apiBaseUrl?: string; user: PublicUser }>({
+      // No SET_API_BASE_URL first: LOGIN saves the server (or the new URL of this profile) only after a
+      // successful sign-in, so a typo or a wrong password never leaves an empty profile behind or drops
+      // the current session.
+      const res = await transport.send<{ apiBaseUrl: string; user: PublicUser }>({
         type: 'LOGIN',
         email: email.trim(),
         password,
@@ -57,7 +54,7 @@ export function LoginView({
         ...(profileId ? { profileId } : {}),
       });
       setPassword('');
-      onAuthenticated(res.apiBaseUrl ?? saved.apiBaseUrl, res.user);
+      onAuthenticated(res.apiBaseUrl, res.user);
     } catch (caught) {
       setError(formatCaught(caught));
     } finally {

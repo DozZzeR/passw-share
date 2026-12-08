@@ -130,16 +130,13 @@ export function createMessageRouter(
         }
         case 'LOGOUT':
           await clipboard.flushNow();
-          fillHandles.clear();
           await client.logout(message.profileId);
           return { ok: true, data: null };
         case 'SWITCH_PROFILE':
           await clipboard.flushNow();
-          fillHandles.clear();
           return { ok: true, data: await client.switchProfile(message.profileId) };
         case 'REMOVE_PROFILE':
           await clipboard.flushNow();
-          fillHandles.clear();
           return { ok: true, data: await client.removeProfile(message.profileId) };
         case 'SET_UNLOCK_MODE':
           return {
@@ -153,11 +150,9 @@ export function createMessageRouter(
           return { ok: true, data: await client.unlockVault(message.masterPassword) };
         case 'LOCK_NOW':
           await clipboard.flushNow();
-          fillHandles.clear();
           return { ok: true, data: await client.lockNow() };
         case 'RESET_ENCRYPTED_VAULT':
           await clipboard.flushNow();
-          fillHandles.clear();
           return { ok: true, data: await client.resetEncryptedVault() };
         case 'LIST_PROJECTS': {
           const profileId = await requireExpectedProfile(message.profileId);
@@ -346,8 +341,12 @@ export function createMessageRouter(
           const hostname = extractFillableHostname(sender.url);
           if (!hostname || !sender.url) return { ok: false, error: 'FORBIDDEN' };
           const handle = fillHandles.get(message.secretId);
+          // Handles live in service-worker RAM; Chrome stops an idle worker after ~30 s. The content
+          // script answers FILL_EXPIRED by fetching a fresh list instead of showing an error.
+          // Profile switches, logout and lock do not drop handles: they bump the selection generation,
+          // so such handles still exist and fail below with PROFILE_CHANGED.
+          if (!handle) return { ok: false, error: 'FILL_EXPIRED' };
           if (
-            !handle ||
             handle.tabId !== sender.tab?.id ||
             handle.url !== sender.url ||
             handle.selectionGeneration !== client.selectionGeneration()
