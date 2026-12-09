@@ -33,6 +33,7 @@ export interface SecretSummary {
   domain?: string;
   username?: string;
   version: number;
+  knownBy?: readonly { id: Id; name: string }[];
 }
 
 export interface SecretPayload {
@@ -81,6 +82,9 @@ export type UnlockMode = 'session' | 'idle_lock' | 'master_password';
 export type UpdateSecretInput = Omit<CreateSecretInput, 'projectId' | 'categoryId'> & {
   expectedVersion: number;
   preserveUrl?: boolean;
+  revokeShares?: boolean;
+  /** IDs from `knownBy` as shown to the user; the server answers 409 if access changed since. */
+  sharesSeen?: readonly Id[];
 };
 
 export interface ServerProfile {
@@ -107,6 +111,7 @@ export interface SessionStatus {
 }
 
 export type ExtRequest =
+  | { type: 'GET_BACKUP_RIGHTS'; projectId: Id; profileId?: Id }
   | { type: 'VAULT_BACKUP'; action: 'import' | 'export'; projectId: Id; password: string; archive?: unknown; profileId?: Id }
   | { type: 'GET_PERSONAL_LAYOUT'; profileId?: Id }
   | { type: 'SAVE_PERSONAL_LAYOUT'; layout: SavedLayout; profileId?: Id }

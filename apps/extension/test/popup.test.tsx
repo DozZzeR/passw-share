@@ -86,6 +86,52 @@ describe('Extension Popup UI', () => {
     expect(screen.queryByRole('form', { name: 'Edit secret' })).not.toBeInTheDocument();
   });
 
+  it('offers to revoke current access when the password changes and sends the list it showed', async () => {
+    const secret = { id: 'db', projectId: 'p', title: 'DB', version: 3, knownBy: [{ id: 'u2', name: 'Bob' }] };
+    const { transport, sent } = makeTransport(async (msg) => {
+      switch (msg.type) {
+        case 'GET_STATUS': return { apiBaseUrl: 'https://vault.test/api', user: userProfile };
+        case 'LIST_PROJECTS': return [{ id: 'p', name: 'Personal', isPersonal: true }];
+        case 'LIST_CATEGORIES': return [];
+        case 'LIST_SECRETS': return [secret];
+        case 'REVEAL_SECRET': return { password: 'old' };
+        case 'UPDATE_SECRET': return { ...secret, version: 4, knownBy: undefined };
+        default: return null;
+      }
+    }, {});
+    const user = userEvent.setup();
+    render(<PopupApp transport={transport} />);
+    expect(await screen.findByText('Has access (1): Bob')).toBeInTheDocument();
+    await user.click(await screen.findByRole('button', { name: 'Reveal' }));
+    await user.click(await screen.findByRole('button', { name: 'Edit' }));
+    const editor = within(screen.getByRole('form', { name: 'Edit secret' }));
+    const revoke = editor.getByRole('checkbox', { name: /Revoke access \(1: Bob\)/ });
+    expect(revoke).not.toBeChecked();
+    await user.type(editor.getByLabelText('Password'), '-rotated');
+    expect(revoke).toBeChecked();
+    await user.click(editor.getByRole('button', { name: 'Save changes' }));
+    await waitFor(() => expect(sent.find((msg) => msg.type === 'UPDATE_SECRET')?.input).toMatchObject({
+      revokeShares: true, sharesSeen: ['u2'], payload: { password: 'old-rotated' },
+    }));
+  });
+
+  it('hides backup import when the server does not allow it', async () => {
+    const { transport, sent } = makeTransport(async (msg) => {
+      switch (msg.type) {
+        case 'GET_STATUS': return { apiBaseUrl: 'https://vault.test/api', user: userProfile };
+        case 'LIST_PROJECTS': return [{ id: 'p', name: 'Personal', isPersonal: true }];
+        case 'LIST_CATEGORIES': return [];
+        case 'LIST_SECRETS': return [];
+        case 'GET_BACKUP_RIGHTS': return { export: true, import: false };
+        default: return null;
+      }
+    }, {});
+    render(<PopupApp transport={transport} />);
+    expect(await screen.findByRole('button', { name: 'Download encrypted backup' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Restore missing entries' })).not.toBeInTheDocument();
+    expect(sent.find((m) => m.type === 'GET_BACKUP_RIGHTS')).toMatchObject({ projectId: 'p' });
+  });
+
   it('saves an archive password without sending any website or username fields', async () => {
     const { transport, sent } = makeTransport(async (message) => {
       switch (message.type) {

@@ -508,9 +508,7 @@ export class PostgresVaultStore implements VaultStore, AuditReader {
 
   readSecretDirectory(actorId: Id, projectId?: Id, domain?: string): Promise<SecretDirectory> {
     return this.readConsistently(async (client) => {
-      const actors = await client.query<Pick<User, 'id' | 'status' | 'systemRole'>>(
-        'SELECT id, status, system_role AS "systemRole" FROM users WHERE id = $1', [actorId],
-      );
+      const relations = await readRelations(client);
       const rows = await client.query<Pick<SecretRow, 'id' | 'project_id' | 'category_id' | 'title' | 'domain' | 'username' | 'version'>>(`
         SELECT id, project_id, category_id, title, domain, username, version FROM secrets
         WHERE ($1::text IS NULL OR project_id = $1) AND ($2::text IS NULL OR lower(trim(domain)) = $2)
@@ -521,7 +519,11 @@ export class PostgresVaultStore implements VaultStore, AuditReader {
         ...(row.username !== null ? { username: row.username } : {}),
         ...(row.domain !== null ? { domain: row.domain } : {}),
       }]));
-      return { ...await readRelations(client), users: new Map(actors.rows.map((user) => [user.id, user])), secrets };
+      const granteeIds = [...new Set([...relations.grants.values()].filter((g) => g.revokedAt == null && g.targetType === 'secret' && g.principalType === 'user' && secrets.has(g.targetId)).map((g) => g.principalId))];
+      const actors = await client.query<Pick<User, 'id' | 'name' | 'status' | 'systemRole'>>(
+        'SELECT id, name, status, system_role AS "systemRole" FROM users WHERE id = $1 OR id = ANY($2)', [actorId, granteeIds],
+      );
+      return { ...relations, users: new Map(actors.rows.map((user) => [user.id, user])), secrets };
     });
   }
 

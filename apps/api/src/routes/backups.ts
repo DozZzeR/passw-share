@@ -19,12 +19,20 @@ export function backupRoutes(app: FastifyInstance, backups: ReturnType<typeof cr
     return backups.rights(id, user.id, via !== 'cookie');
   });
   for (const action of ['export', 'import'] as const) {
-    app.post(path + '/' + action, { bodyLimit: action === 'import' ? 16 * 1024 * 1024 : 8192 }, async req => {
+    app.post(path + '/' + action, {
+      bodyLimit: action === 'import' ? 16 * 1024 * 1024 : 8192,
+      preParsing: async (req, _reply, payload) => {
+        const { user, via } = requireHumanAuth(req);
+        const { id: projectId } = idParams.parse(req.params);
+        await backups.precheck(action, projectId, user.id, via !== 'cookie');
+        return payload;
+      },
+    }, async req => {
       const { user, via } = requireHumanAuth(req);
       const { id: projectId } = idParams.parse(req.params);
       const { password, archive } = (action === 'import'
         ? passwordBody.extend({ archive: archiveBody }) : passwordBody.transform(body => ({ ...body, archive: undefined }))).parse(req.body);
-      return backups.transfer(action, projectId, user.id, via !== 'cookie', password, archive);
+      return backups.transfer(action, projectId, user.id, via !== 'cookie', password, archive, true);
     });
   }
 }

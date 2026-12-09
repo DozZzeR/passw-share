@@ -64,6 +64,7 @@ const baseEnvSchema = z.object({
   }).optional()),
   SECURE_COOKIES: boolFlag,
   NEW_USERS_CAN_CREATE_PROJECTS: boolFlag,
+  ALLOW_PERSONAL_VAULTS: boolFlag,
   RUN_MIGRATIONS: z.preprocess(
     blankToUndefined,
     z.enum(['true', 'false']).default('true').transform((value) => value === 'true'),
@@ -132,6 +133,9 @@ export function parseServerEnv(env: Readonly<Record<string, string | undefined>>
   }
   if (parsed.NEW_USERS_CAN_CREATE_PROJECTS !== undefined) {
     apiConfig.newUsersCanCreateProjects = parsed.NEW_USERS_CAN_CREATE_PROJECTS;
+  }
+  if (parsed.ALLOW_PERSONAL_VAULTS !== undefined) {
+    apiConfig.allowPersonalVaults = parsed.ALLOW_PERSONAL_VAULTS;
   }
 
   const bootstrapCount = [

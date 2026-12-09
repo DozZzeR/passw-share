@@ -158,6 +158,8 @@ export function createFillPortal(
    * available we fall back to `checkVisibility()` on the menu.
    */
   let visibleSince: number | null = null;
+  // True only once the observer has actually reported the menu as not visible (covered, transparent...).
+  let reportedHidden = false;
   const supportsTrackVisibility = typeof IntersectionObserver !== 'undefined'
     && typeof IntersectionObserverEntry !== 'undefined'
     && 'isVisible' in IntersectionObserverEntry.prototype;
@@ -166,17 +168,40 @@ export function createFillPortal(
       for (const entry of entries) {
         const visible = (entry as IntersectionObserverEntry & { isVisible?: boolean }).isVisible === true;
         visibleSince = visible ? (visibleSince ?? Date.now()) : null;
+        reportedHidden = !visible;
       }
     }, { trackVisibility: true, delay: 100 } as IntersectionObserverInit)
     : null;
   visibilityObserver?.observe(menu);
 
-  const menuReallyVisible = (): boolean => {
-    if (visibilityObserver) return visibleSince !== null && Date.now() - visibleSince >= MIN_VISIBLE_MS;
+  /**
+   * 'ready': visible long enough to trust a click. 'settling': just opened, visibility not confirmed yet
+   * (a click this early is ignored, the options stay). 'covered': the browser reports the menu as hidden.
+   */
+  const menuVisibility = (): 'ready' | 'settling' | 'covered' => {
+    if (visibilityObserver) {
+      if (visibleSince !== null) return Date.now() - visibleSince >= MIN_VISIBLE_MS ? 'ready' : 'settling';
+      return reportedHidden ? 'covered' : 'settling';
+    }
     const check = (menu as HTMLElement & { checkVisibility?: (o?: object) => boolean }).checkVisibility;
-    return typeof check === 'function'
+    const visible = typeof check === 'function'
       ? check.call(menu, { opacityProperty: true, visibilityProperty: true, contentVisibilityAuto: true })
       : true;
+    return visible ? 'ready' : 'covered';
+  };
+
+  /** A one-line notice above the options; unlike renderStatus it keeps them clickable. */
+  const showNotice = (text: string) => {
+    let notice = menu.querySelector<HTMLElement>('[data-pws-notice]');
+    if (!notice) {
+      notice = doc.createElement('p');
+      notice.className = 'pws-status';
+      notice.setAttribute('data-pws-notice', '');
+      notice.setAttribute('role', 'status');
+      const header = menu.querySelector('.pws-header');
+      menu.insertBefore(notice, header ? header.nextSibling : menu.firstChild);
+    }
+    notice.textContent = text;
   };
 
   const ensureMounted = () => {
@@ -223,6 +248,7 @@ export function createFillPortal(
   const close = () => {
     openTicket += 1;
     visibleSince = null;
+    reportedHidden = false;
     openAnchor = null;
     menu.hidden = true;
     menu.textContent = '';
@@ -254,8 +280,13 @@ export function createFillPortal(
     }
 
     if (filling) return;
-    if (!menuReallyVisible()) {
-      renderStatus('PasswShare menu is covered by the page. Use the PasswShare popup instead.', item.serverLabel);
+    const visibility = menuVisibility();
+    if (visibility === 'settling') {
+      showNotice('Checking that this menu is visible. Click the login again in a moment.');
+      return;
+    }
+    if (visibility === 'covered') {
+      showNotice('PasswShare menu is covered by the page. Use the PasswShare popup instead.');
       return;
     }
     const target = captureFormTarget(anchor.passwordInput, anchor.usernameInput);

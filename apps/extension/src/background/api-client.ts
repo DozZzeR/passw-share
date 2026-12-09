@@ -183,13 +183,13 @@ export class BackgroundApiClient {
     await this.#serializeWrite(() => this.#lock.ensureUnlocked());
     const state = await this.settings.load();
     const allSessions = await this.sessions.getAll();
+    const locked = await this.#lock.isLocked();
     const profiles: ProfileStatus[] = state.profiles.map((profile) => {
       const s = allSessions[profile.id];
-      const activeUser = s && s.apiBaseUrl === profile.apiBaseUrl ? s.user : null;
+      const activeUser = !locked && s && s.apiBaseUrl === profile.apiBaseUrl ? s.user : null;
       return { ...profile, user: activeUser };
     });
     const active = profiles.find((p) => p.id === state.activeProfileId) ?? profiles[0] ?? null;
-    const locked = await this.#lock.isLocked();
     return {
       apiBaseUrl: active?.apiBaseUrl ?? null,
       user: locked ? null : (active?.user ?? null),
@@ -277,6 +277,7 @@ export class BackgroundApiClient {
     password: string,
     options: { url?: string; label?: string; profileId?: Id } = {},
   ): Promise<{ profileId: Id; apiBaseUrl: string; user: PublicUser }> {
+    if (await this.#lock.isLocked()) throw new ExtensionApiError('LOCKED', 401);
     const resolved = await this.#resolveTargetForAuth(options);
     const startLockGen = this.#lock.generation();
     const startProfileGen = resolved.profileId ? this.#generationOf(resolved.profileId) : 0;
@@ -328,6 +329,7 @@ export class BackgroundApiClient {
     code: string,
     options: { label?: string; profileId?: Id } = {},
   ): Promise<{ profileId: Id; apiBaseUrl: string; user: PublicUser }> {
+    if (await this.#lock.isLocked()) throw new ExtensionApiError('LOCKED', 401);
     const resolved = await this.#resolveTargetForAuth({ url: rawUrl, ...(options.profileId ? { profileId: options.profileId } : {}) });
     const apiBaseUrl = resolved.apiBaseUrl;
     const startLockGen = this.#lock.generation();
@@ -569,6 +571,13 @@ export class BackgroundApiClient {
       method: 'POST',
       body: input,
       ...(profileId ? { profileId } : {}),
+    });
+  }
+
+  /** What the server allows here, e.g. no import while ALLOW_PERSONAL_VAULTS=false. */
+  backupRights(projectId: Id, profileId?: Id): Promise<{ export: boolean; import: boolean }> {
+    return this.#authedRequest('/projects/' + encodeURIComponent(projectId) + '/backup', {
+      ...(profileId ? { profileId } : {}), recordActivity: false,
     });
   }
 

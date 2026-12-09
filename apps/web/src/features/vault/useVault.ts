@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { projectApi, secretApi, workspaceApi } from '../../shared/api/endpoints';
 import type {
-  CreateSecretInput, Id, MoveSecretInput, Project, SecretSummary, UpdateSecretInput, Workspace,
+  CreateSecretInput, CopySecretInput, Id, MoveSecretInput, Project, SecretSummary, UpdateSecretInput, Workspace,
 } from '../../shared/model/types';
 
 /** Virtual project scope backed by unfiltered `GET /secrets` for direct secret-level grants. */
@@ -114,10 +114,20 @@ export function useVault() {
     else setRawSecrets((list) => list.filter((item) => item.id !== id));
   }, [projectId, replace]);
 
+  const copySecret = useCallback(async (id: Id, input: CopySecretInput) => {
+    const ticket = generation.current;
+    const copied = await secretApi.copy(id, input);
+    const wantedDomain = domain.trim().toLowerCase();
+    if (ticket === generation.current && copied.projectId === projectId &&
+        (!wantedDomain || copied.domain?.trim().toLowerCase() === wantedDomain)) {
+      setRawSecrets((list) => [...list.filter((item) => item.id !== copied.id), copied]);
+    }
+  }, [projectId, domain]);
+
   return {
     workspaces, projects, projectId, secrets, loading, error, domain,
     selectProject, setDomain, reload, setError,
-    createProject, createSecret, updateSecret, deleteSecret, moveSecret,
+    createProject, createSecret, updateSecret, deleteSecret, moveSecret, copySecret,
   };
 }
 

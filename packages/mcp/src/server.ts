@@ -46,6 +46,8 @@ const MCP_TOOLS = [
   },
 ] as const;
 
+const SAFE_ID = /^[A-Za-z0-9_-]{1,128}$/;
+
 function textResult(payload: unknown) {
   return { content: [{ type: 'text', text: JSON.stringify(payload) }] };
 }
@@ -116,8 +118,8 @@ export function createMcpHandler(client: PasswShareAgentClient) {
             if (hasUnknownKeys(args, ['projectId', 'domain'])) {
               return invalidParams(id, 'Unexpected argument for passwshare_list_secrets');
             }
-            if (args.projectId !== undefined && (typeof args.projectId !== 'string' || args.projectId.trim().length === 0)) {
-              return invalidParams(id, 'projectId must be a non-empty string');
+            if (args.projectId !== undefined && (typeof args.projectId !== 'string' || !SAFE_ID.test(args.projectId.trim()))) {
+              return invalidParams(id, 'projectId must be a valid identifier');
             }
             if (args.domain !== undefined && (typeof args.domain !== 'string' || args.domain.trim().length === 0)) {
               return invalidParams(id, 'domain must be a non-empty string');
@@ -134,8 +136,8 @@ export function createMcpHandler(client: PasswShareAgentClient) {
             if (hasUnknownKeys(args, ['secretId'])) {
               return invalidParams(id, 'Unexpected argument for passwshare_reveal_secret');
             }
-            if (typeof args.secretId !== 'string' || args.secretId.trim().length === 0) {
-              return invalidParams(id, 'secretId must be a non-empty string');
+            if (typeof args.secretId !== 'string' || !SAFE_ID.test(args.secretId.trim())) {
+              return invalidParams(id, 'secretId must be a valid identifier');
             }
             return { jsonrpc: '2.0', id, result: textResult(await client.revealSecret(args.secretId.trim())) };
           }

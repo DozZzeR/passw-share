@@ -188,7 +188,14 @@ export function canMoveSecret(
   if (destination.preserveSecretGrants &&
       !hasAccess(evaluateProjectAccess(snapshot, actorId, destination.projectId), 'share')) return false;
 
-  if (secret.projectId === destination.projectId && secret.categoryId !== destination.categoryId) {
+  const sourceProject = snapshot.projects.get(secret.projectId);
+  if (!sourceProject) return false;
+  if (secret.projectId !== destination.projectId && isPrivateProject(snapshot, sourceProject) &&
+      personalOwner(snapshot, sourceProject) !== actorId) {
+    return false;
+  }
+
+  if (secret.projectId !== destination.projectId || secret.categoryId !== destination.categoryId) {
     return canCreateSecret(snapshot, actorId, secret);
   }
   return true;

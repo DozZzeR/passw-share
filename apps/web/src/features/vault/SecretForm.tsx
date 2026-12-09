@@ -7,7 +7,7 @@ import type {
 import { useAsyncAction } from '../../shared/model/useAsyncAction';
 import { Button } from '../../shared/ui/Button';
 import { ErrorBanner } from '../../shared/ui/ErrorBanner';
-import { Field } from '../../shared/ui/Field';
+import { CheckboxField, Field, TextAreaField } from '../../shared/ui/Field';
 
 interface SecretFormProps {
   projectId: Id;
@@ -36,18 +36,30 @@ export function SecretForm({
   const [domain, setDomain] = useState(secret?.domain ?? '');
   const [username, setUsername] = useState(secret?.username ?? '');
   const [categoryId, setCategoryId] = useState('');
+  const [initialPassword, setInitialPassword] = useState(revealedPayload?.password ?? '');
   const [password, setPassword] = useState(revealedPayload?.password ?? '');
   const [notes, setNotes] = useState(revealedPayload?.notes ?? '');
+  const [revokeShares, setRevokeShares] = useState(false);
+  const [revokeTouched, setRevokeTouched] = useState(false);
   // Custom fields have no editor: they are carried over unchanged so a save never drops them.
   const [keptFields, setKeptFields] = useState(revealedPayload?.fields);
   const [loaded, setLoaded] = useState(!secret || revealedPayload !== undefined);
   const { run, pending, error } = useAsyncAction();
   const fields = describeError(error).fieldErrors;
+  const knownBy = secret?.knownBy ?? [];
+
+  const handlePasswordChange = (next: string) => {
+    setPassword(next);
+    if (knownBy.length > 0 && !revokeTouched) {
+      setRevokeShares(next !== initialPassword);
+    }
+  };
 
   const loadCurrent = () => {
     if (!secret || !onLoadPayload) return;
     void run(async () => {
       const current = await onLoadPayload(secret.id);
+      setInitialPassword(current.password);
       setPassword(current.password);
       setNotes(current.notes ?? '');
       setKeptFields(current.fields);
@@ -61,8 +73,19 @@ export function SecretForm({
     const metadata = compact({ title: title.trim(), url: clearUrl ? '' : url.trim(), domain: domain.trim(), username });
     const payload: SecretPayload = { password, ...compact({ notes }), ...(keptFields ? { fields: keptFields } : {}) };
     void run(async () => {
-      if (secret) await onUpdate(secret.id, { ...metadata, ...(!clearUrl && !url.trim() ? { preserveUrl: true } : {}), expectedVersion: secret.version, payload });
-      else await onCreate({ ...metadata, ...compact({ categoryId: categoryId.trim() }), projectId, payload });
+      if (secret) {
+        await onUpdate(secret.id, {
+          ...metadata,
+          ...(!clearUrl && !url.trim() ? { preserveUrl: true } : {}),
+          ...(knownBy.length > 0 && revokeShares ? { revokeShares: true } : {}),
+          // The server answers 409 if access changed since this list was shown, so a stale decision never applies.
+          sharesSeen: knownBy.map((u) => u.id),
+          expectedVersion: secret.version,
+          payload,
+        });
+      } else {
+        await onCreate({ ...metadata, ...compact({ categoryId: categoryId.trim() }), projectId, payload });
+      }
       setPassword('');
       onDone();
     });
@@ -93,10 +116,22 @@ export function SecretForm({
       )}
       <Field
         label="Password" type="password" autoComplete="new-password" required disabled={!loaded}
-        value={password} onValueChange={setPassword} error={fields['payload.password']}
+        value={password} onValueChange={handlePasswordChange} error={fields['payload.password']}
       />
-      <Field
-        label="Notes" autoComplete="off" disabled={!loaded}
+      {knownBy.length > 0 ? (
+        <CheckboxField
+          label={`Revoke active shares (${knownBy.length}: ${knownBy.map((u) => u.name).join(', ')})`}
+          checked={revokeShares}
+          disabled={!loaded}
+          onChange={(checked) => {
+            setRevokeTouched(true);
+            setRevokeShares(checked);
+          }}
+        />
+      ) : null}
+      <TextAreaField
+        label="Notes" rows={3} autoComplete="off" disabled={!loaded}
+        placeholder="Rotation steps, recovery email, 2FA/backup notes (encrypted)"
         value={notes} onValueChange={setNotes} error={fields['payload.notes']}
       />
       {fieldCount > 0 ? <p className="pws-hint">{fieldCount} custom field(s) are kept unchanged.</p> : null}

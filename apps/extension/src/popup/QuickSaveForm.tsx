@@ -29,9 +29,15 @@ export function QuickSaveForm({
   transport, profileId, projects, defaultProjectId, activeTab, initialDraft, manualDraft, onDraftChange, onSaved, onCancel,
 }: QuickSaveFormProps) {
   const [sourceTabId] = useState(activeTab.tabId);
+  const hasPersonal = projects.some((p) => p.isPersonal);
+  const safeDefaultProjectId = projects.some((p) => p.id === defaultProjectId && p.isPersonal)
+    ? defaultProjectId
+    : (projects.find((p) => p.isPersonal)?.id ?? (hasPersonal ? defaultProjectId : ''));
   const [fields, setFields] = useState<ManualDraft>(() => (!initialDraft && manualDraft) || {
-    projectId: defaultProjectId, title: initialDraft?.domain ?? '', domain: initialDraft?.domain ?? '',
+    projectId: initialDraft ? defaultProjectId : safeDefaultProjectId,
+    title: initialDraft?.domain ?? '', domain: initialDraft?.domain ?? '',
     url: initialDraft?.origin ?? '', username: initialDraft?.username ?? '', password: initialDraft?.password ?? '',
+    notes: '',
   });
   const latest = useRef(fields);
   const mounted = useRef(false);
@@ -39,7 +45,8 @@ export function QuickSaveForm({
     mounted.current = true;
     return () => { mounted.current = false; };
   }, []);
-  const { projectId, title, domain, url, username, password } = fields;
+  const { projectId, title, domain, url, username, password, notes = '' } = fields;
+  const selectedProject = projects.find((p) => p.id === projectId);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const update = (change: Partial<ManualDraft>) => {
@@ -87,7 +94,7 @@ export function QuickSaveForm({
         ...(normalizedUrl ? { url: normalizedUrl } : {}),
         ...(domain.trim() ? { domain: domain.trim().toLowerCase() } : {}),
         ...(username.trim() ? { username: username.trim() } : {}),
-        payload: { password },
+        payload: { password, ...(notes.trim() ? { notes } : {}) },
       };
       const created = await transport.send<SecretSummary>({
         type: 'CREATE_SECRET',
@@ -120,6 +127,7 @@ export function QuickSaveForm({
       <label className="pws-field">
         <span>Project</span>
         <select value={projectId} onChange={(e) => update({ projectId: e.target.value })}>
+          {!hasPersonal && <option value="">Choose a team project…</option>}
           {projects.map((project) => (
             <option key={project.id} value={project.id}>
               {project.name}{project.isPersonal ? ' (Personal)' : ''}
@@ -127,6 +135,9 @@ export function QuickSaveForm({
           ))}
         </select>
       </label>
+      {selectedProject && !selectedProject.isPersonal ? (
+        <p role="status" className="pws-hint">Shared team project — visible to members with access.</p>
+      ) : null}
       <label className="pws-field">
         <span>Title</span>
         <input required value={title} onChange={(e) => update({ title: e.target.value })} />
@@ -138,6 +149,10 @@ export function QuickSaveForm({
       <label className="pws-field">
         <span>Password</span>
         <PasswordInput required autoComplete="new-password" value={password} onChange={(e) => update({ password: e.target.value })} />
+      </label>
+      <label className="pws-field">
+        <span>Notes (encrypted, optional)</span>
+        <textarea rows={3} value={notes} placeholder="Rotation steps, recovery email, 2FA notes (encrypted)" onChange={(e) => update({ notes: e.target.value })} />
       </label>
       <fieldset className="pws-form">
         <legend>Website (optional)</legend>
