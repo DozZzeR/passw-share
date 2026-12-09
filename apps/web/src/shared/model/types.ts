@@ -129,6 +129,8 @@ export interface CreateSecretInput extends SecretMetadataInput {
 export interface UpdateSecretInput extends SecretMetadataInput {
   preserveUrl?: boolean;
   revokeShares?: boolean;
+  /** IDs from `knownBy` as shown to the user; a mismatch with the server's current list is a 409. */
+  sharesSeen?: readonly Id[];
   expectedVersion: number;
   payload: SecretPayload;
 }

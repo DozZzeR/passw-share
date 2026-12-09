@@ -48,7 +48,7 @@ const metadata = {
 
 export const listSecretsQuery = z.object({ projectId: id.optional(), domain: z.string().max(253).optional() }).strict();
 export const createSecretBody = z.object({ ...metadata, projectId: id, categoryId: id.optional(), payload }).strict();
-export const updateSecretBody = z.object({ ...metadata, preserveUrl: z.boolean().optional(), revokeShares: z.boolean().optional(), expectedVersion: version, payload })
+export const updateSecretBody = z.object({ ...metadata, preserveUrl: z.boolean().optional(), revokeShares: z.boolean().optional(), sharesSeen: z.array(id).max(500).optional(), expectedVersion: version, payload })
   .strict()
   .refine((data) => !(data.preserveUrl && data.url !== undefined), {
     path: ['url'],

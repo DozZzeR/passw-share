@@ -378,6 +378,43 @@ describe('vault access and lifecycle', () => {
     await expect(vault.revealSecret('writer', secret.id)).rejects.toMatchObject(forbidden);
   });
 
+  it('keeps knownBy in the update result so a second edit still offers the revoke', async () => {
+    const { vault, create, shareSecret } = setup();
+    const secret = await create('private');
+    await shareSecret(secret.id, 'reader', 'read');
+    const first = await vault.updateSecret('owner', secret.id, {
+      expectedVersion: 1, title: 'Notes only', payload, sharesSeen: ['reader'],
+    });
+    expect(first.knownBy?.map((u) => u.id)).toEqual(['reader']);
+    const second = await vault.updateSecret('owner', secret.id, {
+      expectedVersion: first.version, title: 'Notes only', revokeShares: true, sharesSeen: ['reader'],
+      payload: { password: 'rotated-after-second-edit' },
+    });
+    expect(second.knownBy).toBeUndefined();
+    await expect(vault.revealSecret('reader', secret.id)).rejects.toMatchObject(forbidden);
+  });
+
+  it('rejects an update whose shown access list is stale, in both directions', async () => {
+    const { vault, create, shareSecret } = setup();
+    const secret = await create('private');
+    // Client A opened the form with nobody shown; client B shares meanwhile.
+    await shareSecret(secret.id, 'reader', 'read');
+    await expect(vault.updateSecret('owner', secret.id, {
+      expectedVersion: 1, title: secret.title, sharesSeen: [], payload: { password: 'rotated' },
+    })).rejects.toMatchObject({ code: 'VERSION_CONFLICT' });
+    // Client A saw only 'reader' and chose to revoke; 'writer' was added meanwhile and must not be revoked blindly.
+    await shareSecret(secret.id, 'writer', 'write');
+    await expect(vault.updateSecret('owner', secret.id, {
+      expectedVersion: 1, title: secret.title, revokeShares: true, sharesSeen: ['reader'], payload: { password: 'rotated' },
+    })).rejects.toMatchObject({ code: 'VERSION_CONFLICT' });
+    expect(await vault.revealSecret('reader', secret.id)).toEqual(payload);
+    // With the current list the same request goes through.
+    await vault.updateSecret('owner', secret.id, {
+      expectedVersion: 1, title: secret.title, revokeShares: true, sharesSeen: ['writer', 'reader'], payload: { password: 'rotated' },
+    });
+    await expect(vault.revealSecret('writer', secret.id)).rejects.toMatchObject(forbidden);
+  });
+
   it('keeps existing personal vaults read/export-only when allowPersonalVaults is false', async () => {
     const store = new InMemoryVaultStore(world());
 

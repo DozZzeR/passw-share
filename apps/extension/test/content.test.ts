@@ -327,3 +327,66 @@ describe('Content script closed Shadow DOM, green corner trigger & explicit-only
     expect(isFillableInput(hiddenPass)).toBe(false);
   });
 });
+
+describe('menu visibility check before fill', () => {
+  it('keeps the options after a too-early click and tells real covering apart', async () => {
+    let report: ((entries: { isVisible: boolean }[]) => void) | null = null;
+    class FakeObserver {
+      constructor(cb: (entries: { isVisible: boolean }[]) => void) { report = cb; }
+      observe() {}
+      disconnect() {}
+    }
+    class FakeEntry { get isVisible() { return false; } }
+    vi.stubGlobal('IntersectionObserver', FakeObserver);
+    vi.stubGlobal('IntersectionObserverEntry', FakeEntry);
+    let now = 1_000_000;
+    vi.spyOn(Date, 'now').mockImplementation(() => now);
+    try {
+      document.body.innerHTML = '<form><input id="user" type="email" /><input id="pass" type="password" /></form>';
+      const { getShadow } = spyClosedShadow();
+      const messages: ExtRequest[] = [];
+      const send: SendMessage = async <T,>(msg: ExtRequest): Promise<ExtResponse<T>> => {
+        messages.push(msg);
+        if (msg.type === 'CHECK_DOMAIN_CANDIDATES') return { ok: true, data: { hasCandidates: true, count: 1 } as T };
+        if (msg.type === 'GET_DOMAIN_CANDIDATES') return { ok: true, data: [{ id: 's1', title: 'GitHub', username: 'dana' }] as T };
+        if (msg.type === 'REVEAL_FOR_FILL') return { ok: true, data: { username: 'dana', password: 'pw' } as T };
+        return { ok: false, error: 'UNEXPECTED' };
+      };
+      const controller = initContentScript(document, send);
+      await new Promise((r) => setTimeout(r, 10));
+      getShadow()!.querySelector<HTMLButtonElement>('.pws-corner')!.click();
+      await new Promise((r) => setTimeout(r, 10));
+      const item = () => getShadow()!.querySelector<HTMLButtonElement>('.pws-item');
+      const notice = () => getShadow()!.querySelector('[data-pws-notice]')?.textContent ?? '';
+
+      // Clicked before the browser confirmed visibility: wait notice, options stay.
+      item()!.click();
+      await new Promise((r) => setTimeout(r, 10));
+      expect(notice()).toContain('Click the login again');
+      expect(item()).not.toBeNull();
+      // Visible, but not yet for 400 ms: still waiting.
+      report!([{ isVisible: true }]);
+      now += 200;
+      item()!.click();
+      await new Promise((r) => setTimeout(r, 10));
+      expect(notice()).toContain('Click the login again');
+      // Really covered: covered notice, options still there.
+      report!([{ isVisible: false }]);
+      item()!.click();
+      await new Promise((r) => setTimeout(r, 10));
+      expect(notice()).toContain('covered by the page');
+      expect(item()).not.toBeNull();
+      expect(messages.some((m) => m.type === 'REVEAL_FOR_FILL')).toBe(false);
+      // Visible long enough: the same option now fills.
+      report!([{ isVisible: true }]);
+      now += 500;
+      item()!.click();
+      await new Promise((r) => setTimeout(r, 10));
+      expect(messages.some((m) => m.type === 'REVEAL_FOR_FILL')).toBe(true);
+      expect((document.getElementById('pass') as HTMLInputElement).value).toBe('pw');
+      controller.destroy();
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});

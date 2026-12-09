@@ -37,6 +37,25 @@ describe('parallel HTTP races', () => {
     expect(codes.filter((code) => code !== 201).every((code) => code === 400)).toBe(true);
   }, 30_000);
 
+  it('an edit made against a stale access list is a 409, and PATCH keeps reporting current access', async () => {
+    const { call, root, onboard, personalProject, createSecret } = await setup();
+    const admin = await root();
+    const owner = await onboard(admin, 'oleg');
+    const reader = await onboard(admin, 'raya');
+    const secret = await createSecret(owner, await personalProject(owner));
+    const edit = (body: object) => call({ method: 'PATCH', url: `/secrets/${secret.id}`, bearer: owner.bearer,
+      payload: { title: 'Rotated', expectedVersion: 1, payload: { password: 'new-value' }, ...body } });
+    // A second client shares after the edit form opened with nobody listed.
+    expect((await call({
+      method: 'POST', url: '/grants', bearer: owner.bearer,
+      payload: { targetType: 'secret', targetId: secret.id, principalType: 'user', principalId: reader.userId, level: 'read' },
+    })).statusCode).toBe(201);
+    expect((await edit({ sharesSeen: [] })).statusCode).toBe(409);
+    const saved = await edit({ sharesSeen: [reader.userId] });
+    expect(saved.statusCode).toBe(200);
+    expect(saved.json<{ knownBy?: { id: string }[] }>().knownBy?.map((u) => u.id)).toEqual([reader.userId]);
+  }, 30_000);
+
   it('revoking a grant while reveals are in flight never leaves access behind', async () => {
     const { call, root, onboard, personalProject, createSecret } = await setup();
     const admin = await root();

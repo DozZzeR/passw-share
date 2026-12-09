@@ -10,7 +10,7 @@ import { DomainError } from './types.js';
 import type {
   AccessGrant, AuditAction, AuditEvent, AuditMeta, Category, DomainErrorCode, GrantFilter, GrantRequest,
   GrantTarget, Group, Id, Project, ProjectMember, ProjectRole, Secret, SecretMetadata, SecretPayload,
-  SecretDirectory, SecretSummary, User, UserStatus, VaultSnapshot, Workspace, WorkspaceKind,
+  SecretDirectory, SecretKnownBy, SecretSummary, User, UserStatus, VaultSnapshot, Workspace, WorkspaceKind,
 } from './types.js';
 import {
   queryCategories, queryGrants, queryGroups, queryProjectMembers, queryUsers, queryWorkspaces,
@@ -61,6 +61,12 @@ export interface CreateSecret extends SecretMetadata {
 export interface UpdateSecret extends SecretMetadata {
   preserveUrl?: boolean;
   revokeShares?: boolean;
+  /**
+   * User IDs of the "Has access" list the client showed when the edit started. When given, the
+   * update fails with VERSION_CONFLICT if that list has changed since, so a revoke decision (or the
+   * decision not to revoke) is never applied to shares the user did not see.
+   */
+  sharesSeen?: readonly Id[];
   expectedVersion: number;
   payload: SecretPayload;
 }
@@ -125,6 +131,37 @@ function metadata({ title, url, domain, username }: SecretMetadata): SecretMetad
 function summary(secret: SecretSummary): SecretSummary {
   const { id, projectId, categoryId, title, domain, username, version } = secret;
   return { id, projectId, categoryId, title, domain, username, version };
+}
+
+/**
+ * Other users who hold a live direct read grant on a secret in the actor's own personal vault: the
+ * "Has access" list the owner sees and may revoke on rotation. Undefined outside the owner's vault.
+ */
+function knownByOf(snapshot: SecretDirectory, actorId: Id, secret: SecretSummary): SecretKnownBy[] | undefined {
+  const project = snapshot.projects.get(secret.projectId);
+  const workspace = project && snapshot.workspaces.get(project.workspaceId);
+  if (!project?.isPersonal || workspace?.kind !== 'personal' || workspace.ownerUserId !== actorId) return undefined;
+  const seen = new Set<Id>();
+  for (const grant of snapshot.grants.values()) {
+    if (grant.revokedAt != null || grant.targetType !== 'secret' || grant.targetId !== secret.id) continue;
+    if (grant.principalType !== 'user' || grant.principalId === actorId) continue;
+    if (!hasAccess(grant.level, 'read')) continue;
+    seen.add(grant.principalId);
+  }
+  return [...seen]
+    .map((id) => ({ id, name: snapshot.users.get(id)?.name ?? id }))
+    .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+}
+
+function withKnownBy(snapshot: SecretDirectory, actorId: Id, secret: SecretSummary): SecretSummary {
+  const base = summary(secret);
+  const knownBy = knownByOf(snapshot, actorId, secret);
+  return knownBy?.length ? { ...base, knownBy } : base;
+}
+
+function sameIdSet(a: readonly Id[], b: readonly Id[]): boolean {
+  const left = new Set(a);
+  return left.size === new Set(b).size && b.every((id) => left.has(id));
 }
 
 function normalizeEmail(email: unknown): string {
@@ -331,24 +368,7 @@ export class VaultService {
         (!teamOnly || isTeamProject(snapshot, secret.projectId)) &&
         (wanted === undefined || secret.domain?.trim().toLowerCase() === wanted) &&
         hasAccess(evaluateSecretAccess(snapshot, actorId, secret.id), 'see'))
-      .map((secret) => {
-        const base = summary(secret);
-        const project = snapshot.projects.get(secret.projectId);
-        const workspace = project && snapshot.workspaces.get(project.workspaceId);
-        if (!project?.isPersonal || workspace?.kind !== 'personal' || workspace.ownerUserId !== actorId) return base;
-        const seen = new Set<Id>();
-        for (const grant of snapshot.grants.values()) {
-          if (grant.revokedAt != null || grant.targetType !== 'secret' || grant.targetId !== secret.id) continue;
-          if (grant.principalType !== 'user' || grant.principalId === actorId) continue;
-          if (!hasAccess(grant.level, 'read')) continue;
-          seen.add(grant.principalId);
-        }
-        if (seen.size === 0) return base;
-        const knownBy = [...seen]
-          .map((id) => ({ id, name: snapshot.users.get(id)?.name ?? id }))
-          .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
-        return { ...base, knownBy };
-      });
+      .map((secret) => withKnownBy(snapshot, actorId, secret));
   }
 
   async getUser(userId: Id): Promise<User | undefined> {
@@ -735,6 +755,10 @@ export class VaultService {
       approve(hasAccess(evaluateSecretAccess(snapshot, actorId, current.id), 'write'));
       approve(this.allowPersonalWrite(snapshot, current.projectId));
       checkVersion(current, expectedVersion);
+      if (input.sharesSeen !== undefined &&
+          !sameIdSet(input.sharesSeen, (knownByOf(snapshot, actorId, current) ?? []).map((u) => u.id))) {
+        throw new DomainError('VERSION_CONFLICT');
+      }
       const revoked = input.revokeShares
         ? (() => { approve(hasAccess(evaluateSecretAccess(snapshot, actorId, current.id), 'share')); return this.revoke(liveSecretGrants(snapshot, current.id), actorId, 'manual'); })()
         : { grants: [], audit: [] };
@@ -748,7 +772,9 @@ export class VaultService {
         ...(revoked.grants.length ? { grants: revoked.grants } : {}),
         audit: [...revoked.audit, this.event(actorId, 'secret.updated', current.id, secretMeta(updated))],
       });
-      return summary(updated);
+      const grants = revoked.grants.length
+        ? new Map([...snapshot.grants, ...revoked.grants.map((g) => [g.id, g] as const)]) : snapshot.grants;
+      return withKnownBy({ ...snapshot, grants }, actorId, updated);
     });
   }
 

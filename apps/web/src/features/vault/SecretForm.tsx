@@ -78,6 +78,8 @@ export function SecretForm({
           ...metadata,
           ...(!clearUrl && !url.trim() ? { preserveUrl: true } : {}),
           ...(knownBy.length > 0 && revokeShares ? { revokeShares: true } : {}),
+          // The server answers 409 if access changed since this list was shown, so a stale decision never applies.
+          sharesSeen: knownBy.map((u) => u.id),
           expectedVersion: secret.version,
           payload,
         });

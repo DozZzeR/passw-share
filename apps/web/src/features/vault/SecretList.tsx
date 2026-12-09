@@ -63,7 +63,7 @@ function SecretRow({ secret, reveal, copy, onEdit, onMove, onCopy, onDelete }: S
       ) : null}
       {secret.knownBy?.length ? (
         <div className="pws-secret__known-by" data-testid={`known-by-${secret.id}`}>
-          <Badge>Known to ({secret.knownBy.length}): {secret.knownBy.map((u) => u.name).join(', ')}</Badge>
+          <Badge>Has access ({secret.knownBy.length}): {secret.knownBy.map((u) => u.name).join(', ')}</Badge>
         </div>
       ) : null}
       <div className="pws-secret__actions">

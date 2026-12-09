@@ -6,7 +6,8 @@ const id = idParams.shape.id;
 export const passwordBody = z.object({ password: z.string().min(1).max(1024) }).strict();
 const entry = createSecretBody.omit({ projectId: true }).extend({ id });
 export const archiveBody = z.object({
-  version: z.literal(1), archiveId: z.string().uuid(), scope: z.enum(['personal', 'project']),
+  // sourceId names the exported vault; archives made before it existed fall back to archiveId.
+  version: z.literal(1), archiveId: z.string().uuid(), sourceId: id.optional(), scope: z.enum(['personal', 'project']),
   entries: z.array(entry).max(5000),
   categories: z.array(z.object({ id, name: z.string().min(1).max(200), slug: z.string().min(1).max(64) }).strict()).max(5000),
   layout: layoutBody.optional(),

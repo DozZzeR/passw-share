@@ -164,7 +164,7 @@ describe('Vault & explicit reveal', () => {
     expect(banner).toHaveTextContent('changed by someone else');
     const [patch] = api.callsTo('PATCH', '/secrets/s1');
     expect(patch?.body).toEqual({
-      title: 'GitHub', domain: 'github.com', username: 'dana', preserveUrl: true, expectedVersion: 3,
+      title: 'GitHub', domain: 'github.com', username: 'dana', preserveUrl: true, expectedVersion: 3, sharesSeen: [],
       payload: { password: 'n3w-pass', notes: 'n' },
     });
 
@@ -202,7 +202,7 @@ describe('Vault & explicit reveal', () => {
     expect(await row('s1')).toHaveTextContent('GitHub 2');
     const [patch] = api.callsTo('PATCH', '/secrets/s1');
     expect(patch?.body).toEqual({
-      title: 'GitHub 2', domain: 'github.com', username: 'dana', preserveUrl: true, expectedVersion: 3, payload: current,
+      title: 'GitHub 2', domain: 'github.com', username: 'dana', preserveUrl: true, expectedVersion: 3, sharesSeen: [], payload: current,
     });
   });
 
@@ -254,7 +254,7 @@ describe('Vault & explicit reveal', () => {
     await waitFor(() => expect(api.callsTo('PATCH', '/secrets/s1')).toHaveLength(1));
     expect(api.callsTo('PATCH', '/secrets/s1')[0]?.body).toEqual({
       title: 'GitHub', url: 'https://github.com/login', domain: 'github.com', username: 'dana',
-      expectedVersion: 3, payload: { password: 'pw-for-s1', notes: 'n' },
+      expectedVersion: 3, sharesSeen: [], payload: { password: 'pw-for-s1', notes: 'n' },
     });
 
     // 2. Clear stored URL: disables URL input, omits both url and preserveUrl.
@@ -268,7 +268,7 @@ describe('Vault & explicit reveal', () => {
     await waitFor(() => expect(api.callsTo('PATCH', '/secrets/s1')).toHaveLength(2));
     expect(api.callsTo('PATCH', '/secrets/s1')[1]?.body).toEqual({
       title: 'GitHub', domain: 'github.com', username: 'dana',
-      expectedVersion: 4, payload: { password: 'pw-for-s1', notes: 'n' },
+      expectedVersion: 4, sharesSeen: [], payload: { password: 'pw-for-s1', notes: 'n' },
     });
   });
 

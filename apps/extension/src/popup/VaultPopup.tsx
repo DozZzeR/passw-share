@@ -38,6 +38,18 @@ export function VaultPopup({ transport, profileId, server, userId, activeTab, on
   const [pendingSave, setPendingSave] = useState<PendingSaveSummary | null>(null);
   const [quickSaveDraft, setQuickSaveDraft] = useState<PendingSaveSummary | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [backupRights, setBackupRights] = useState<{ id: Id; export: boolean; import: boolean } | null>(null);
+  const personalSelected = projects.some(p => p.id === projectId && p.isPersonal);
+  // Ask the server what backup actions it allows here, like the web app, instead of assuming import works.
+  useEffect(() => {
+    if (!personalSelected) return;
+    let current = true;
+    void transport.send<{ export: boolean; import: boolean }>({
+      type: 'GET_BACKUP_RIGHTS', projectId, ...(profileId ? { profileId } : {}),
+    }).then((rights) => { if (current) setBackupRights({ id: projectId, ...rights }); },
+      () => { if (current) setBackupRights(null); });
+    return () => { current = false; };
+  }, [transport, profileId, projectId, personalSelected]);
   const draftKey = manualDraftKey(profileId ?? 'default', userId, activeTab.windowId);
   const draftStorage = typeof chrome === 'undefined' ? undefined : chrome.storage?.session;
   const [restored, setRestored] = useState<ManualDraft | null>(null);
@@ -257,7 +269,8 @@ export function VaultPopup({ transport, profileId, server, userId, activeTab, on
   return (
     <section aria-label="Extension vault" className="pws-vault">
       {error ? <p role="alert" className="pws-alert">{error}</p> : null}
-      {projects.some(p => p.id === projectId && p.isPersonal) && <BackupPanel key={projectId} allowExport allowImport
+      {personalSelected && backupRights && backupRights.id === projectId && (backupRights.export || backupRights.import) &&
+        <BackupPanel key={projectId} allowExport={backupRights.export} allowImport={backupRights.import}
         run={(action, body) => transport.send({ type: 'VAULT_BACKUP', action, profileId, projectId, ...body })}
         onRestore={() => { preferences.retry(); setListRevision(n => n + 1); }} />}
       {pendingSave ? (
@@ -345,7 +358,7 @@ export function VaultPopup({ transport, profileId, server, userId, activeTab, on
                   <strong>{secret.title}</strong>
                   {secret.domain ? <span className="pws-meta"> · {secret.domain}</span> : null}
                   {secret.username ? <div className="pws-meta">{secret.username}</div> : null}
-                  {secret.knownBy?.length ? <div className="pws-meta">Known to ({secret.knownBy.length}): {secret.knownBy.map((u) => u.name).join(', ')}</div> : null}
+                  {secret.knownBy?.length ? <div className="pws-meta">Has access ({secret.knownBy.length}): {secret.knownBy.map((u) => u.name).join(', ')}</div> : null}
                 </div>
                 {layout && layout.folders.length > 0 && <label className="pws-field">Folder
                   <select disabled={!preferences.ready} value={group.id} onChange={(e) => {

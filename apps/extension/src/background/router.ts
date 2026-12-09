@@ -85,6 +85,10 @@ export function createMessageRouter(
 
     try {
       switch (message.type) {
+        case 'GET_BACKUP_RIGHTS': {
+          const profileId = await requireExpectedProfile(message.profileId);
+          return { ok: true, data: await client.backupRights(message.projectId, profileId) };
+        }
         case 'VAULT_BACKUP': {
           const profileId = await requireExpectedProfile(message.profileId);
           return { ok: true, data: await client.backup(message, profileId) };

@@ -52,6 +52,30 @@ describe('portable backups', { timeout: 30_000 }, () => {
     } finally { await t.app.close(); }
   });
 
+  it('imports successive exports of one vault without duplicating what an earlier one brought', async () => {
+    const t = await setup();
+    try {
+      const root = await t.root();
+      const alice = await t.onboard(root, 'alice');
+      const bob = await t.onboard(root, 'bob');
+      const source = await t.personalProject(alice);
+      const target = await t.personalProject(bob);
+      await t.createSecret(alice, source, 'first snapshot password');
+      const monday = (await exportVia(t, alice, source, PASSWORD, 'bearer')).json();
+      await t.createSecret(alice, source, 'added before second snapshot');
+      const tuesday = (await exportVia(t, alice, source, PASSWORD, 'bearer')).json();
+      expect(tuesday.archiveId).not.toBe(monday.archiveId);
+      expect(tuesday.sourceId).toBe(source);
+      expect((await importVia(t, bob, target, monday, PASSWORD, 'bearer')).json()).toEqual({ imported: 1, skipped: 0 });
+      expect((await importVia(t, bob, target, tuesday, PASSWORD, 'bearer')).json()).toEqual({ imported: 1, skipped: 1 });
+      // Archives made before sourceId existed still import (keyed by their archiveId as before).
+      const legacy = { ...tuesday };
+      delete legacy.sourceId;
+      expect((await importVia(t, bob, target, { ...legacy, archiveId: '6f1d3c55-5d3f-4b8e-9d0e-0a6a3c2f9b12' },
+        PASSWORD, 'bearer')).statusCode).toBe(200);
+    } finally { await t.app.close(); }
+  });
+
   it('restores only missing entries into the source vault and puts them back in their folder', async () => {
     const t = await setup();
     try {

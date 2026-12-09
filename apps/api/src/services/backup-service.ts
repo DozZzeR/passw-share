@@ -82,7 +82,7 @@ export function createBackupService(store: VaultStore, crypto: VaultCrypto, { va
             id: e.id, title: e.title, domain: e.domain, url: e.url, username: e.username, categoryId: e.categoryId,
             payload: crypto.decryptSecret(e.id, e.envelope),
           }));
-          const result = { version: 1, archiveId: newId(), scope: permission.scope, entries,
+          const result = { version: 1, archiveId: newId(), sourceId: projectId, scope: permission.scope, entries,
             categories: [...s.categories.values()].filter(c => c.projectId === projectId).map(({id,name,slug}) => ({id,name,slug})),
             layout: permission.scope === 'personal' ? await layouts.read(userId) : undefined };
           archiveBody.parse(result);
@@ -91,7 +91,10 @@ export function createBackupService(store: VaultStore, crypto: VaultCrypto, { va
           return result;
         }
         if (permission.scope !== archive.scope) throw new DomainError('INVALID_INPUT');
-        const mapped = (kind: string, source: string) => hashToken(JSON.stringify([projectId, archive.archiveId, kind, source]));
+        // Keyed by the source vault, not the export: successive snapshots of one vault map to the same
+        // IDs here, so importing a newer one adds only what is missing instead of duplicating everything.
+        const origin = archive.sourceId ?? archive.archiveId;
+        const mapped = (kind: string, source: string) => hashToken(JSON.stringify([projectId, origin, kind, source]));
 
         // Categories: reuse the project's category with the same normalized slug (or deterministic ID), create the rest.
         const bySlug = new Map([...s.categories.values()].filter(c => c.projectId === projectId).map(c => [c.slug, c]));

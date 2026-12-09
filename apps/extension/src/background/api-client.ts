@@ -574,6 +574,13 @@ export class BackgroundApiClient {
     });
   }
 
+  /** What the server allows here, e.g. no import while ALLOW_PERSONAL_VAULTS=false. */
+  backupRights(projectId: Id, profileId?: Id): Promise<{ export: boolean; import: boolean }> {
+    return this.#authedRequest('/projects/' + encodeURIComponent(projectId) + '/backup', {
+      ...(profileId ? { profileId } : {}), recordActivity: false,
+    });
+  }
+
   backup(input: { projectId: Id; action: 'import' | 'export'; password: string; archive?: unknown }, profileId?: Id) {
     const { projectId, action, password, archive } = input;
     return this.#authedRequest('/projects/' + encodeURIComponent(projectId) + '/backup/' + (action === 'import' ? 'import' : 'export'), {
