@@ -292,8 +292,11 @@ describe('vault access and lifecycle', () => {
 
   it('revokes on a cross-project move by default and rejects unauthorized preservation atomically', async () => {
     const { store, vault, create, shareSecret } = setup();
-    const secret = await create('private');
+    const secret = await create('alpha');
     const direct = await shareSecret(secret.id, 'reader', 'share');
+    await vault.grantAccess('owner', {
+      targetType: 'project', targetId: 'alpha', principalType: 'user', principalId: 'writer', level: 'write',
+    });
     await vault.grantAccess('owner', {
       targetType: 'project', targetId: 'beta', principalType: 'user', principalId: 'writer', level: 'write',
     });
@@ -310,6 +313,86 @@ describe('vault access and lifecycle', () => {
     expect((await store.read()).grants.get(direct.id)?.revokedAt).toEqual(expect.any(String));
     expect(store.readAudit().filter(({ action }) => action === 'grant.revoked')).toHaveLength(2);
     expect(await vault.revealSecret('writer', secret.id)).toEqual(payload);
+  });
+
+  it('blocks moving secrets out of a personal vault or without source container write', async () => {
+    const { vault, create, shareSecret } = setup();
+    const personalSecret = await create('private');
+    const teamSecret = await create('alpha', 'old');
+    await vault.grantAccess('owner', {
+      targetType: 'project', targetId: 'beta', principalType: 'user', principalId: 'writer', level: 'write',
+    });
+    await shareSecret(personalSecret.id, 'writer', 'write');
+    await shareSecret(teamSecret.id, 'writer', 'write');
+    await expect(vault.moveSecret('writer', personalSecret.id, {
+      expectedVersion: 1, projectId: 'beta',
+    })).rejects.toMatchObject(forbidden);
+    await expect(vault.moveSecret('writer', teamSecret.id, {
+      expectedVersion: 1, projectId: 'beta',
+    })).rejects.toMatchObject(forbidden);
+  });
+
+  it('copies a readable secret independently into a writable project without linking future updates', async () => {
+    const { store, vault, create, shareSecret } = setup();
+    const secret = await create('private');
+    await vault.grantAccess('owner', {
+      targetType: 'project', targetId: 'beta', principalType: 'user', principalId: 'writer', level: 'write',
+    });
+    await shareSecret(secret.id, 'writer', 'see');
+    await expect(vault.copySecret('writer', secret.id, { projectId: 'beta' })).rejects.toMatchObject(forbidden);
+    await shareSecret(secret.id, 'writer', 'read');
+    const copied = await vault.copySecret('writer', secret.id, { projectId: 'beta' });
+    expect(copied.id).not.toBe(secret.id);
+    expect(copied).toMatchObject({ projectId: 'beta', title: secret.title, version: 1 });
+    expect(await vault.revealSecret('writer', copied.id)).toEqual(payload);
+    // Updating the original secret does NOT propagate to the independent copy.
+    await vault.updateSecret('owner', secret.id, {
+      expectedVersion: 1, title: secret.title, payload: { password: 'rotated-owner-password' },
+    });
+    expect(await vault.revealSecret('writer', copied.id)).toEqual(payload);
+    expect(store.readAudit().some((e) => e.action === 'secret.revealed' && e.targetId === secret.id && e.actorId === 'writer')).toBe(true);
+    expect(store.readAudit().some((e) => e.action === 'secret.created' && e.targetId === copied.id && e.actorId === 'writer')).toBe(true);
+  });
+
+  it('reports knownBy names and count only to the personal vault owner for active read+ grants', async () => {
+    const { vault, create, shareSecret } = setup();
+    const secret = await create('private');
+    expect((await vault.listSecrets('owner', 'private'))[0]?.knownBy).toBeUndefined();
+    await shareSecret(secret.id, 'reader', 'see');
+    expect((await vault.listSecrets('owner', 'private'))[0]?.knownBy).toBeUndefined();
+    const readGrant = await shareSecret(secret.id, 'reader', 'read');
+    await shareSecret(secret.id, 'writer', 'write');
+    const ownerView = (await vault.listSecrets('owner', 'private'))[0];
+    expect(ownerView?.knownBy).toHaveLength(2);
+    expect(ownerView?.knownBy?.map((u) => u.id).sort()).toEqual(['reader', 'writer']);
+    // Recipients never see who else has access.
+    const recipientView = (await vault.listSecrets('reader'))[0];
+    expect(recipientView?.knownBy).toBeUndefined();
+    await vault.revokeAccess('owner', readGrant.id);
+    expect((await vault.listSecrets('owner', 'private'))[0]?.knownBy?.map((u) => u.id)).toEqual(['writer']);
+    // Updating with revokeShares: true revokes remaining active shares atomically.
+    await vault.updateSecret('owner', secret.id, {
+      expectedVersion: 1, title: secret.title, revokeShares: true, payload: { password: 'rotated-private-password' },
+    });
+    expect((await vault.listSecrets('owner', 'private'))[0]?.knownBy).toBeUndefined();
+    await expect(vault.revealSecret('writer', secret.id)).rejects.toMatchObject(forbidden);
+  });
+
+  it('keeps existing personal vaults read/export-only when allowPersonalVaults is false', async () => {
+    const store = new InMemoryVaultStore(world());
+
+    const openVault = new VaultService(store, crypto);
+    const existing = await openVault.createSecret('owner', { projectId: 'private', title: 'Old', payload });
+    const restricted = new VaultService(store, crypto, { allowPersonalVaults: false });
+    // Existing personal secrets stay readable, exportable/copyable out, and deletable.
+    expect(await restricted.revealSecret('owner', existing.id)).toEqual(payload);
+    const migrated = await restricted.copySecret('owner', existing.id, { projectId: 'alpha' });
+    expect(migrated.projectId).toBe('alpha');
+    // Writes into the personal vault are blocked.
+    await expect(restricted.createSecret('owner', { projectId: 'private', title: 'New', payload })).rejects.toMatchObject(forbidden);
+    await expect(restricted.updateSecret('owner', existing.id, { expectedVersion: 1, title: 'Edit', payload })).rejects.toMatchObject(forbidden);
+    await expect(restricted.copySecret('owner', migrated.id, { projectId: 'private' })).rejects.toMatchObject(forbidden);
+    await restricted.deleteSecret('owner', existing.id, 1);
   });
 
   it('preserves only compatible grants and audits incompatible and deleted grants', async () => {

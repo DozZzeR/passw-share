@@ -71,7 +71,7 @@ export type { ConnectCodeStore, InviteStore, SessionStore } from './services/aut
 export function buildApp(deps: AppDeps): FastifyInstance {
   const config = resolveConfig(deps.config);
   const now = deps.now ?? Date.now;
-  const vault = new VaultService(deps.store, deps.crypto);
+  const vault = new VaultService(deps.store, deps.crypto, { allowPersonalVaults: config.allowPersonalVaults });
   const limiter = deps.limiter ?? new RateLimiter(deps.rateLimits, now);
   const sessions = deps.sessions ?? new SessionService(config, now);
   const agentStore = deps.agents ?? new InMemoryAgentStore((event) => deps.store.commit({ audit: [event] }));

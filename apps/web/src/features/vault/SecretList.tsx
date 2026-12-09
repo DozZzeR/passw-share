@@ -9,6 +9,7 @@ import type { RevealModel } from './useReveal';
 export interface SecretActions {
   onEdit: (secret: SecretSummary) => void;
   onMove: (secret: SecretSummary) => void;
+  onCopy: (secret: SecretSummary) => void;
   onDelete: (secret: SecretSummary) => void;
 }
 
@@ -38,7 +39,7 @@ interface SecretRowProps extends SecretActions {
   copy: (value: string) => Promise<void>;
 }
 
-function SecretRow({ secret, reveal, copy, onEdit, onMove, onDelete }: SecretRowProps) {
+function SecretRow({ secret, reveal, copy, onEdit, onMove, onCopy, onDelete }: SecretRowProps) {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
   const shown = reveal.revealed?.secretId === secret.id ? reveal.revealed.payload : null;
@@ -60,6 +61,11 @@ function SecretRow({ secret, reveal, copy, onEdit, onMove, onDelete }: SecretRow
           {secret.username ? <span className="pws-secret__username">{secret.username}</span> : null}
         </div>
       ) : null}
+      {secret.knownBy?.length ? (
+        <div className="pws-secret__known-by" data-testid={`known-by-${secret.id}`}>
+          <Badge>Known to ({secret.knownBy.length}): {secret.knownBy.map((u) => u.name).join(', ')}</Badge>
+        </div>
+      ) : null}
       <div className="pws-secret__actions">
         {shown ? null : (
           <Button disabled={reveal.pendingId === secret.id} onClick={() => void reveal.reveal(secret.id)}>
@@ -68,6 +74,7 @@ function SecretRow({ secret, reveal, copy, onEdit, onMove, onDelete }: SecretRow
         )}
         <Button onClick={() => onEdit(secret)}>Edit</Button>
         <Button onClick={() => onMove(secret)}>Move</Button>
+        <Button onClick={() => onCopy(secret)}>Copy to…</Button>
         {confirmDelete ? (
           <>
             <Button variant="danger" onClick={() => onDelete(secret)}>Confirm delete</Button>

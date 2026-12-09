@@ -1,9 +1,9 @@
 import { DomainError } from '@passw-share/core';
 import type { FastifyInstance } from 'fastify';
 import type { Services } from '../app.js';
-import { requireAuth } from '../http/auth-plugin.js';
+import { requireAuth, requireHumanAuth } from '../http/auth-plugin.js';
 import {
-  createSecretBody, deleteSecretQuery, idParams, listSecretsQuery, moveSecretBody, updateSecretBody,
+  copySecretBody, createSecretBody, deleteSecretQuery, idParams, listSecretsQuery, moveSecretBody, updateSecretBody,
 } from './schemas.js';
 
 export function secretRoutes(app: FastifyInstance, { vault, limiter, config }: Services): void {
@@ -59,5 +59,15 @@ export function secretRoutes(app: FastifyInstance, { vault, limiter, config }: S
     return vault.moveSecret(user.id, id, {
       expectedVersion, projectId: targetProjectId, categoryId: targetCategoryId, preserveSecretGrants,
     });
+  });
+
+  app.post('/secrets/:id/copy', async (request, reply) => {
+    const { user } = requireHumanAuth(request);
+    const { id } = idParams.parse(request.params);
+    await limiter.consume(`reveal:${user.id}`, config.revealLimit);
+    const { targetProjectId, targetCategoryId } = copySecretBody.parse(request.body);
+    return reply.status(201).send(await vault.copySecret(user.id, id, {
+      projectId: targetProjectId, categoryId: targetCategoryId,
+    }));
   });
 }

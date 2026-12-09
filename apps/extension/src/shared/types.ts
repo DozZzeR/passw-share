@@ -33,6 +33,7 @@ export interface SecretSummary {
   domain?: string;
   username?: string;
   version: number;
+  knownBy?: readonly { id: Id; name: string }[];
 }
 
 export interface SecretPayload {

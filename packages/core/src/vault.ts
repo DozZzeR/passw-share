@@ -60,6 +60,7 @@ export interface CreateSecret extends SecretMetadata {
 
 export interface UpdateSecret extends SecretMetadata {
   preserveUrl?: boolean;
+  revokeShares?: boolean;
   expectedVersion: number;
   payload: SecretPayload;
 }
@@ -197,7 +198,15 @@ function sameIds(left: readonly Id[], right: readonly Id[]): boolean {
 }
 
 export class VaultService {
-  constructor(private readonly store: VaultStore, private readonly crypto: VaultCrypto) {}
+  constructor(
+    private readonly store: VaultStore,
+    private readonly crypto: VaultCrypto,
+    private readonly options: { allowPersonalVaults?: boolean } = {},
+  ) {}
+
+  private allowPersonalWrite(snapshot: VaultSnapshot, projectId: Id): boolean {
+    return this.options.allowPersonalVaults !== false || !this.isPrivate(snapshot, projectId);
+  }
 
   async registerUser(input: Registration): Promise<RegistrationResult> {
     const email = normalizeEmail(input.email);
@@ -299,6 +308,7 @@ export class VaultService {
     return this.store.withLocks([`project:${projectId}`, `secret:${id}`], async () => {
       const snapshot = await this.store.read({ projects: [projectId] });
       approve(canCreateSecret(snapshot, actorId, { projectId, categoryId }));
+      approve(this.allowPersonalWrite(snapshot, projectId));
       const secret: Secret = {
         ...details, id, projectId, categoryId, envelope: this.crypto.encryptSecret(id, payload),
         createdBy: actorId, updatedBy: actorId, version: 1, envelopeRevision: 1,
@@ -321,7 +331,24 @@ export class VaultService {
         (!teamOnly || isTeamProject(snapshot, secret.projectId)) &&
         (wanted === undefined || secret.domain?.trim().toLowerCase() === wanted) &&
         hasAccess(evaluateSecretAccess(snapshot, actorId, secret.id), 'see'))
-      .map(summary);
+      .map((secret) => {
+        const base = summary(secret);
+        const project = snapshot.projects.get(secret.projectId);
+        const workspace = project && snapshot.workspaces.get(project.workspaceId);
+        if (!project?.isPersonal || workspace?.kind !== 'personal' || workspace.ownerUserId !== actorId) return base;
+        const seen = new Set<Id>();
+        for (const grant of snapshot.grants.values()) {
+          if (grant.revokedAt != null || grant.targetType !== 'secret' || grant.targetId !== secret.id) continue;
+          if (grant.principalType !== 'user' || grant.principalId === actorId) continue;
+          if (!hasAccess(grant.level, 'read')) continue;
+          seen.add(grant.principalId);
+        }
+        if (seen.size === 0) return base;
+        const knownBy = [...seen]
+          .map((id) => ({ id, name: snapshot.users.get(id)?.name ?? id }))
+          .sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+        return { ...base, knownBy };
+      });
   }
 
   async getUser(userId: Id): Promise<User | undefined> {
@@ -344,13 +371,13 @@ export class VaultService {
   async setUserStatus(actorId: Id, userId: Id, status: ManagedUserStatus): Promise<User> {
     if (status !== 'active' && status !== 'disabled') throw new DomainError('INVALID_INPUT');
     const target = await this.getUser(userId);
-    if (!target) throw new DomainError('NOT_FOUND');
+    if (!target || target.status === 'deleted') throw new DomainError('NOT_FOUND');
     return this.store.withLocks([`email:${normalizeEmail(target.email)}`], async () => {
       const snapshot = await this.store.read();
       const actor = snapshot.users.get(actorId);
       const current = snapshot.users.get(userId);
       approve(isAdmin(actor) && actorId !== userId);
-      if (!current) throw new DomainError('NOT_FOUND');
+      if (!current || current.status === 'deleted') throw new DomainError('NOT_FOUND');
       approve(current.systemRole === 'user' || actor?.systemRole === 'super_admin');
       const currentEpoch = current.revocationEpoch ?? 0;
       const revocationEpoch = status !== 'active' ? currentEpoch + 1 : currentEpoch;
@@ -517,7 +544,7 @@ export class VaultService {
           if (membership.role !== 'project_admin') continue;
           const otherAdmin = snapshot.projectMembers.some((member) => member.projectId === membership.projectId &&
             member.userId !== userId && member.role === 'project_admin' &&
-            snapshot.users.get(member.userId)?.status !== 'deleted');
+            snapshot.users.get(member.userId)?.status === 'active');
           if (!otherAdmin) throw new DomainError('CONFLICT');
         }
 
@@ -564,6 +591,7 @@ export class VaultService {
       const snapshot = await this.store.read({ projects: [projectId] });
       if (!snapshot.projects.has(projectId)) throw new DomainError('NOT_FOUND');
       approve(hasAccess(evaluateProjectAccess(snapshot, actorId, projectId), 'share'));
+      approve(this.allowPersonalWrite(snapshot, projectId));
       if ([...snapshot.categories.values()].some((existing) =>
         existing.projectId === projectId && existing.slug === slug)) throw new DomainError('CONFLICT');
       await this.commit({
@@ -603,7 +631,7 @@ export class VaultService {
       const members = snapshot.projectMembers.filter((member) => member.projectId === projectId);
       const target = members.find((member) => member.userId === targetUserId);
       if (!target) throw new DomainError('NOT_FOUND');
-      if (target.role === 'project_admin' && members.filter((m) => m.role === 'project_admin').length <= 1) {
+      if (target.role === 'project_admin' && !members.some((m) => m.role === 'project_admin' && m.userId !== targetUserId && snapshot.users.get(m.userId)?.status === 'active')) {
         throw new DomainError('CONFLICT');
       }
       await this.commit({
@@ -705,7 +733,11 @@ export class VaultService {
     return this.withTarget(secretTarget(secretId), [], async (snapshot) => {
       const current = secretRecord(snapshot, secretId);
       approve(hasAccess(evaluateSecretAccess(snapshot, actorId, current.id), 'write'));
+      approve(this.allowPersonalWrite(snapshot, current.projectId));
       checkVersion(current, expectedVersion);
+      const revoked = input.revokeShares
+        ? (() => { approve(hasAccess(evaluateSecretAccess(snapshot, actorId, current.id), 'share')); return this.revoke(liveSecretGrants(snapshot, current.id), actorId, 'manual'); })()
+        : { grants: [], audit: [] };
       const updated: Secret = {
         ...current, ...details, url: input.preserveUrl ? current.url : details.url, updatedBy: actorId, version: current.version + 1,
         envelope: this.crypto.encryptSecret(current.id, payload),
@@ -713,7 +745,8 @@ export class VaultService {
       };
       await this.commit({
         secret: { id: current.id, expected: current, value: updated },
-        audit: [this.event(actorId, 'secret.updated', current.id, secretMeta(updated))],
+        ...(revoked.grants.length ? { grants: revoked.grants } : {}),
+        audit: [...revoked.audit, this.event(actorId, 'secret.updated', current.id, secretMeta(updated))],
       });
       return summary(updated);
     });
@@ -773,6 +806,7 @@ export class VaultService {
     return this.withTarget(secretTarget(secretId), [`project:${projectId}`], async (snapshot) => {
       const current = secretRecord(snapshot, secretId);
       approve(canMoveSecret(snapshot, actorId, current.id, destination));
+      approve(this.allowPersonalWrite(snapshot, projectId));
       checkVersion(current, expectedVersion);
       const moved: Secret = {
         ...current, projectId, categoryId, updatedBy: actorId, version: current.version + 1,
@@ -791,6 +825,41 @@ export class VaultService {
         })],
       });
       return summary(moved);
+    }, { envelopes: true, projects: [projectId] });
+  }
+
+  /**
+   * Creates an independent copy of a readable secret in a writable destination project/category.
+   * The copy gets a fresh ID, fresh DEK/AAD, version 1, and zero inherited secret grants.
+   */
+  async copySecret(actorId: Id, secretId: Id, input: { projectId: Id; categoryId?: Id }): Promise<SecretSummary> {
+    const projectId = required(input.projectId);
+    const categoryId = input.categoryId?.trim() || undefined;
+    return this.withTarget(secretTarget(secretId), [`project:${projectId}`], async (snapshot) => {
+      const source = secretRecord(snapshot, secretId);
+      approve(hasAccess(evaluateSecretAccess(snapshot, actorId, source.id), 'read'));
+      approve(canCreateSecret(snapshot, actorId, { projectId, categoryId }));
+      approve(this.allowPersonalWrite(snapshot, projectId));
+      const payload = this.crypto.decryptSecret(source.id, source.envelope);
+      const id = this.crypto.generateId();
+      const copied: Secret = {
+        id, projectId, categoryId,
+        title: source.title, url: source.url, domain: source.domain, username: source.username,
+        envelope: this.crypto.encryptSecret(id, payload),
+        createdBy: actorId, updatedBy: actorId, version: 1, envelopeRevision: 1,
+      };
+      await this.commit({
+        secret: { id, expected: null, value: copied },
+        audit: [
+          this.event(actorId, 'secret.revealed', source.id, {
+            projectId: source.projectId, categoryId: source.categoryId ?? null, version: source.version,
+          }),
+          this.event(actorId, 'secret.created', copied.id, {
+            projectId: copied.projectId, categoryId: copied.categoryId ?? null, version: 1,
+          }),
+        ],
+      });
+      return summary(copied);
     }, { envelopes: true, projects: [projectId] });
   }
 

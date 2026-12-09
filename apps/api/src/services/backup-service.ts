@@ -19,13 +19,13 @@ function delegated(list: string | undefined, projectId: string, userId: string) 
  * created the project or is listed for it. `createdBy` alone never grants anything, so a creator who
  * handed the project over or left it loses access, and server admins get nothing by role.
  */
-function rights(s: VaultSnapshot, projectId: string, userId: string, personalOnly: boolean) {
+function rights(s: VaultSnapshot, projectId: string, userId: string, personalOnly: boolean, allowPersonalVaults = true) {
   const p = s.projects.get(projectId);
   if (!p || s.users.get(userId)?.status !== 'active') throw new DomainError('FORBIDDEN');
   if (isPrivateProject(s, p)) {
     const own = p.isPersonal && s.workspaces.get(p.workspaceId)?.ownerUserId === userId;
     if (!own) throw new DomainError('FORBIDDEN');
-    return { export: true, import: true, scope: 'personal' as const };
+    return { export: true, import: allowPersonalVaults, scope: 'personal' as const };
   }
   const admin = s.projectMembers.some(m => m.projectId === projectId && m.userId === userId && m.role === 'project_admin');
   // Non-members get the same answer as unknown IDs, so the endpoint reveals nothing about other projects.
@@ -42,6 +42,7 @@ function normalizeSlug(value: string) {
 export function createBackupService(store: VaultStore, crypto: VaultCrypto, { vault, limiter, config }: Services, layouts: LayoutStore) {
   return {
     async authorizeServer(user: { id: string; systemRole: string }, action: 'backup' | 'restore') {
+      await limiter.consume('server-backup:' + user.id, config.loginLimit);
       const list = action === 'backup' ? process.env.SERVER_BACKUP_ADMINS : process.env.SERVER_RESTORE_ADMINS;
       if (user.systemRole !== 'super_admin' && !(user.systemRole === 'admin' &&
           (list ?? '').split(',').map(value => value.trim()).includes(user.id))) throw new DomainError('FORBIDDEN');
@@ -49,14 +50,27 @@ export function createBackupService(store: VaultStore, crypto: VaultCrypto, { va
         action: action === 'backup' ? 'server.backup_requested' : 'server.restore_requested', meta: {} });
     },
     async rights(id: string, userId: string, personalOnly: boolean) {
-      return rights(await store.read({ projects: [id] }), id, userId, personalOnly);
+      return rights(await store.read({ projects: [id] }), id, userId, personalOnly, config.allowPersonalVaults);
     },
-    async transfer(action: 'import' | 'export', projectId: string, userId: string, personalOnly: boolean, password: string, archive?: z.infer<typeof archiveBody>) {
+    async precheck(action: 'import' | 'export', projectId: string, userId: string, personalOnly: boolean) {
       await limiter.consume('backup:' + userId, config.loginLimit);
+      const permission = rights(await store.read({ projects: [projectId] }), projectId, userId, personalOnly, config.allowPersonalVaults);
+      if (!permission[action]) throw new DomainError('FORBIDDEN');
+    },
+    async transfer(
+      action: 'import' | 'export',
+      projectId: string,
+      userId: string,
+      personalOnly: boolean,
+      password: string,
+      archive?: z.infer<typeof archiveBody>,
+      prechecked = false,
+    ) {
+      if (!prechecked) await limiter.consume('backup:' + userId, config.loginLimit);
       const actor = await vault.getUser(userId);
       if (!actor || actor.status !== 'active' || !await verifyPassword(password, actor.passwordHash)) throw new DomainError('FORBIDDEN');
       return store.withLocks([`project:${projectId}`], async () => {
-        const permission = rights(await store.read({ projects: [projectId] }), projectId, userId, personalOnly);
+        const permission = rights(await store.read({ projects: [projectId] }), projectId, userId, personalOnly, config.allowPersonalVaults);
         if (!permission[action]) throw new DomainError('FORBIDDEN');
         const s = await store.read({ projects: [projectId], secrets: {}, envelopes: action === 'export' });
         const event = (action: AuditEvent['action'], targetId: string, meta: object) => makeAuditEvent({
@@ -79,17 +93,20 @@ export function createBackupService(store: VaultStore, crypto: VaultCrypto, { va
         if (permission.scope !== archive.scope) throw new DomainError('INVALID_INPUT');
         const mapped = (kind: string, source: string) => hashToken(JSON.stringify([projectId, archive.archiveId, kind, source]));
 
-        // Categories: reuse the project's category with the same normalized slug, create the rest.
+        // Categories: reuse the project's category with the same normalized slug (or deterministic ID), create the rest.
         const bySlug = new Map([...s.categories.values()].filter(c => c.projectId === projectId).map(c => [c.slug, c]));
         const created: Category[] = [];
         const categoryIds = new Map<string, string>();
         for (const c of archive.categories) {
-          const slug = normalizeSlug(c.slug) || normalizeSlug(c.name);
+          const slug = (normalizeSlug(c.slug) || normalizeSlug(c.name)).slice(0, 64).replace(/-+$/, '');
           const name = c.name.trim();
           if (!slug || !name) continue; // entries of an unusable category are imported uncategorized
-          let target = bySlug.get(slug);
+          const mappedId = mapped('category', c.id);
+          const existingById = s.categories.get(mappedId);
+          let target = bySlug.get(slug) ?? (existingById?.projectId === projectId ? existingById : undefined);
           if (!target) {
-            target = { id: mapped('category', c.id), projectId, name: name.slice(0, 200), slug: slug.slice(0, 64) };
+            const id = existingById ? mapped('category-slug', `${c.id}:${slug}`) : mappedId;
+            target = { id, projectId, name: name.slice(0, 200), slug };
             bySlug.set(slug, target);
             created.push(target);
           }

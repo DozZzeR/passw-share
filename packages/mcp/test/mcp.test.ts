@@ -117,6 +117,16 @@ describe('PasswShare MCP server (@passw-share/mcp)', () => {
       params: { name: 'passwshare_list_projects', arguments: { extra: true } },
     })).toMatchObject({ error: { code: -32602 } });
 
+    expect(await handle({
+      jsonrpc: '2.0', id: 15, method: 'tools/call',
+      params: { name: 'passwshare_reveal_secret', arguments: { secretId: '..' } },
+    })).toMatchObject({ error: { code: -32602 } });
+
+    expect(await handle({
+      jsonrpc: '2.0', id: 16, method: 'tools/call',
+      params: { name: 'passwshare_reveal_secret', arguments: { secretId: '.' } },
+    })).toMatchObject({ error: { code: -32602 } });
+
     expect(fetchMock).not.toHaveBeenCalled();
 
     // Arbitrary raw upstream error text must be replaced with sanitized HTTP_<status>.

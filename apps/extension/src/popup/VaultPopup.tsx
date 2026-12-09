@@ -345,6 +345,7 @@ export function VaultPopup({ transport, profileId, server, userId, activeTab, on
                   <strong>{secret.title}</strong>
                   {secret.domain ? <span className="pws-meta"> · {secret.domain}</span> : null}
                   {secret.username ? <div className="pws-meta">{secret.username}</div> : null}
+                  {secret.knownBy?.length ? <div className="pws-meta">Known to ({secret.knownBy.length}): {secret.knownBy.map((u) => u.name).join(', ')}</div> : null}
                 </div>
                 {layout && layout.folders.length > 0 && <label className="pws-field">Folder
                   <select disabled={!preferences.ready} value={group.id} onChange={(e) => {
@@ -386,6 +387,7 @@ export function VaultPopup({ transport, profileId, server, userId, activeTab, on
                       scheduleHide();
                     }}>Edit</button>
                     <button type="button" className="pws-btn" onClick={hideReveal}>Hide</button>
+                    {revealed.payload.notes ? <div className="pws-meta" style={{ whiteSpace: 'pre-wrap' }}>{revealed.payload.notes}</div> : null}
                   </div>
                 ) : (
                   <button type="button" className="pws-btn" onClick={() => void handleReveal(secret)}>

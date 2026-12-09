@@ -191,4 +191,39 @@ describe('portable backups', { timeout: 30_000 }, () => {
       expect((await authorize('backup')).statusCode).toBe(403);
     } finally { await t.app.close(); }
   });
+
+  it('rejects unauthorized import pre-parsing and keeps category restore non-destructive on long/reused slugs', async () => {
+    const t = await setup();
+    try {
+      const root = await t.root();
+      const outsider = await t.onboard(root, 'outsider');
+      const project = await teamProject(t, root, []);
+
+      // Unauthorized caller gets 403 before schema validation even on malformed payload.
+      expect((await t.call({ method: 'POST', url: `/projects/${project}/backup/import`, cookie: outsider.cookie, payload: { bad: true } })).statusCode).toBe(403);
+
+      // Long names sharing the first 64 slug chars deduplicate cleanly without 500.
+      const prefix = 'a'.repeat(64);
+      const archiveId = '11111111-2222-4333-8444-555555555555';
+      const archive1 = {
+        version: 1, archiveId, scope: 'project',
+        categories: [
+          { id: 'c1', name: prefix + '-first', slug: '---' },
+          { id: 'c2', name: prefix + '-second', slug: '----' },
+        ],
+        entries: [{ id: 'e1', title: 'S1', categoryId: 'c1', payload: { password: 'p1' } }],
+      };
+      expect((await importVia(t, root, project, archive1, ROOT.password)).json()).toEqual({ imported: 1, skipped: 0 });
+
+      // Re-importing same archiveId + c1 with a different slug must not overwrite the existing category.
+      const archive2 = {
+        version: 1, archiveId, scope: 'project',
+        categories: [{ id: 'c1', name: 'Renamed', slug: 'renamed' }],
+        entries: [{ id: 'e2', title: 'S2', categoryId: 'c1', payload: { password: 'p2' } }],
+      };
+      expect((await importVia(t, root, project, archive2, ROOT.password)).json()).toEqual({ imported: 1, skipped: 0 });
+      const cats = (await t.call({ method: 'GET', url: `/projects/${project}/categories`, cookie: root.cookie })).json<{ slug: string }[]>();
+      expect(cats.map(c => c.slug)).toEqual([prefix]);
+    } finally { await t.app.close(); }
+  });
 });

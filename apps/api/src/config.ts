@@ -21,6 +21,8 @@ export interface ApiConfig {
   agentRevealLimit: RateLimit;
   /** Whether users who accept an invite may create shared projects; admins can change it per user. */
   newUsersCanCreateProjects: boolean;
+  /** Whether users may create/edit secrets in their Personal Vault; when false, existing personal vaults are read/export-only. */
+  allowPersonalVaults: boolean;
 }
 
 export const defaultConfig: ApiConfig = Object.freeze({
@@ -38,6 +40,7 @@ export const defaultConfig: ApiConfig = Object.freeze({
   revealLimit: { max: 60, windowMs: 60 * 1000 },
   agentRevealLimit: { max: 30, windowMs: 60 * 1000 },
   newUsersCanCreateProjects: false,
+  allowPersonalVaults: true,
 });
 
 export function resolveConfig(overrides: Partial<ApiConfig> = {}): ApiConfig {

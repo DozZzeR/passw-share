@@ -1,5 +1,5 @@
 import type {
-  AccessGrant, AuditEvent, Category, ConnectCode, CreateSecretInput, GrantRequest, Group, Id, Invitation,
+  AccessGrant, AuditEvent, Category, ConnectCode, CopySecretInput, CreateSecretInput, GrantRequest, Group, Id, Invitation,
   IssuedAgentKey, ManagedProject, MoveSecretInput, Project, ProjectMember, ProjectRole, PublicAgent, PublicAgentKey, PublicUser,
   SecretPayload, SecretSummary, TargetType, UpdateSecretInput, UserStatus, Workspace, WorkspaceKind,
 } from '../model/types';
@@ -92,6 +92,8 @@ export const secretApi = {
   reveal: (id: Id) => apiRequest<SecretPayload>(`/secrets/${seg(id)}/reveal`, { method: 'POST' }),
   move: (id: Id, input: MoveSecretInput) =>
     apiRequest<SecretSummary>(`/secrets/${seg(id)}/move`, { method: 'POST', body: input }),
+  copy: (id: Id, input: CopySecretInput) =>
+    apiRequest<SecretSummary>(`/secrets/${seg(id)}/copy`, { method: 'POST', body: input }),
 };
 
 export const grantApi = {

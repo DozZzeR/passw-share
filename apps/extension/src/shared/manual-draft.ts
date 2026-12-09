@@ -7,6 +7,7 @@ export interface ManualDraft {
   url: string;
   username: string;
   password: string;
+  notes?: string;
 }
 
 const prefix = 'passwshare_add_draft:';
