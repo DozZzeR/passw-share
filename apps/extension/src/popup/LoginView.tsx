@@ -11,14 +11,21 @@ interface LoginViewProps {
   initialApiBaseUrl: string | null;
   initialLabel?: string;
   profileId?: Id;
+  /**
+   * Offer the one-time connect string next to password sign-in. Only for adding a new server
+   * (first run or "Add server"): a connect code pairs a client once, while signing back in to a
+   * known server is always email + password.
+   */
+  allowConnectCode?: boolean;
   onAuthenticated: (apiBaseUrl: string, user: PublicUser) => void;
   onCancel?: () => void;
 }
 
 export function LoginView({
-  transport, initialApiBaseUrl, initialLabel, profileId, onAuthenticated, onCancel,
+  transport, initialApiBaseUrl, initialLabel, profileId, allowConnectCode = false, onAuthenticated, onCancel,
 }: LoginViewProps) {
-  const [mode, setMode] = useState<'password' | 'code'>('password');
+  const [selectedMode, setMode] = useState<'password' | 'code'>('password');
+  const mode = allowConnectCode ? selectedMode : 'password';
   const [label, setLabel] = useState(initialLabel ?? '');
   const [serverUrl, setServerUrl] = useState(initialApiBaseUrl ?? '');
   const [email, setEmail] = useState('');
@@ -92,29 +99,35 @@ export function LoginView({
 
   return (
     <div className="pws-form">
-      <div className="pws-segmented" role="tablist" aria-label="Sign in mode">
-        <button
-          type="button"
-          role="tab"
-          aria-selected={mode === 'password'}
-          className={mode === 'password' ? 'pws-btn pws-btn--primary' : 'pws-btn'}
-          onClick={() => { setMode('password'); setError(null); }}
-        >
-          Password
-        </button>
-        <button
-          type="button"
-          role="tab"
-          aria-selected={mode === 'code'}
-          className={mode === 'code' ? 'pws-btn pws-btn--primary' : 'pws-btn'}
-          onClick={() => { setMode('code'); setError(null); }}
-        >
-          Connect code
-        </button>
-        {onCancel ? (
+      {allowConnectCode ? (
+        <div className="pws-segmented" role="tablist" aria-label="Sign in mode">
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === 'password'}
+            className={mode === 'password' ? 'pws-btn pws-btn--primary' : 'pws-btn'}
+            onClick={() => { setMode('password'); setError(null); }}
+          >
+            Password
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={mode === 'code'}
+            className={mode === 'code' ? 'pws-btn pws-btn--primary' : 'pws-btn'}
+            onClick={() => { setMode('code'); setError(null); }}
+          >
+            Connect code
+          </button>
+          {onCancel ? (
+            <button type="button" className="pws-btn" onClick={onCancel}>Cancel</button>
+          ) : null}
+        </div>
+      ) : onCancel ? (
+        <div className="pws-row">
           <button type="button" className="pws-btn" onClick={onCancel}>Cancel</button>
-        ) : null}
-      </div>
+        </div>
+      ) : null}
 
       {error ? <p role="alert" className="pws-alert">{error}</p> : null}
 
