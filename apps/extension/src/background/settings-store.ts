@@ -1,4 +1,5 @@
 import type { ChromeStorageArea } from '../shared/chrome.d.ts';
+import { SERVER_DESCRIPTION_MAX } from '../shared/types.js';
 import type { Id, ServerProfile, UnlockMode } from '../shared/types.js';
 import { canonicalizeDomain, validateApiBaseUrl } from '../shared/url.js';
 import { isEncryptedTokenVault } from './vault-crypto.js';
@@ -23,10 +24,29 @@ export interface PersistedSettings {
   neverSaveDomains: string[];
 }
 
+export interface ProfileOptions {
+  profileId?: Id;
+  label?: string;
+  description?: string;
+}
+
+function cleanDescription(raw: unknown): string | undefined {
+  if (typeof raw !== 'string') return undefined;
+  const trimmed = raw.trim().slice(0, SERVER_DESCRIPTION_MAX);
+  return trimmed || undefined;
+}
+
+function withDescription(profile: ServerProfile, description: string | undefined): ServerProfile {
+  const next: ServerProfile = { id: profile.id, label: profile.label, apiBaseUrl: profile.apiBaseUrl };
+  if (description) next.description = description;
+  return next;
+}
+
 export interface SettingsStore {
   load(): Promise<PersistedSettings>;
   getApiBaseUrl(profileId?: Id): Promise<string | null>;
-  setApiBaseUrl(rawUrl: string, options?: { profileId?: Id; label?: string }): Promise<ServerProfile>;
+  /** `description`: undefined keeps the current one, an empty string clears it. */
+  setApiBaseUrl(rawUrl: string, options?: ProfileOptions): Promise<ServerProfile>;
   setActiveProfile(profileId: Id): Promise<ServerProfile>;
   removeProfile(profileId: Id): Promise<PersistedSettings>;
   setUnlockSettings(update: {
@@ -72,7 +92,7 @@ function sanitizeProfile(raw: unknown): ServerProfile | null {
   try {
     const apiBaseUrl = validateApiBaseUrl(item.apiBaseUrl);
     const label = typeof item.label === 'string' && item.label.trim() ? item.label.trim() : defaultLabelForUrl(apiBaseUrl);
-    return { id: item.id, label, apiBaseUrl };
+    return withDescription({ id: item.id, label, apiBaseUrl }, cleanDescription(item.description));
   } catch {
     return null;
   }
@@ -163,7 +183,7 @@ export function createSettingsStore(localArea: ChromeStorageArea): SettingsStore
       return state.profiles.find((p) => p.id === targetId)?.apiBaseUrl ?? null;
     },
 
-    async setApiBaseUrl(rawUrl: string, options: { profileId?: Id; label?: string } = {}): Promise<ServerProfile> {
+    async setApiBaseUrl(rawUrl: string, options: ProfileOptions = {}): Promise<ServerProfile> {
       const apiBaseUrl = validateApiBaseUrl(rawUrl);
       const state = await load();
       const label = options.label?.trim() || defaultLabelForUrl(apiBaseUrl);
@@ -180,15 +200,15 @@ export function createSettingsStore(localArea: ChromeStorageArea): SettingsStore
       let profile: ServerProfile;
       let profiles: ServerProfile[];
       if (target) {
-        profile = {
+        profile = withDescription({
           id: target.id,
           label: options.label?.trim() ? options.label.trim() : target.label,
           apiBaseUrl,
-        };
+        }, options.description === undefined ? target.description : cleanDescription(options.description));
         profiles = state.profiles.map((p) => (p.id === target.id ? profile : p));
       } else {
         const id = state.profiles.length === 0 ? DEFAULT_PROFILE_ID : makeProfileId();
-        profile = { id, label, apiBaseUrl };
+        profile = withDescription({ id, label, apiBaseUrl }, cleanDescription(options.description));
         profiles = [...state.profiles, profile];
       }
 

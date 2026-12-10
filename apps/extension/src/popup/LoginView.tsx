@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
+import { SERVER_DESCRIPTION_MAX } from '../shared/types.js';
 import type { Id, PublicUser } from '../shared/types.js';
 import { parseConnectString, validateApiBaseUrl } from '../shared/url.js';
 import { formatPopupError, PopupError } from './messenger.js';
@@ -12,21 +13,22 @@ interface LoginViewProps {
   initialLabel?: string;
   profileId?: Id;
   /**
-   * Offer the one-time connect string next to password sign-in. Only for adding a new server
-   * (first run or "Add server"): a connect code pairs a client once, while signing back in to a
-   * known server is always email + password.
+   * Adding a new server (first run or "Add server"): asks for the name, description and API URL, and
+   * offers the one-time connect string next to password sign-in. Signing back in to a known server
+   * (false) is email + password only; its name and URL are edited in the server details.
    */
-  allowConnectCode?: boolean;
+  newServer?: boolean;
   onAuthenticated: (apiBaseUrl: string, user: PublicUser) => void;
   onCancel?: () => void;
 }
 
 export function LoginView({
-  transport, initialApiBaseUrl, initialLabel, profileId, allowConnectCode = false, onAuthenticated, onCancel,
+  transport, initialApiBaseUrl, initialLabel, profileId, newServer = false, onAuthenticated, onCancel,
 }: LoginViewProps) {
   const [selectedMode, setMode] = useState<'password' | 'code'>('password');
-  const mode = allowConnectCode ? selectedMode : 'password';
+  const mode = newServer ? selectedMode : 'password';
   const [label, setLabel] = useState(initialLabel ?? '');
+  const [description, setDescription] = useState('');
   const [serverUrl, setServerUrl] = useState(initialApiBaseUrl ?? '');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
@@ -48,7 +50,7 @@ export function LoginView({
         setError('Host permission for the configured server was declined.');
         return;
       }
-      const trimmedLabel = label.trim() || undefined;
+      const trimmedLabel = newServer ? label.trim() || undefined : undefined;
       // No SET_API_BASE_URL first: LOGIN saves the server (or the new URL of this profile) only after a
       // successful sign-in, so a typo or a wrong password never leaves an empty profile behind or drops
       // the current session.
@@ -58,6 +60,7 @@ export function LoginView({
         password,
         url: normalized,
         ...(trimmedLabel ? { label: trimmedLabel } : {}),
+        ...(newServer && description.trim() ? { description: description.trim() } : {}),
         ...(profileId ? { profileId } : {}),
       });
       setPassword('');
@@ -80,12 +83,13 @@ export function LoginView({
         setError('Host permission for the configured server was declined.');
         return;
       }
-      const trimmedLabel = label.trim() || undefined;
+      const trimmedLabel = newServer ? label.trim() || undefined : undefined;
       const res = await transport.send<{ apiBaseUrl: string; user: PublicUser }>({
         type: 'CONNECT_WITH_CODE',
         url: apiBaseUrl,
         code,
         ...(trimmedLabel ? { label: trimmedLabel } : {}),
+        ...(newServer && description.trim() ? { description: description.trim() } : {}),
         ...(profileId ? { profileId } : {}),
       });
       setConnectString('');
@@ -99,7 +103,7 @@ export function LoginView({
 
   return (
     <div className="pws-form">
-      {allowConnectCode ? (
+      {newServer ? (
         <div className="pws-segmented" role="tablist" aria-label="Sign in mode">
           <button
             type="button"
@@ -131,15 +135,28 @@ export function LoginView({
 
       {error ? <p role="alert" className="pws-alert">{error}</p> : null}
 
-      <label className="pws-field">
-        <span>Server label (optional)</span>
-        <input
-          type="text"
-          placeholder="Personal or Corp"
-          value={label}
-          onChange={(e) => setLabel(e.target.value)}
-        />
-      </label>
+      {newServer ? (
+        <>
+          <label className="pws-field">
+            <span>Server name (optional)</span>
+            <input
+              type="text"
+              placeholder="Personal or Corp"
+              value={label}
+              onChange={(e) => setLabel(e.target.value)}
+            />
+          </label>
+          <label className="pws-field">
+            <span>Description (optional)</span>
+            <textarea
+              rows={2}
+              maxLength={SERVER_DESCRIPTION_MAX}
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+            />
+          </label>
+        </>
+      ) : null}
 
       {mode === 'code' ? (
         <form aria-label="Extension connect with code" onSubmit={(e) => void submitConnectCode(e)} className="pws-form">
@@ -160,16 +177,18 @@ export function LoginView({
         </form>
       ) : (
         <form aria-label="Extension sign in" onSubmit={(e) => void submitPassword(e)} className="pws-form">
-          <label className="pws-field">
-            <span>Server API URL</span>
-            <input
-              type="url"
-              required
-              placeholder="https://vault.example.com/api"
-              value={serverUrl}
-              onChange={(e) => setServerUrl(e.target.value)}
-            />
-          </label>
+          {newServer ? (
+            <label className="pws-field">
+              <span>Server API URL</span>
+              <input
+                type="url"
+                required
+                placeholder="https://vault.example.com/api"
+                value={serverUrl}
+                onChange={(e) => setServerUrl(e.target.value)}
+              />
+            </label>
+          ) : null}
           <label className="pws-field">
             <span>Email</span>
             <input type="email" required autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} />

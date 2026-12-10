@@ -52,20 +52,38 @@ h1, h2, h3, p { margin: 0; }
 .pws-header__actions { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 4px; min-width: 0; }
 .pws-header__email { flex: 1 1 100%; text-align: end; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-.pws-profiles { display: grid; gap: 6px; container-type: inline-size; }
-/* [ server select (takes the rest) | web | remove | add ]. One line; only a very narrow popup
-   wraps the icon buttons below the select. */
+.pws-profiles { display: grid; gap: 8px; }
+/* [ server select, full width | + ] */
 .pws-profile-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; align-items: center; }
-.pws-profile-row__actions { display: flex; gap: 4px; }
-@container (max-width: 220px) {
-  .pws-profile-row { grid-template-columns: minmax(0, 1fr); }
-  .pws-profile-row__actions { justify-content: flex-end; }
+
+/* Chosen server: [▸ Name], description, then the action buttons on their own line. */
+.pws-server { display: grid; gap: 4px; }
+.pws-server__head { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px; align-items: center; }
+.pws-server__name { font-size: 18px; font-weight: 600; line-height: 1.25; overflow-wrap: anywhere; }
+.pws-server__toggle svg { transition: transform .15s; }
+.pws-server__toggle[aria-expanded='true'] svg { transform: rotate(90deg); }
+.pws-server__desc { color: var(--muted); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.pws-server__actions { display: flex; flex-wrap: wrap; gap: 4px; padding-top: 2px; }
+
+.pws-details {
+  display: grid;
+  gap: 8px;
+  padding: 8px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
 }
+.pws-detail { display: grid; gap: 2px; }
+.pws-detail__title { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: .04em; }
+.pws-detail__value { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px; align-items: center; overflow-wrap: anywhere; }
+.pws-detail__value--plain { grid-template-columns: minmax(0, 1fr); }
+.pws-detail__value code, .pws-detail__value--plain code { font-size: 12px; word-break: break-all; }
+.pws-detail__edit { display: grid; gap: 6px; }
 
 .pws-form, .pws-controls, .pws-vault { display: grid; gap: 8px; }
 
 .pws-field { display: grid; gap: 3px; font-size: 12px; color: var(--muted); }
-.pws-field > input, .pws-field > select, .pws-profile-row > select, .pws-control {
+.pws-field > input, .pws-field > select, .pws-field > textarea, .pws-input, .pws-profile-row > select, .pws-control {
   min-width: 0;
   min-height: var(--control-h);
   font: inherit;
@@ -75,8 +93,9 @@ h1, h2, h3, p { margin: 0; }
   border: 1px solid var(--border-strong);
   border-radius: 4px;
 }
-.pws-field > input, .pws-field > select, .pws-profile-row > select { width: 100%; padding: 5px 8px; }
-.pws-field > input:focus, .pws-field > select:focus, .pws-profile-row > select:focus, .pws-control:focus-within {
+.pws-field > input, .pws-field > select, .pws-field > textarea, .pws-input, .pws-profile-row > select { width: 100%; padding: 5px 8px; }
+.pws-field > textarea, textarea.pws-input { resize: vertical; }
+.pws-field > input:focus, .pws-field > select:focus, .pws-field > textarea:focus, .pws-input:focus, .pws-profile-row > select:focus, .pws-control:focus-within {
   outline: none;
   border-color: #3b82f6;
   box-shadow: var(--focus);
@@ -143,6 +162,7 @@ h1, h2, h3, p { margin: 0; }
 .pws-btn:hover:not(:disabled) { background: var(--surface-2); }
 .pws-btn--icon { width: var(--control-h); min-height: var(--control-h); padding: 0; color: var(--muted); text-decoration: none; }
 .pws-btn--icon:hover:not(:disabled), .pws-btn--icon[aria-pressed='true'] { color: var(--text); }
+.pws-btn--ghost { width: 24px; min-height: 24px; border-color: transparent; background: transparent; }
 .pws-btn:disabled { opacity: .55; cursor: not-allowed; }
 .pws-btn--primary { color: var(--accent-text); background: var(--accent); border-color: var(--accent); }
 .pws-btn--primary:hover:not(:disabled) { background: var(--accent); opacity: .9; }

@@ -356,17 +356,77 @@ describe('Extension Popup UI', () => {
     const user = userEvent.setup();
     render(<PopupApp transport={transport} />);
 
-    // Signed out of a known server: password sign-in only.
+    // Signed out of a known server: email + password only, no name/URL fields, no connect code.
     expect(await screen.findByRole('form', { name: 'Extension sign in' })).toBeInTheDocument();
-    expect(screen.getByLabelText('Server API URL')).toHaveValue('https://home.test/api');
+    expect(screen.getByRole('heading', { name: 'Personal' })).toBeInTheDocument();
+    expect(screen.queryByLabelText('Server API URL')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Server name (optional)')).not.toBeInTheDocument();
     expect(screen.queryByRole('tab', { name: 'Connect code' })).not.toBeInTheDocument();
 
     // "Add server" is where a one-time connect string goes.
     await user.click(screen.getByRole('button', { name: 'Add server' }));
+    expect(screen.getByLabelText('Server API URL')).toHaveValue('');
+    expect(screen.getByLabelText('Description (optional)')).toBeInTheDocument();
     await user.click(await screen.findByRole('tab', { name: 'Connect code' }));
     expect(screen.getByLabelText('Connect string')).toHaveValue('');
     await user.click(screen.getByRole('button', { name: 'Cancel' }));
     expect(screen.queryByRole('tab', { name: 'Connect code' })).not.toBeInTheDocument();
+  }, 15_000);
+
+  it('edits server name, description and API URL in the details expander', async () => {
+    let profile: { id: string; label: string; apiBaseUrl: string; description?: string; user: PublicUser | null } = {
+      id: 'p-home', label: 'Personal', apiBaseUrl: 'https://home.test/api', user: null,
+    };
+    const { transport, sent } = makeTransport(async (msg) => {
+      switch (msg.type) {
+        case 'GET_STATUS': return {
+          apiBaseUrl: profile.apiBaseUrl, user: null, profiles: [profile], activeProfileId: profile.id, locked: false,
+        };
+        case 'GET_WEB_APP_URL': return 'https://home.test/';
+        case 'SET_API_BASE_URL':
+          profile = {
+            ...profile,
+            apiBaseUrl: msg.url,
+            ...(msg.label ? { label: msg.label } : {}),
+            ...(msg.description !== undefined ? { description: msg.description } : {}),
+          };
+          return { apiBaseUrl: msg.url };
+        default: return null;
+      }
+    });
+
+    const user = userEvent.setup();
+    render(<PopupApp transport={transport} />);
+    const toggle = await screen.findByRole('button', { name: 'Server details' });
+    expect(toggle).toHaveAttribute('aria-expanded', 'false');
+    expect(screen.queryByRole('button', { name: 'Edit description' })).not.toBeInTheDocument();
+
+    await user.click(toggle);
+    expect(toggle).toHaveAttribute('aria-expanded', 'true');
+    expect(screen.getByText('https://home.test/api')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Edit description' }));
+    await user.type(screen.getByLabelText('Server description'), 'Family passwords');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(sent).toContainEqual({
+      type: 'SET_API_BASE_URL', url: 'https://home.test/api', profileId: 'p-home', description: 'Family passwords',
+    });
+    expect(await screen.findAllByText('Family passwords')).not.toHaveLength(0);
+
+    await user.click(screen.getByRole('button', { name: 'Edit name' }));
+    const name = screen.getByLabelText('Server name');
+    await user.clear(name);
+    await user.type(name, 'Home');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByRole('heading', { name: 'Home' })).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Edit API URL' }));
+    const url = screen.getByLabelText('Server API URL');
+    await user.clear(url);
+    await user.type(url, 'https://new-home.test/api');
+    await user.click(screen.getByRole('button', { name: 'Save' }));
+    expect(sent).toContainEqual({ type: 'SET_API_BASE_URL', url: 'https://new-home.test/api', profileId: 'p-home' });
+    expect(await screen.findByText('https://new-home.test/api')).toBeInTheDocument();
   }, 15_000);
 
   it('switches between multiple servers and unlocks encrypted vault with master password', async () => {
