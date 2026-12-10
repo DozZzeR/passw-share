@@ -339,6 +339,36 @@ describe('Extension Popup UI', () => {
     });
   }, 15_000);
 
+  it('offers the connect code only when adding a server, never when signing back in', async () => {
+    const { transport } = makeTransport(async (msg) => {
+      switch (msg.type) {
+        case 'GET_STATUS': return {
+          apiBaseUrl: 'https://home.test/api',
+          user: null,
+          profiles: [{ id: 'p-home', label: 'Personal', apiBaseUrl: 'https://home.test/api', user: null }],
+          activeProfileId: 'p-home',
+          locked: false,
+        };
+        default: return null;
+      }
+    });
+
+    const user = userEvent.setup();
+    render(<PopupApp transport={transport} />);
+
+    // Signed out of a known server: password sign-in only.
+    expect(await screen.findByRole('form', { name: 'Extension sign in' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Server API URL')).toHaveValue('https://home.test/api');
+    expect(screen.queryByRole('tab', { name: 'Connect code' })).not.toBeInTheDocument();
+
+    // "Add server" is where a one-time connect string goes.
+    await user.click(screen.getByRole('button', { name: 'Add server' }));
+    await user.click(await screen.findByRole('tab', { name: 'Connect code' }));
+    expect(screen.getByLabelText('Connect string')).toHaveValue('');
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+    expect(screen.queryByRole('tab', { name: 'Connect code' })).not.toBeInTheDocument();
+  }, 15_000);
+
   it('switches between multiple servers and unlocks encrypted vault with master password', async () => {
     const corpUser: PublicUser = {
       id: 'u-corp', email: 'dana@corp.test', name: 'Corp Dana', systemRole: 'user', status: 'active',
@@ -398,10 +428,10 @@ describe('Extension Popup UI', () => {
     expect(await screen.findByText('dana@example.test')).toBeInTheDocument();
 
     // Switch to Corp server profile -> header switches to Corp user.
-    expect(await screen.findByRole('link', { name: 'https://home.test/' })).toHaveAttribute('href', 'https://home.test/');
+    expect(await screen.findByRole('link', { name: 'Open web app' })).toHaveAttribute('href', 'https://home.test/');
     await user.selectOptions(screen.getByLabelText('Server profile'), 'p-corp');
     expect(await screen.findByText('dana@corp.test')).toBeInTheDocument();
-    expect(await screen.findByRole('link', { name: 'https://portal.test/team/' })).toHaveAttribute('href', 'https://portal.test/team/');
+    await waitFor(() => expect(screen.getByRole('link', { name: 'Open web app' })).toHaveAttribute('href', 'https://portal.test/team/'));
 
     // Remove Corp server profile via trash button + confirmation -> falls back to Personal.
     await user.click(screen.getByRole('button', { name: 'Remove server' }));

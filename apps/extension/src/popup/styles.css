@@ -52,8 +52,15 @@ h1, h2, h3, p { margin: 0; }
 .pws-header__actions { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 4px; min-width: 0; }
 .pws-header__email { flex: 1 1 100%; text-align: end; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
-.pws-profiles { display: grid; gap: 6px; }
-.pws-profile-row { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; gap: 6px; align-items: center; }
+.pws-profiles { display: grid; gap: 6px; container-type: inline-size; }
+/* [ server select (takes the rest) | web | remove | add ]. One line; only a very narrow popup
+   wraps the icon buttons below the select. */
+.pws-profile-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; align-items: center; }
+.pws-profile-row__actions { display: flex; gap: 4px; }
+@container (max-width: 220px) {
+  .pws-profile-row { grid-template-columns: minmax(0, 1fr); }
+  .pws-profile-row__actions { justify-content: flex-end; }
+}
 
 .pws-form, .pws-controls, .pws-vault { display: grid; gap: 8px; }
 
@@ -115,7 +122,7 @@ h1, h2, h3, p { margin: 0; }
   background: var(--surface-2);
   border-radius: var(--radius);
 }
-.pws-segmented .pws-btn { border-color: transparent; background: transparent; }
+.pws-segmented .pws-btn { min-width: 0; white-space: normal; border-color: transparent; background: transparent; }
 .pws-segmented .pws-btn--primary, .pws-segmented .pws-btn[aria-selected='true'] { background: var(--surface); color: var(--text); border-color: var(--border-strong); }
 
 .pws-btn {
@@ -134,6 +141,8 @@ h1, h2, h3, p { margin: 0; }
   cursor: pointer;
 }
 .pws-btn:hover:not(:disabled) { background: var(--surface-2); }
+.pws-btn--icon { width: var(--control-h); min-height: var(--control-h); padding: 0; color: var(--muted); text-decoration: none; }
+.pws-btn--icon:hover:not(:disabled), .pws-btn--icon[aria-pressed='true'] { color: var(--text); }
 .pws-btn:disabled { opacity: .55; cursor: not-allowed; }
 .pws-btn--primary { color: var(--accent-text); background: var(--accent); border-color: var(--accent); }
 .pws-btn--primary:hover:not(:disabled) { background: var(--accent); opacity: .9; }
