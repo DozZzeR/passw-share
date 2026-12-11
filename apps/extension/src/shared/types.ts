@@ -91,7 +91,11 @@ export interface ServerProfile {
   id: Id;
   label: string;
   apiBaseUrl: string;
+  /** Free text the user keeps about this server. Stored only in the extension. */
+  description?: string;
 }
+
+export const SERVER_DESCRIPTION_MAX = 500;
 
 export interface ProfileStatus extends ServerProfile {
   user: PublicUser | null;
@@ -117,9 +121,9 @@ export type ExtRequest =
   | { type: 'SAVE_PERSONAL_LAYOUT'; layout: SavedLayout; profileId?: Id }
   | { type: 'GET_WEB_APP_URL'; profileId: Id }
   | { type: 'GET_STATUS' }
-  | { type: 'SET_API_BASE_URL'; url: string; label?: string; profileId?: Id }
-  | { type: 'LOGIN'; email: string; password: string; url?: string; label?: string; profileId?: Id }
-  | { type: 'CONNECT_WITH_CODE'; url: string; code: string; label?: string; profileId?: Id }
+  | { type: 'SET_API_BASE_URL'; url: string; label?: string; description?: string; profileId?: Id }
+  | { type: 'LOGIN'; email: string; password: string; url?: string; label?: string; description?: string; profileId?: Id }
+  | { type: 'CONNECT_WITH_CODE'; url: string; code: string; label?: string; description?: string; profileId?: Id }
   | { type: 'LOGOUT'; profileId?: Id }
   | { type: 'SWITCH_PROFILE'; profileId: Id }
   | { type: 'REMOVE_PROFILE'; profileId: Id }

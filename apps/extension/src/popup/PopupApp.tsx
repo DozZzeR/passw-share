@@ -4,6 +4,7 @@ import { LoginView } from './LoginView.js';
 import { createChromeTransport, formatPopupError } from './messenger.js';
 import type { ActiveTabInfo, PopupTransport } from './messenger.js';
 import { SecurityModePanel } from './SecurityModePanel.js';
+import { Icon, ServerPanel } from './ServerPanel.js';
 import { UnlockView } from './UnlockView.js';
 import { VaultPopup } from './VaultPopup.js';
 
@@ -207,43 +208,27 @@ export function PopupApp({ transport }: PopupAppProps = {}) {
                 </option>
               ))}
             </select>
-            <div className="pws-profile-row__actions">
-              {webLink && webLink.profileId === profileId && webLink.base === profileBase ? (
-                <a
-                  className="pws-btn pws-btn--icon"
-                  href={webLink.url}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  aria-label="Open web app"
-                  title={webLink.url}
-                >
-                  <Icon name="external" />
-                </a>
-              ) : null}
-              {activeProfile ? (
-                <button
-                  type="button"
-                  className="pws-btn pws-btn--icon"
-                  aria-label="Remove server"
-                  title={`Remove ${activeProfile.label}`}
-                  aria-pressed={confirmRemoveId === activeProfile.id}
-                  onClick={() => setConfirmRemoveId((curr) => (curr === activeProfile.id ? null : activeProfile.id))}
-                >
-                  <Icon name="trash" />
-                </button>
-              ) : null}
-              <button
-                type="button"
-                className="pws-btn pws-btn--icon"
-                aria-label="Add server"
-                title="Add server"
-                aria-pressed={addingServer}
-                onClick={() => { setAddingServer(true); setShowSecurity(false); setConfirmRemoveId(null); }}
-              >
-                <Icon name="plus" />
-              </button>
-            </div>
+            <button
+              type="button"
+              className="pws-btn pws-btn--icon"
+              aria-label="Add server"
+              title="Add server"
+              aria-pressed={addingServer}
+              onClick={() => { setAddingServer((v) => !v); setShowSecurity(false); setConfirmRemoveId(null); }}
+            >
+              <Icon name="plus" />
+            </button>
           </div>
+          {activeProfile && !addingServer ? (
+            <ServerPanel
+              key={activeProfile.id}
+              transport={client}
+              profile={activeProfile}
+              webAppUrl={webLink && webLink.profileId === profileId && webLink.base === profileBase ? webLink.url : null}
+              onSaved={() => void refreshStatus().catch(() => undefined)}
+              onRemove={() => setConfirmRemoveId((curr) => (curr === activeProfile.id ? null : activeProfile.id))}
+            />
+          ) : null}
           {confirmRemoveId && activeProfile && confirmRemoveId === activeProfile.id ? (
             <div className="pws-row" role="alert">
               <span className="pws-meta">Remove &ldquo;{activeProfile.label}&rdquo;?</span>
@@ -286,7 +271,7 @@ export function PopupApp({ transport }: PopupAppProps = {}) {
           key="add-server"
           transport={client}
           initialApiBaseUrl={null}
-          allowConnectCode
+          newServer
           onAuthenticated={handleAuthenticated}
           onCancel={() => setAddingServer(false)}
         />
@@ -308,11 +293,10 @@ export function PopupApp({ transport }: PopupAppProps = {}) {
           key={status.activeProfileId ?? 'initial'}
           transport={client}
           initialApiBaseUrl={activeProfile?.apiBaseUrl ?? status.apiBaseUrl}
-          {...(activeProfile?.label ? { initialLabel: activeProfile.label } : {})}
           {...(activeProfile?.id ? { profileId: activeProfile.id } : {})}
-          // A known server is signed back in to with a password; the one-time connect code only
-          // pairs a new server (first run, or "Add server").
-          allowConnectCode={!activeProfile}
+          // A known server is signed back in to with email + password only; the one-time connect
+          // code, name and API URL belong to a new server (first run, or "Add server").
+          newServer={!activeProfile}
           onAuthenticated={handleAuthenticated}
         />
       )}
@@ -320,18 +304,3 @@ export function PopupApp({ transport }: PopupAppProps = {}) {
   );
 }
 
-const ICON_PATHS = {
-  // Arrow leaving a box, up and to the right: opens the server's web app in a new tab.
-  external: ['M14 4h6v6', 'M20 4l-9 9', 'M18 14v5a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1V7a1 1 0 0 1 1-1h5'],
-  trash: ['M4 7h16', 'M10 11v6', 'M14 11v6', 'M6 7l1 12a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1l1-12', 'M9 7V4h6v3'],
-  plus: ['M12 5v14', 'M5 12h14'],
-} as const;
-
-function Icon({ name }: { name: keyof typeof ICON_PATHS }) {
-  return (
-    <svg viewBox="0 0 24 24" width="16" height="16" aria-hidden="true" focusable="false"
-      fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
-      {ICON_PATHS[name].map((d) => <path key={d} d={d} />)}
-    </svg>
-  );
-}

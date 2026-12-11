@@ -5,7 +5,7 @@ import type {
 } from '../shared/types.js';
 import { validateApiBaseUrl } from '../shared/url.js';
 import type { SessionStore, StoredSession } from './session-store.js';
-import type { SettingsStore } from './settings-store.js';
+import type { ProfileOptions, SettingsStore } from './settings-store.js';
 import { createVaultLockManager } from './vault-lock.js';
 import type { VaultLockManager } from './vault-lock.js';
 
@@ -221,7 +221,7 @@ export class BackgroundApiClient {
   }
 
   /** Creates or updates a server profile URL and invalidates only that profile's session if the URL changed. */
-  setApiBaseUrl(rawUrl: string, options?: { profileId?: Id; label?: string }): Promise<string> {
+  setApiBaseUrl(rawUrl: string, options?: ProfileOptions): Promise<string> {
     return this.#serializeWrite(async () => {
       const beforeState = await this.settings.load();
       const prevUrl = options?.profileId
@@ -275,7 +275,7 @@ export class BackgroundApiClient {
   async login(
     email: string,
     password: string,
-    options: { url?: string; label?: string; profileId?: Id } = {},
+    options: ProfileOptions & { url?: string } = {},
   ): Promise<{ profileId: Id; apiBaseUrl: string; user: PublicUser }> {
     if (await this.#lock.isLocked()) throw new ExtensionApiError('LOCKED', 401);
     const resolved = await this.#resolveTargetForAuth(options);
@@ -302,6 +302,7 @@ export class BackgroundApiClient {
       const profile = await this.settings.setApiBaseUrl(resolved.apiBaseUrl, {
         ...(resolved.profileId ? { profileId: resolved.profileId } : {}),
         ...(options.label ? { label: options.label } : {}),
+        ...(options.description !== undefined ? { description: options.description } : {}),
       });
       const generation = this.#bumpGeneration(profile.id);
       this.#refreshing.delete(profile.id);
@@ -327,7 +328,7 @@ export class BackgroundApiClient {
   async connectWithCode(
     rawUrl: string,
     code: string,
-    options: { label?: string; profileId?: Id } = {},
+    options: ProfileOptions = {},
   ): Promise<{ profileId: Id; apiBaseUrl: string; user: PublicUser }> {
     if (await this.#lock.isLocked()) throw new ExtensionApiError('LOCKED', 401);
     const resolved = await this.#resolveTargetForAuth({ url: rawUrl, ...(options.profileId ? { profileId: options.profileId } : {}) });
@@ -355,6 +356,7 @@ export class BackgroundApiClient {
       const profile = await this.settings.setApiBaseUrl(apiBaseUrl, {
         ...(resolved.profileId ? { profileId: resolved.profileId } : {}),
         ...(options.label ? { label: options.label } : {}),
+        ...(options.description !== undefined ? { description: options.description } : {}),
       });
       const generation = this.#bumpGeneration(profile.id);
       this.#refreshing.delete(profile.id);

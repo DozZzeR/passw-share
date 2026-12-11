@@ -45,6 +45,19 @@ const sampleUser: PublicUser = {
   id: 'u1', email: 'alice@example.test', name: 'Alice', systemRole: 'user', status: 'active',
 };
 
+describe('Server profile description', () => {
+  it('keeps the description through URL and name changes and clears it with an empty string', async () => {
+    const store = createSettingsStore(memoryStorage());
+    const created = await store.setApiBaseUrl('https://a.test/api', { label: 'A', description: '  Team vault  ' });
+    expect(created.description).toBe('Team vault');
+    const moved = await store.setApiBaseUrl('https://b.test/api', { profileId: created.id, label: 'B' });
+    expect(moved).toEqual({ id: created.id, label: 'B', apiBaseUrl: 'https://b.test/api', description: 'Team vault' });
+    const cleared = await store.setApiBaseUrl('https://b.test/api', { profileId: created.id, description: '' });
+    expect(cleared).not.toHaveProperty('description');
+    expect((await store.load()).profiles).toEqual([cleared]);
+  });
+});
+
 describe('Background Service Worker isolation, refresh mutex & domain binding', () => {
   it('enforces HTTPS for non-local servers and clears session when switching servers', async () => {
     expect(() => validateApiBaseUrl('http://vault.example.com/api')).toThrow('HTTPS_REQUIRED');

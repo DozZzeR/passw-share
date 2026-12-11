@@ -112,6 +112,7 @@ export function createMessageRouter(
               apiBaseUrl: await client.setApiBaseUrl(message.url, {
                 ...(message.profileId ? { profileId: message.profileId } : {}),
                 ...(message.label ? { label: message.label } : {}),
+                ...(typeof message.description === 'string' ? { description: message.description } : {}),
               }),
             },
           };
@@ -119,6 +120,7 @@ export function createMessageRouter(
           const result = await client.login(message.email, message.password, {
             ...(message.url ? { url: message.url } : {}),
             ...(message.label ? { label: message.label } : {}),
+            ...(typeof message.description === 'string' ? { description: message.description } : {}),
             ...(message.profileId ? { profileId: message.profileId } : {}),
           });
           await clipboard.flushNow();
@@ -127,6 +129,7 @@ export function createMessageRouter(
         case 'CONNECT_WITH_CODE': {
           const result = await client.connectWithCode(message.url, message.code, {
             ...(message.label ? { label: message.label } : {}),
+            ...(typeof message.description === 'string' ? { description: message.description } : {}),
             ...(message.profileId ? { profileId: message.profileId } : {}),
           });
           await clipboard.flushNow();
