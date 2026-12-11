@@ -4,7 +4,8 @@ import { LoginView } from './LoginView.js';
 import { createChromeTransport, formatPopupError } from './messenger.js';
 import type { ActiveTabInfo, PopupTransport } from './messenger.js';
 import { SecurityModePanel } from './SecurityModePanel.js';
-import { Icon, ServerPanel } from './ServerPanel.js';
+import { Icon } from './Icon.js';
+import { ServerPanel } from './ServerPanel.js';
 import { UnlockView } from './UnlockView.js';
 import { VaultPopup } from './VaultPopup.js';
 

@@ -182,7 +182,36 @@ h1, h2, h3, p { margin: 0; }
   border: 1px solid var(--border);
   border-radius: var(--radius);
 }
+.pws-item { align-items: start; }
 .pws-item__head { min-width: 0; overflow-wrap: anywhere; }
+/* Reveal/Hide (and Edit while revealed) sit in the top-right corner, level with the title. */
+.pws-item__actions { display: flex; gap: 4px; }
+.pws-item > :not(.pws-item__head):not(.pws-item__actions) { grid-column: 1 / -1; }
+.pws-item__notes { white-space: pre-wrap; }
+
+/* A whole value row is the copy button; the icon only shows that it copies. */
+.pws-copy {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 2px 6px;
+  align-items: center;
+  width: 100%;
+  padding: 4px 6px;
+  font: inherit;
+  font-size: 12px;
+  text-align: start;
+  color: var(--text);
+  background: var(--surface-2);
+  border: 1px solid transparent;
+  border-radius: 4px;
+  cursor: pointer;
+}
+.pws-copy > svg { width: 14px; height: 14px; color: var(--muted); }
+.pws-copy:hover { border-color: var(--border-strong); }
+.pws-copy:hover > svg { color: var(--text); }
+.pws-copy__value { min-width: 0; overflow-wrap: anywhere; word-break: break-all; }
+code.pws-copy__value { font-size: 12px; }
+.pws-copy__note { grid-column: 2; font-size: 11px; color: var(--muted); }
 .pws-revealed {
   grid-column: 1 / -1;
   display: grid;
