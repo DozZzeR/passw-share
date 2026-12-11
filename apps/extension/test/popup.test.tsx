@@ -224,10 +224,18 @@ describe('Extension Popup UI', () => {
     await user.selectOptions(screen.getByLabelText('Category'), 'c1');
     expect(screen.queryByTestId('ext-secret-s2')).not.toBeInTheDocument();
 
+    // The username row copies without revealing and without a scheduled clear; Edit needs a reveal.
+    expect(within(row).queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument();
+    await user.click(within(row).getByRole('button', { name: 'Copy username' }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith('dana'));
+    expect(sent.some((m) => m.type === 'SCHEDULE_CLIPBOARD_CLEAR' || m.type === 'REVEAL_SECRET')).toBe(false);
+
     // Explicit Reveal + Copy schedules background 45s clear + auto-hides after 30s.
     await user.click(within(row).getByRole('button', { name: 'Reveal' }));
+    expect(within(row).getByRole('button', { name: 'Hide' })).toBeInTheDocument();
+    expect(within(row).getByRole('button', { name: 'Edit' })).toBeInTheDocument();
     expect(await screen.findByTestId('ext-revealed-password')).toHaveTextContent('ext-secret-password');
-    await user.click(within(row).getByRole('button', { name: 'Copy' }));
+    await user.click(within(row).getByRole('button', { name: 'Copy password' }));
     await waitFor(() => expect(writeText).toHaveBeenCalledWith('ext-secret-password'));
     expect(sent).toContainEqual({
       type: 'SCHEDULE_CLIPBOARD_CLEAR',
