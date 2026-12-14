@@ -4,9 +4,13 @@ import type { Id, SecretPayload } from '../../shared/model/types';
 
 export const AUTO_HIDE_MS = 30_000;
 
+/** `secret`: login and password; `details`: every filled field; `edit`: the form. */
+export type RevealView = 'secret' | 'details' | 'edit';
+
 export interface RevealedSecret {
   secretId: Id;
   payload: SecretPayload;
+  view: RevealView;
 }
 
 /**
@@ -54,7 +58,7 @@ export function useReveal(scope: string | null) {
     try {
       const payload = await secretApi.reveal(secretId);
       if (mine !== ticket.current) return;
-      setRevealed({ secretId, payload });
+      setRevealed({ secretId, payload, view: 'secret' });
       timer.current = setTimeout(hide, AUTO_HIDE_MS);
     } catch (error) {
       if (mine === ticket.current) {
@@ -66,7 +70,25 @@ export function useReveal(scope: string | null) {
     }
   }, [hide]);
 
-  return { revealed, pendingId, failure, reveal, hide, hideIf };
+  /** Activity on the open card (switching views, typing in the editor) restarts the auto-hide. */
+  const extend = useCallback(() => {
+    if (activeId.current === null) return;
+    clearTimer();
+    timer.current = setTimeout(hide, AUTO_HIDE_MS);
+  }, [clearTimer, hide]);
+
+  const setView = useCallback((secretId: Id, view: RevealView) => {
+    setRevealed((current) => (current?.secretId === secretId ? { ...current, view } : current));
+    extend();
+  }, [extend]);
+
+  /** After a save the open card shows what was saved, so no second reveal is needed. */
+  const replace = useCallback((secretId: Id, payload: SecretPayload, view: RevealView) => {
+    setRevealed((current) => (current?.secretId === secretId ? { secretId, payload, view } : current));
+    extend();
+  }, [extend]);
+
+  return { revealed, pendingId, failure, reveal, hide, hideIf, extend, setView, replace };
 }
 
 export type RevealModel = ReturnType<typeof useReveal>;

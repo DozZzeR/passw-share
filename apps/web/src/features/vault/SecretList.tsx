@@ -1,17 +1,21 @@
 import { useState } from 'react';
-import type { SecretSummary } from '../../shared/model/types';
+import type { Id, SecretPayload, SecretSummary, UpdateSecretInput } from '../../shared/model/types';
+import { openableUrl } from '../../shared/model/login-url';
 import { Badge } from '../../shared/ui/Badge';
 import { Button } from '../../shared/ui/Button';
 import { ErrorBanner } from '../../shared/ui/ErrorBanner';
-import { openableUrl } from '../../shared/model/login-url';
+import { CopyIcon, EyeIcon, GoIcon, InfoIcon, PencilIcon } from '../../shared/ui/icons';
+import { SecretForm } from './SecretForm';
 import { useClipboard } from './useClipboard';
 import type { RevealModel } from './useReveal';
 
 export interface SecretActions {
-  onEdit: (secret: SecretSummary) => void;
   onMove: (secret: SecretSummary) => void;
   onCopy: (secret: SecretSummary) => void;
   onDelete: (secret: SecretSummary) => void;
+  onUpdate: (id: Id, input: UpdateSecretInput) => Promise<void>;
+  /** 409 from the editor: refetch the list instead of silently overwriting. */
+  onReload: () => void;
 }
 
 interface SecretListProps extends SecretActions {
@@ -20,7 +24,7 @@ interface SecretListProps extends SecretActions {
   reveal: RevealModel;
 }
 
-/** Metadata only. Passwords appear solely after an explicit Reveal on one row. */
+/** Metadata only. Login, password and login page appear solely after an explicit Reveal on one card. */
 export function SecretList({ secrets, loading, reveal, ...actions }: SecretListProps) {
   const { copy, autoClear, setAutoClear } = useClipboard();
   return (
@@ -49,69 +53,134 @@ interface SecretRowProps extends SecretActions {
   copy: (value: string) => Promise<void>;
 }
 
-function SecretRow({ secret, reveal, copy, onEdit, onMove, onCopy, onDelete }: SecretRowProps) {
-  const [confirmDelete, setConfirmDelete] = useState(false);
-  const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
-  const shown = reveal.revealed?.secretId === secret.id ? reveal.revealed.payload : null;
-  const failure = reveal.failure?.secretId === secret.id ? reveal.failure.error : null;
-  // The login page comes with the reveal: summaries never carry the URL.
-  const loginPage = openableUrl(shown?.url);
+type CopyField = 'url' | 'username' | 'password';
 
-  const copyPassword = (password: string) => {
-    copy(password).then(() => setCopyState('copied'), () => setCopyState('failed'));
+function SecretRow({ secret, reveal, copy, onMove, onCopy, onDelete, onUpdate, onReload }: SecretRowProps) {
+  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [copyState, setCopyState] = useState<{ field: CopyField; ok: boolean } | null>(null);
+  const open = reveal.revealed?.secretId === secret.id ? reveal.revealed : null;
+  const failure = reveal.failure?.secretId === secret.id ? reveal.failure.error : null;
+  const loginUrl = open?.payload.url;
+  const loginPage = openableUrl(loginUrl);
+
+  /** Passwords follow the clipboard auto-clear setting; the login page and username are copied as is. */
+  const copyValue = (field: CopyField, value: string) => {
+    const write = field === 'password'
+      ? copy(value)
+      : navigator.clipboard ? navigator.clipboard.writeText(value) : Promise.reject(new Error('Clipboard unavailable'));
+    write.then(() => setCopyState({ field, ok: true }), () => setCopyState({ field, ok: false }));
+    reveal.extend();
   };
 
+  const copyRow = (field: CopyField, label: string, value: string, secretValue = false) => (
+    <button type="button" className="pws-copy" aria-label={`Copy ${label.toLowerCase()}`} title={`Copy ${label.toLowerCase()}`}
+      onClick={() => copyValue(field, value)}>
+      <CopyIcon />
+      {secretValue
+        ? <code className="pws-copy__value" data-testid="revealed-password">{value}</code>
+        : <span className="pws-copy__value">{value}</span>}
+      {copyState?.field === field
+        ? <small className="pws-copy__note" role="status">{copyState.ok ? 'Copied.' : 'Copy failed: clipboard unavailable.'}</small>
+        : null}
+    </button>
+  );
+
+  const saved = (input: UpdateSecretInput) => {
+    // Back to the details of what was just saved, not to the closed card.
+    const payload: SecretPayload = { ...input.payload, ...(input.url ? { url: input.url } : {}) };
+    reveal.replace(secret.id, payload, 'details');
+  };
+
+  const customFields = open ? Object.entries(open.payload.fields ?? {}).filter(([, value]) => value) : [];
+
   return (
-    <li data-testid={`secret-${secret.id}`} className="pws-secret">
-      <div className="pws-secret__meta">
+    <li data-testid={`secret-${secret.id}`} className="pws-secret" data-view={open?.view ?? 'closed'}>
+      <div className="pws-secret__head">
         <strong>{secret.title}</strong>
-        <Badge>v{secret.version}</Badge>
+        {secret.domain ? <span className="pws-secret__domain">{secret.domain}</span> : null}
+        {secret.knownBy?.length ? (
+          <span className="pws-secret__known-by" data-testid={`known-by-${secret.id}`}>
+            <Badge>Has access ({secret.knownBy.length}): {secret.knownBy.map((u) => u.name).join(', ')}</Badge>
+          </span>
+        ) : null}
       </div>
-      {/* The username stays hidden until the entry is revealed, like the password. */}
-      {secret.domain || (shown && secret.username) ? (
-        <div className="pws-secret__details">
-          {secret.domain ? <span className="pws-secret__domain">{secret.domain}</span> : null}
-          {shown && secret.username ? <span className="pws-secret__username">{secret.username}</span> : null}
-        </div>
-      ) : null}
-      {secret.knownBy?.length ? (
-        <div className="pws-secret__known-by" data-testid={`known-by-${secret.id}`}>
-          <Badge>Has access ({secret.knownBy.length}): {secret.knownBy.map((u) => u.name).join(', ')}</Badge>
-        </div>
-      ) : null}
       <div className="pws-secret__actions">
         {loginPage ? (
-          <a className="pws-btn pws-btn--secondary" href={loginPage} target="_blank" rel="noopener noreferrer" title={loginPage}>Open login page</a>
+          <a className="pws-btn pws-btn--secondary pws-btn--icon" href={loginPage} target="_blank" rel="noopener noreferrer"
+            aria-label="Open login page" title={loginPage}>
+            <GoIcon />
+          </a>
         ) : null}
-        {shown ? null : (
-          <Button disabled={reveal.pendingId === secret.id} onClick={() => void reveal.reveal(secret.id)}>
-            Reveal
+        {open?.view === 'secret' ? (
+          <Button className="pws-btn--icon" aria-label="Details" title="Details" onClick={() => reveal.setView(secret.id, 'details')}>
+            <InfoIcon />
+          </Button>
+        ) : null}
+        {open?.view === 'details' ? (
+          <Button className="pws-btn--icon" aria-label="Edit" title="Edit" onClick={() => reveal.setView(secret.id, 'edit')}>
+            <PencilIcon />
+          </Button>
+        ) : null}
+        {open ? (
+          <Button className="pws-btn--icon" aria-label="Hide" title="Hide" onClick={reveal.hide}>
+            <EyeIcon crossed />
+          </Button>
+        ) : (
+          <Button className="pws-btn--icon" aria-label="Reveal" title="Reveal"
+            disabled={reveal.pendingId === secret.id} onClick={() => void reveal.reveal(secret.id)}>
+            <EyeIcon />
           </Button>
         )}
-        <Button onClick={() => onEdit(secret)}>Edit</Button>
-        <Button onClick={() => onMove(secret)}>Move</Button>
-        <Button onClick={() => onCopy(secret)}>Copy to…</Button>
-        {confirmDelete ? (
-          <>
-            <Button variant="danger" onClick={() => onDelete(secret)}>Confirm delete</Button>
-            <Button onClick={() => setConfirmDelete(false)}>Cancel</Button>
-          </>
-        ) : (
-          <Button variant="danger" onClick={() => setConfirmDelete(true)}>Delete</Button>
-        )}
       </div>
-      {shown ? (
-        <div className="pws-secret-value">
-          <code data-testid="revealed-password">{shown.password}</code>
-          <div className="pws-actions">
-            <Button onClick={() => copyPassword(shown.password)}>Copy</Button>
-            <Button onClick={reveal.hide}>Hide</Button>
-          </div>
-          {shown.notes ? <p className="pws-secret__notes">{shown.notes}</p> : null}
+
+      {open?.view === 'secret' ? (
+        <div className="pws-secret__body">
+          {secret.username ? copyRow('username', 'Username', secret.username) : null}
+          {copyRow('password', 'Password', open.payload.password, true)}
         </div>
       ) : null}
-      {copyState === 'copied' ? <small role="status">Copied.</small> : null}
-      {copyState === 'failed' ? <small role="status">Copy failed: clipboard unavailable.</small> : null}
+
+      {open?.view === 'details' ? (
+        <div className="pws-secret__body">
+          <dl className="pws-secret__fields" aria-label="Details">
+            {loginUrl ? <div><dt>Login page</dt><dd>{copyRow('url', 'Login page', loginUrl)}</dd></div> : null}
+            {secret.username ? <div><dt>Username</dt><dd>{copyRow('username', 'Username', secret.username)}</dd></div> : null}
+            <div><dt>Password</dt><dd>{copyRow('password', 'Password', open.payload.password, true)}</dd></div>
+            {open.payload.notes ? <div><dt>Notes</dt><dd className="pws-secret__notes">{open.payload.notes}</dd></div> : null}
+            {customFields.map(([name, value]) => (
+              <div key={name}><dt>{name}</dt><dd className="pws-secret__notes">{value}</dd></div>
+            ))}
+            <div><dt>Version</dt><dd>v{secret.version}</dd></div>
+          </dl>
+          <div className="pws-actions">
+            <Button onClick={() => onMove(secret)}>Move</Button>
+            <Button onClick={() => onCopy(secret)}>Copy to…</Button>
+            {confirmDelete ? (
+              <>
+                <Button variant="danger" onClick={() => onDelete(secret)}>Confirm delete</Button>
+                <Button onClick={() => setConfirmDelete(false)}>Cancel</Button>
+              </>
+            ) : (
+              <Button variant="danger" onClick={() => setConfirmDelete(true)}>Delete</Button>
+            )}
+          </div>
+        </div>
+      ) : null}
+
+      {open?.view === 'edit' ? (
+        <div className="pws-secret__body" onInput={reveal.extend}>
+          <SecretForm
+            projectId={secret.projectId} secret={secret} revealedPayload={open.payload}
+            onCreate={async () => undefined}
+            onUpdate={async (id, input) => {
+              await onUpdate(id, input);
+              saved(input);
+            }}
+            onDone={() => reveal.setView(secret.id, 'details')}
+            onReload={onReload}
+          />
+        </div>
+      ) : null}
       <ErrorBanner error={failure} />
     </li>
   );

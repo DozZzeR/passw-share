@@ -135,7 +135,11 @@ describe('Sharing & moves', () => {
     });
     const user = userEvent.setup();
     render(<App />);
-    await user.click(within(await screen.findByTestId('secret-s1')).getByRole('button', { name: 'Move' }));
+    // Move sits in the card's details, behind an explicit reveal.
+    const card = within(await screen.findByTestId('secret-s1'));
+    await user.click(card.getByRole('button', { name: 'Reveal' }));
+    await user.click(await card.findByRole('button', { name: 'Details' }));
+    await user.click(card.getByRole('button', { name: 'Move' }));
     await user.selectOptions(screen.getByLabelText('Target project'), 'p2');
     await user.click(screen.getByLabelText(/Keep personal secret grants/));
     await user.click(within(screen.getByRole('form', { name: 'Move secret' })).getByRole('button', { name: 'Move' }));
@@ -150,7 +154,11 @@ describe('Sharing & moves', () => {
     const api = mockApi({ ...sessionRoutes(regularUser), 'POST /secrets/:id/move': fail(409, 'VERSION_CONFLICT') });
     const user = userEvent.setup();
     render(<App />);
-    await user.click(within(await screen.findByTestId('secret-s1')).getByRole('button', { name: 'Move' }));
+    // Move sits in the card's details, behind an explicit reveal.
+    const card = within(await screen.findByTestId('secret-s1'));
+    await user.click(card.getByRole('button', { name: 'Reveal' }));
+    await user.click(await card.findByRole('button', { name: 'Details' }));
+    await user.click(card.getByRole('button', { name: 'Move' }));
     await user.selectOptions(screen.getByLabelText('Target project'), 'p2');
     await user.click(within(screen.getByRole('form', { name: 'Move secret' })).getByRole('button', { name: 'Move' }));
 
