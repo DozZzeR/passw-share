@@ -72,15 +72,15 @@ export function BackupForm({ run, allowExport, allowImport, onRestore }) {
       <SharedIcon name="upload" />
       <span>{fileName ? <b>{fileName}</b> : <>Choose a <b>.pwsbackup</b> file</>}</span>
     </label>}
-    <label className="pws-backup__field"><span>Current account password</span>
-      <input name="password" type="password" autoComplete="current-password" required /></label>
-    <label className="pws-backup__field"><span>Backup passphrase</span>
-      <input name="archivePassword" type="password" autoComplete="off" required
+    <label className="pws-field"><span className="pws-field__label">Current account password</span>
+      <input className="pws-input" name="password" type="password" autoComplete="current-password" required /></label>
+    <label className="pws-field"><span className="pws-field__label">Backup passphrase</span>
+      <input className="pws-input" name="archivePassword" type="password" autoComplete="off" required
         placeholder={restoring ? 'Passphrase of the file' : 'At least ' + MIN_BACKUP_PASSPHRASE + ' characters'} /></label>
     {restoring
       ? <p className="pws-backup__note">Entries that already exist are skipped; nothing is overwritten.</p>
       : <p className="pws-backup__note"><SharedIcon name="shield" />The file is encrypted in this browser with the backup passphrase. The server never receives it.</p>}
-    <button type="submit" className="pws-btn pws-btn--primary pws-backup__submit">
+    <button type="submit" className="pws-btn pws-btn--primary pws-btn--wide">
       {restoring ? 'Restore missing entries' : <><SharedIcon name="download" />Download encrypted backup</>}
     </button>
     </fieldset><p role="status" className="pws-backup__status">{busy ? 'Working…' : message}</p></form>;

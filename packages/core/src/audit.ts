@@ -81,6 +81,7 @@ const schemas: {
   'user.permissions_changed': { target: 'user', fields: { canCreateProjects: bool } },
   'user.deleted': { target: 'user', fields: { personalProjectId: nullableId, secretsDestroyed: epoch } },
   'project.transferred': { target: 'project', fields: { toUserId: id, demotedUserIds: ids } },
+  'project.updated': { target: 'project', fields: { fields: (value) => Array.isArray(value) && value.length <= 2 && value.every((f) => f === 'name' || f === 'description') } },
   'server.backup_requested': { target: 'user', fields: {} },
   'server.restore_requested': { target: 'user', fields: {} },
   'backup.exported': { target: 'project', fields: { count: epoch } },

@@ -5,6 +5,7 @@ import type { Id, MoveSecretInput, Project, SecretSummary } from '../../shared/m
 import { useAsyncAction } from '../../shared/model/useAsyncAction';
 import { Button } from '../../shared/ui/Button';
 import { ErrorBanner } from '../../shared/ui/ErrorBanner';
+import { projectLabel } from '../../../../shared/projects.mjs';
 import { CheckboxField, Field, SelectField } from '../../shared/ui/Field';
 
 interface MoveSecretFormProps {
@@ -42,7 +43,7 @@ export function MoveSecretForm({ secret, projects, onMove, onDone, onReload }: M
       <ErrorBanner error={error} onReload={onReload} />
       <SelectField
         label="Target project" value={targetProjectId} onValueChange={setTargetProjectId}
-        options={projects.map((project) => ({ value: project.id, label: project.name }))}
+        options={projects.map((project) => ({ value: project.id, label: projectLabel(project) }))}
       />
       <Field
         label="Target category ID (optional)" value={targetCategoryId} onValueChange={setTargetCategoryId}

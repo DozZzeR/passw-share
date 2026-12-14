@@ -11,6 +11,7 @@ import { Field } from '../../shared/ui/Field';
 import { Modal } from '../../shared/ui/Modal';
 import { CopySecretForm } from './CopySecretForm';
 import { MoveSecretForm } from './MoveSecretForm';
+import { ProjectHeader } from './ProjectHeader';
 import { ProjectList } from './ProjectList';
 import { SecretForm } from './SecretForm';
 import { SecretList } from './SecretList';
@@ -79,6 +80,16 @@ export function VaultView({ user }: { user?: PublicUser } = {}) {
         onCreate={vault.createProject}
       />
       <section aria-label="Vault" className="pws-vault__main">
+        <ProjectHeader user={user} shared={vault.projectId === SHARED_PROJECT_ID}
+          project={vault.projects.find((p) => p.id === vault.projectId) ?? null}
+          onSave={vault.updateProject}>
+          {backupRights ? (
+            <Button onClick={() => setDialog({ kind: 'backup' })}><SharedIcon name="lock" />Backup</Button>
+          ) : null}
+          {vault.projectId && vault.projectId !== SHARED_PROJECT_ID ? (
+            <Button variant="primary" onClick={() => setDialog({ kind: 'create' })}><SharedIcon name="plus" />New secret</Button>
+          ) : null}
+        </ProjectHeader>
         <ErrorBanner error={vault.error} onReload={reload} onDismiss={() => vault.setError(null)} />
         <div className="pws-vault__toolbar">
           <form aria-label="Filter by domain" onSubmit={applyFilter}>
@@ -88,16 +99,8 @@ export function VaultView({ user }: { user?: PublicUser } = {}) {
               action={<Button type="submit">Apply</Button>}
             />
           </form>
-          <div className="pws-vault__tools">
-            {personal.layout ? <GroupTools layout={personal.layout} ready={personal.ready} save={personal.save}
-              editing={editingGroups} onEditingChange={setEditingGroups} /> : null}
-            {backupRights ? (
-              <Button onClick={() => setDialog({ kind: 'backup' })}><SharedIcon name="lock" />Backup</Button>
-            ) : null}
-            {vault.projectId && vault.projectId !== SHARED_PROJECT_ID ? (
-              <Button variant="primary" onClick={() => setDialog({ kind: 'create' })}><SharedIcon name="plus" />New secret</Button>
-            ) : null}
-          </div>
+          {personal.layout ? <div className="pws-vault__tools"><GroupTools layout={personal.layout} ready={personal.ready} save={personal.save}
+            editing={editingGroups} onEditingChange={setEditingGroups} /></div> : null}
         </div>
         <ErrorBanner error={personal.error} onDismiss={personal.clearError} />
         <SecretList

@@ -122,7 +122,7 @@ function SecretRow({ secret, reveal, copy, onMove, onCopy, onDelete, onUpdate, o
       </div>
       <div className="pws-secret__actions">
         {loginPage ? (
-          <a className="pws-btn pws-btn--secondary pws-btn--icon" href={loginPage} target="_blank" rel="noopener noreferrer"
+          <a className="pws-btn pws-btn--icon" href={loginPage} target="_blank" rel="noopener noreferrer"
             aria-label="Open login page" title={loginPage}>
             <GoIcon />
           </a>

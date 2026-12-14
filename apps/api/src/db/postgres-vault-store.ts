@@ -32,6 +32,7 @@ interface ProjectRow {
   name: string;
   created_by: string;
   is_personal: boolean;
+  description: string;
 }
 
 interface CategoryRow {
@@ -115,7 +116,7 @@ function toUser(row: UserRow): User {
 async function readRelations(client: PoolClient) {
   // Single PoolClient executes queries sequentially on one connection (pg@9 deprecates concurrent client.query calls).
   const workspacesRes = await client.query<WorkspaceRow>('SELECT id, kind, name, owner_user_id FROM workspaces');
-  const projectsRes = await client.query<ProjectRow>('SELECT id, workspace_id, name, created_by, is_personal FROM projects');
+  const projectsRes = await client.query<ProjectRow>('SELECT id, workspace_id, name, created_by, is_personal, description FROM projects');
   const categoriesRes = await client.query<CategoryRow>('SELECT id, project_id, name, slug FROM categories');
   const groupsRes = await client.query<GroupRow>('SELECT id, name FROM groups');
   const groupMembersRes = await client.query<GroupMemberRow>('SELECT group_id, user_id FROM group_members ORDER BY group_id, user_id');
@@ -130,6 +131,7 @@ async function readRelations(client: PoolClient) {
   }]));
   const projects = new Map<Id, Project>(projectsRes.rows.map((row) => [row.id, {
     id: row.id, workspaceId: row.workspace_id, name: row.name, createdBy: row.created_by, isPersonal: row.is_personal,
+    ...(row.description ? { description: row.description } : {}),
   }]));
   const categories = new Map<Id, Category>(categoriesRes.rows.map((row) => [row.id, {
     id: row.id, projectId: row.project_id, name: row.name, slug: row.slug,
@@ -202,8 +204,8 @@ async function readSnapshot(client: PoolClient, scope?: SnapshotScope): Promise<
   );
   const projectsRes = pids
     ? await client.query<ProjectRow>(
-      'SELECT id, workspace_id, name, created_by, is_personal FROM projects WHERE id = ANY($1)', [pids])
-    : await client.query<ProjectRow>('SELECT id, workspace_id, name, created_by, is_personal FROM projects');
+      'SELECT id, workspace_id, name, created_by, is_personal, description FROM projects WHERE id = ANY($1)', [pids])
+    : await client.query<ProjectRow>('SELECT id, workspace_id, name, created_by, is_personal, description FROM projects');
   const workspacesRes = pids
     ? await client.query<WorkspaceRow>(
       'SELECT id, kind, name, owner_user_id FROM workspaces WHERE id = ANY($1)',
@@ -257,6 +259,7 @@ async function readSnapshot(client: PoolClient, scope?: SnapshotScope): Promise<
   }]));
   const projects = new Map<Id, Project>(projectsRes.rows.map((row) => [row.id, {
     id: row.id, workspaceId: row.workspace_id, name: row.name, createdBy: row.created_by, isPersonal: row.is_personal,
+    ...(row.description ? { description: row.description } : {}),
   }]));
   const categories = new Map<Id, Category>(categoriesRes.rows.map((row) => [row.id, {
     id: row.id, projectId: row.project_id, name: row.name, slug: row.slug,
@@ -317,10 +320,10 @@ async function applyChange(client: PoolClient, change: VaultChange, audit: reado
   }
   for (const project of change.projects ?? []) {
     await client.query(`
-      INSERT INTO projects (id, workspace_id, name, created_by, is_personal)
-      VALUES ($1, $2, $3, $4, $5)
-      ON CONFLICT (id) DO UPDATE SET workspace_id = EXCLUDED.workspace_id, name = EXCLUDED.name
-    `, [project.id, project.workspaceId, project.name, project.createdBy, project.isPersonal]);
+      INSERT INTO projects (id, workspace_id, name, created_by, is_personal, description)
+      VALUES ($1, $2, $3, $4, $5, $6)
+      ON CONFLICT (id) DO UPDATE SET workspace_id = EXCLUDED.workspace_id, name = EXCLUDED.name, description = EXCLUDED.description
+    `, [project.id, project.workspaceId, project.name, project.createdBy, project.isPersonal, project.description ?? '']);
   }
   for (const category of change.categories ?? []) {
     await client.query(`

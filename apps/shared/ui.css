@@ -11,10 +11,6 @@
 
 /* ---- Sort + edit switch ---------------------------------------------------------------- */
 .pws-group-tools { display: flex; gap: 4px; align-items: center; }
-.pws-group-tools__sort {
-  height: var(--control-h); padding: 0 6px; font: inherit; font-size: 12px; color: var(--text);
-  background: var(--surface); border: 1px solid var(--border-strong); border-radius: 6px;
-}
 .pws-group-tools .pws-btn--icon[aria-pressed='true'] { color: #fff; background: var(--pws-group); border-color: var(--pws-group); }
 
 /* ---- Tree ------------------------------------------------------------------------------- */
@@ -42,10 +38,6 @@
   color: var(--pws-group-ink); background: color-mix(in srgb, var(--pws-group) 20%, transparent); border-radius: 9px;
 }
 .pws-group__head--unfiled .pws-group__count { color: var(--text); background: var(--border-strong); }
-.pws-group__rename {
-  flex: 1; min-width: 0; height: 26px; margin: 0 4px; padding: 0 6px; font: inherit; font-weight: 600; color: var(--text);
-  background: var(--surface); border: 1px solid var(--pws-group); border-radius: 4px;
-}
 .pws-group__items {
   display: grid; gap: 4px; margin: 0 0 0 9px; padding: 0 0 0 10px; list-style: none;
   border-left: 1px solid var(--pws-group-line);
@@ -75,10 +67,6 @@
 .pws-entry-row__text { flex: 1; min-width: 0; display: grid; }
 .pws-entry-row__text > * { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .pws-entry-row__text small { font-size: 11px; color: var(--muted); }
-.pws-entry-row__move {
-  flex: none; max-width: 40%; height: 26px; padding: 0 4px; font: inherit; font-size: 11px; color: var(--muted);
-  background: var(--surface-2); border: 1px solid var(--border); border-radius: 4px;
-}
 .pws-tree__new {
   display: flex; align-items: center; gap: 6px; padding: 3px 3px 3px 8px; color: var(--muted);
   border: 1px dashed var(--border-strong); border-radius: 6px;
@@ -124,12 +112,6 @@
   padding: 4px; font: inherit; font-size: 12px; color: var(--muted); background: none; border: 1px solid transparent; border-radius: 5px; cursor: pointer;
 }
 .pws-backup__tabs > button[aria-selected='true'] { color: var(--text); background: var(--surface); border-color: var(--border-strong); }
-.pws-backup__field { display: grid; gap: 3px; font-size: 12px; color: var(--muted); }
-.pws-backup__field > input {
-  min-width: 0; height: var(--control-h); padding: 0 8px; font: inherit; font-size: 13px; color: var(--text);
-  background: var(--surface); border: 1px solid var(--border-strong); border-radius: 6px;
-}
-.pws-backup__field > input:focus { outline: none; border-color: var(--pws-group); box-shadow: 0 0 0 3px color-mix(in srgb, var(--pws-group) 30%, transparent); }
 .pws-backup__file {
   position: relative; display: flex; align-items: center; justify-content: center; gap: 8px; padding: 12px;
   font-size: 12px; color: var(--muted); border: 1px dashed var(--border-strong); border-radius: 6px; cursor: pointer;
@@ -141,13 +123,14 @@
   background: var(--surface-2); border-radius: 6px;
 }
 .pws-backup__note > svg { flex: none; width: 14px; height: 14px; }
-.pws-backup__submit { display: flex; gap: 6px; justify-content: center; min-height: var(--control-h); }
 .pws-backup__status:empty { display: none; }
 .pws-backup__status { margin: 0; padding: 0 10px 10px; font-size: 12px; color: var(--muted); }
 .pws-tree, .pws-group, .pws-group__items, .pws-entry-row { min-width: 0; }
-.pws-entry-row__move { min-width: 0; width: 7.5em; }
-.pws-group-tools .pws-btn--icon, .pws-menu > .pws-btn {
-  display: inline-grid; place-items: center; width: var(--control-h); min-width: 0; min-height: var(--control-h); padding: 0;
-}
+.pws-entry-row__move { flex: none; width: 7.5em; min-height: 26px; font-size: 11px; }
 .pws-menu > .pws-btn { width: 28px; min-height: 28px; border-color: transparent; background: transparent; }
 .pws-menu > .pws-btn:hover, .pws-menu > .pws-btn[aria-expanded='true'] { color: var(--text); background: color-mix(in srgb, var(--pws-group) 15%, transparent); }
+
+.pws-group-tools__sort { width: auto; }
+.pws-group__rename { flex: 1; min-height: 26px; margin: 0 4px; padding: 0 6px; font-weight: 600; border-color: var(--pws-group); }
+.pws-menu > .pws-btn { width: 28px; min-width: 0; min-height: 28px; }
+.pws-backup__form .pws-field > span { font-size: var(--label-font); }

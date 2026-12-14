@@ -16,6 +16,8 @@ export interface Project {
   name: string;
   createdBy: Id;
   isPersonal: boolean;
+  /** Short free text under the project name (optional). */
+  description?: string;
 }
 
 export interface Category {

@@ -4,11 +4,12 @@ import { CategoryForm } from './CategoryForm';
 import { GrantForm } from './GrantForm';
 import { GrantList } from './GrantList';
 import { MemberForm } from './MemberForm';
+import { projectLabel } from '../../../../shared/projects.mjs';
 import { useSharing } from './useSharing';
 
 export function SharingView() {
   const sharing = useSharing();
-  const projectOptions = sharing.projects.map((project) => ({ value: project.id, label: project.name }));
+  const projectOptions = sharing.projects.map((project) => ({ value: project.id, label: projectLabel(project) }));
 
   return (
     <section aria-label="Sharing" className="pws-sharing">

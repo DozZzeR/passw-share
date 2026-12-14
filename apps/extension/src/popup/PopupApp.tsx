@@ -203,6 +203,7 @@ export function PopupApp({ transport }: PopupAppProps = {}) {
               <div className="pws-srv__switch">
                 <span>Server</span>
                 <select
+                  className="pws-input pws-input--ghost"
                   aria-label="Server profile"
                   value={status.activeProfileId ?? ''}
                   onChange={(e) => void switchProfile(e.target.value)}
@@ -215,7 +216,7 @@ export function PopupApp({ transport }: PopupAppProps = {}) {
                 </select>
                 <button
                   type="button"
-                  className="pws-btn pws-btn--icon"
+                  className="pws-btn pws-btn--icon pws-btn--ghost"
                   aria-label="Add server"
                   title="Add server"
                   aria-pressed={addingServer}

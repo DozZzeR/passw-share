@@ -83,10 +83,15 @@ export function useVault() {
     setRawSecrets((list) => list.map((item) => (item.id === updated.id ? updated : item)));
   }, []);
 
-  const createProject = useCallback(async (name: string, workspaceId?: Id) => {
-    const project = await projectApi.create(name, workspaceId);
+  const createProject = useCallback(async (name: string, workspaceId?: Id, description?: string) => {
+    const project = await projectApi.create(name, workspaceId, description);
     setProjects((list) => [...list, project]);
     setProjectId(project.id);
+  }, []);
+
+  const updateProject = useCallback(async (id: Id, changes: { name?: string; description?: string }) => {
+    const updated = await projectApi.update(id, changes);
+    setProjects((list) => list.map((project) => (project.id === updated.id ? updated : project)));
   }, []);
 
   const createSecret = useCallback(async (input: CreateSecretInput) => {
@@ -127,7 +132,7 @@ export function useVault() {
   return {
     workspaces, projects, projectId, secrets, loading, error, domain,
     selectProject, setDomain, reload, setError,
-    createProject, createSecret, updateSecret, deleteSecret, moveSecret, copySecret,
+    createProject, updateProject, createSecret, updateSecret, deleteSecret, moveSecret, copySecret,
   };
 }
 

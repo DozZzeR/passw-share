@@ -148,9 +148,9 @@ describe('Extension Popup UI', () => {
     });
     const user = userEvent.setup();
     render(<PopupApp transport={transport} />);
-    const vault = await screen.findByRole('region', { name: 'Current vault' });
+    const vault = await screen.findByRole('region', { name: 'Current project' });
     expect(await within(vault).findByRole('heading', { name: 'Team' })).toBeInTheDocument();
-    expect(await within(vault).findByText(/Shared vault · 2 entries/)).toBeInTheDocument();
+    expect(await within(vault).findByText('Shared project.')).toBeInTheDocument();
     const search = screen.getByLabelText('Search');
     expect(search).toHaveValue('');
     expect(await screen.findByText('Jira')).toBeInTheDocument();
@@ -598,7 +598,7 @@ describe('Extension Popup UI', () => {
     await user.clear(await screen.findByLabelText('Search'));
     expect(await screen.findByText('My Personal')).toBeInTheDocument();
 
-    await user.selectOptions(screen.getByLabelText('Vault'), '__shared__');
+    await user.selectOptions(screen.getByLabelText('Project'), '__shared__');
     expect(await screen.findByText('Shared DB')).toBeInTheDocument();
     expect(screen.queryByText('My Personal')).not.toBeInTheDocument();
     expect(sent.some((c) => c.type === 'LIST_SECRETS' && c.projectId === undefined)).toBe(true);

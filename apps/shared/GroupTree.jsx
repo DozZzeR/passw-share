@@ -8,7 +8,7 @@ export const GROUP_NAME_MAX = 80;
 /** Sort choice and the "Edit groups" switch; they sit next to the project picker. */
 export function GroupTools({ layout, ready, save, editing, onEditingChange }) {
   return <div className="pws-group-tools">
-    <select className="pws-group-tools__sort" aria-label="Sort entries" title="Sort entries" disabled={!ready} value={layout.sort}
+    <select className="pws-input pws-group-tools__sort" aria-label="Sort entries" title="Sort entries" disabled={!ready} value={layout.sort}
       onChange={(e) => void save({ ...layout, sort: e.target.value })}>
       <option value="title-asc">A–Z</option>
       <option value="title-desc">Z–A</option>
@@ -84,7 +84,7 @@ export function GroupTree({ items, layout, ready, save, editing, onEditingChange
     {editing && <div className="pws-tree__banner" role="status">
       <Icon name="pencil" />
       <span>Drag groups and entries by <span aria-hidden="true">⠿</span> or focus it and press ↑ / ↓.</span>
-      <button type="button" className="pws-btn" onClick={() => onEditingChange(false)}>Done</button>
+      <button type="button" className="pws-btn pws-btn--sm" onClick={() => onEditingChange(false)}>Done</button>
     </div>}
     {visible.map((group) => {
       const folder = group.id === UNFILED ? null : layout.folders.find((f) => f.id === group.id);
@@ -105,7 +105,7 @@ export function GroupTree({ items, layout, ready, save, editing, onEditingChange
                 }}><Icon name="grip" /></button>
             : null}
           {renaming === group.id && folder
-            ? <input className="pws-group__rename" aria-label="Group name" autoFocus defaultValue={folder.name} maxLength={GROUP_NAME_MAX}
+            ? <input className="pws-input pws-group__rename" aria-label="Group name" autoFocus defaultValue={folder.name} maxLength={GROUP_NAME_MAX}
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') { e.preventDefault(); commitRename(folder, e.currentTarget.value); }
                   if (e.key === 'Escape') { renameDone.current = true; setRenaming(null); }
@@ -147,7 +147,7 @@ export function GroupTree({ items, layout, ready, save, editing, onEditingChange
                   }}><Icon name="grip" /></button>
                 <span className="pws-fav" aria-hidden="true">{(item.title.trim()[0] ?? '?').toUpperCase()}</span>
                 <span className="pws-entry-row__text"><strong>{item.title}</strong>{item.domain ? <small>{item.domain}</small> : null}</span>
-                <select className="pws-entry-row__move" aria-label={`Group of ${item.title}`} disabled={!ready} value={group.id}
+                <select className="pws-input pws-entry-row__move" aria-label={`Group of ${item.title}`} disabled={!ready} value={group.id}
                   onChange={(e) => run(moveEntry(layout, item.id, e.target.value))}>
                   {layout.folders.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
                   <option value={UNFILED}>Unfiled</option>
@@ -166,7 +166,7 @@ export function GroupTree({ items, layout, ready, save, editing, onEditingChange
     }}>
       <Icon name="plus" />
       <input aria-label="New group name" placeholder="New group" maxLength={GROUP_NAME_MAX} value={newName} onChange={(e) => setNewName(e.target.value)} />
-      <button type="submit" className="pws-btn" disabled={!ready || !newName.trim() || layout.folders.length >= MAX_GROUPS}>Add group</button>
+      <button type="submit" className="pws-btn pws-btn--sm" disabled={!ready || !newName.trim() || layout.folders.length >= MAX_GROUPS}>Add group</button>
     </form>}
   </div>;
 }
