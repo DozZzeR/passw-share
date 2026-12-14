@@ -50,7 +50,15 @@ export interface CreateGroup {
 export interface CreateProject {
   name: string;
   workspaceId?: Id;
+  description?: string;
 }
+
+export interface UpdateProject {
+  name?: string;
+  description?: string;
+}
+
+export const PROJECT_DESCRIPTION_MAX = 500;
 
 export interface CreateSecret extends SecretMetadata {
   projectId: Id;
@@ -336,8 +344,11 @@ export class VaultService {
     const name = required(input.name);
     const requestedWorkspace = input.workspaceId;
     const workspaceId = requestedWorkspace ?? SHARED_WORKSPACE_ID;
+    const description = (input.description ?? '').trim();
+    if (description.length > PROJECT_DESCRIPTION_MAX) throw new DomainError('INVALID_INPUT');
     const project: Project = {
       id: this.crypto.generateId(), workspaceId, name, createdBy: actorId, isPersonal: false,
+      ...(description ? { description } : {}),
     };
     return this.store.withLocks([`workspace:${workspaceId}`], async () => {
       const snapshot = await this.store.read({ projects: 'all' });
@@ -507,6 +518,35 @@ export class VaultService {
    * becomes lead. A plain admin cannot hand a project to themselves (that would be reading by the
    * back door); a super admin may, and it is audited.
    */
+  /**
+   * Name and description. A shared project is edited by its project_admin (or a super_admin);
+   * a personal vault by its owner, description only (its name is fixed).
+   */
+  async updateProject(actorId: Id, projectId: Id, input: UpdateProject): Promise<Project> {
+    const name = input.name === undefined ? undefined : required(input.name);
+    const description = input.description === undefined ? undefined : input.description.trim();
+    if (description !== undefined && description.length > PROJECT_DESCRIPTION_MAX) throw new DomainError('INVALID_INPUT');
+    if (name === undefined && description === undefined) throw new DomainError('INVALID_INPUT');
+    return this.store.withLocks([`project:${projectId}`], async () => {
+      const snapshot = await this.store.read({ projects: [projectId] });
+      const project = snapshot.projects.get(projectId);
+      if (!project) throw new DomainError('NOT_FOUND');
+      const actor = snapshot.users.get(actorId);
+      if (project.isPersonal) {
+        approve(actor?.status === 'active' && project.createdBy === actorId && name === undefined);
+      } else {
+        approve(canManageProjectMembers(snapshot, actorId, projectId));
+      }
+      const nextDescription = description ?? project.description ?? '';
+      const updated: Project = { ...project, ...(name ? { name } : {}) };
+      if (nextDescription) updated.description = nextDescription;
+      else delete updated.description;
+      const fields = [...(name !== undefined ? ['name'] : []), ...(description !== undefined ? ['description'] : [])];
+      await this.commit({ projects: [updated], audit: [this.event(actorId, 'project.updated', projectId, { fields })] });
+      return updated;
+    });
+  }
+
   async transferProject(actorId: Id, projectId: Id, toUserId: Id): Promise<ManagedProject> {
     const newOwnerId = required(toUserId);
     return this.store.withLocks([`project:${projectId}`], async () => {

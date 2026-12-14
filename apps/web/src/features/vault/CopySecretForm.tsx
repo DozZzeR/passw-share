@@ -5,6 +5,7 @@ import type { CopySecretInput, Id, Project, SecretSummary } from '../../shared/m
 import { useAsyncAction } from '../../shared/model/useAsyncAction';
 import { Button } from '../../shared/ui/Button';
 import { ErrorBanner } from '../../shared/ui/ErrorBanner';
+import { projectLabel } from '../../../../shared/projects.mjs';
 import { Field, SelectField } from '../../shared/ui/Field';
 
 interface CopySecretFormProps {
@@ -43,7 +44,7 @@ export function CopySecretForm({ secret, projects, onCopy, onDone, onReload }: C
       </p>
       <SelectField
         label="Target project" value={targetProjectId} onValueChange={setTargetProjectId}
-        options={projects.map((project) => ({ value: project.id, label: project.name }))}
+        options={projects.map((project) => ({ value: project.id, label: projectLabel(project) }))}
       />
       <Field
         label="Target category ID (optional)" value={targetCategoryId} onValueChange={setTargetCategoryId}

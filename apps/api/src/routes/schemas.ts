@@ -27,7 +27,10 @@ export const permissionsBody = z.object({ canCreateProjects: z.boolean() }).stri
 export const transferBody = z.object({ userId: id }).strict();
 
 export const createWorkspaceBody = z.object({ name: text, kind: z.enum(['company', 'client']) }).strict();
-export const createProjectBody = z.object({ name: text, workspaceId: id.optional() }).strict();
+const projectDescription = z.string().trim().max(500);
+export const createProjectBody = z.object({ name: text, workspaceId: id.optional(), description: projectDescription.optional() }).strict();
+export const updateProjectBody = z.object({ name: text.optional(), description: projectDescription.optional() }).strict()
+  .refine((body) => body.name !== undefined || body.description !== undefined, 'Nothing to update');
 export const createCategoryBody = z.object({ name: text, slug: z.string().max(64).optional() }).strict();
 export const addMemberBody = z.object({ userId: id, role: projectRole }).strict();
 export const createGroupBody = z.object({ name: text }).strict();

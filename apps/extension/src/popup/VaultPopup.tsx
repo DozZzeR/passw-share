@@ -9,6 +9,7 @@ import { EditSecretForm } from './EditSecretForm.js';
 import { Icon } from './Icon.js';
 import { GroupTools, GroupTree } from '../../../shared/GroupTree.jsx';
 import { SharedIcon } from '../../../shared/icons.jsx';
+import { projectLabel, projectSummary } from '../../../shared/projects.mjs';
 import { useCollapsedGroups, usePersonalLayout } from './usePersonalLayout.js';
 import { manualDraftKey } from '../shared/manual-draft.js';
 import { openableUrl } from '../shared/url.js';
@@ -325,27 +326,28 @@ export function VaultPopup({ transport, profileId, server, userId, activeTab, on
       ) : null}
       {(() => {
         const current = projects.find((p) => p.id === projectId);
-        const description = projectId === SHARED_PROJECT_ID ? 'Entries shared with you directly'
-          : current?.isPersonal ? 'Private vault, only you can see it' : 'Shared vault';
+        const description = projectId === SHARED_PROJECT_ID ? 'Entries shared with you directly.'
+          : current ? projectSummary(current) : '';
         const count = secrets.length;
         return (
-          <section className="pws-vault-card" aria-label="Current vault">
+          <section className="pws-vault-card" aria-label="Current project">
             <div className="pws-vault-card__switch">
-              <span>Vault</span>
-              <select aria-label="Vault" value={projectId} onChange={(e) => { setEditingGroups(false); setProjectId(e.target.value); }}>
+              <span>Project</span>
+              <select aria-label="Project" className="pws-input pws-input--ghost" value={projectId} onChange={(e) => { setEditingGroups(false); setProjectId(e.target.value); }}>
                 {projects.map((project) => (
                   <option key={project.id} value={project.id}>
-                    {project.name}{project.isPersonal && project.name !== 'Personal' ? ' (Personal)' : ''}
+                    {projectLabel(project)}
                   </option>
                 ))}
                 <option value={SHARED_PROJECT_ID}>Shared with me</option>
               </select>
             </div>
             <div className="pws-vault-card__info">
-              <h2>{projectId === SHARED_PROJECT_ID ? 'Shared with me' : current?.name ?? 'Vault'}</h2>
-              <p>{description} · {count} {count === 1 ? 'entry' : 'entries'}</p>
+              <h2>{projectId === SHARED_PROJECT_ID ? 'Shared with me' : current ? projectLabel(current) : 'Project'}</h2>
+              <p>{description}</p>
+              <p className="pws-vault-card__count">{count} {count === 1 ? 'entry' : 'entries'}</p>
             </div>
-            <button type="button" disabled={!ready || !projects.length} className="pws-btn pws-btn--primary pws-vault-card__add"
+            <button type="button" disabled={!ready || !projects.length} className="pws-btn pws-btn--primary pws-btn--wide pws-vault-card__add"
               onClick={() => setShowQuickSave(true)}>
               <SharedIcon name="plus" />Add password
             </button>
@@ -355,7 +357,7 @@ export function VaultPopup({ transport, profileId, server, userId, activeTab, on
 
       <div className="pws-filter">
         <div className="pws-filter__row">
-          <div className="pws-search">
+          <div className="pws-control">
             <input
               aria-label="Search"
               type="search"
@@ -364,9 +366,9 @@ export function VaultPopup({ transport, profileId, server, userId, activeTab, on
               onChange={(e) => setQuery(e.target.value)}
             />
             {query ? (
-              <button type="button" className="pws-search__action" onClick={() => setQuery('')} title="Clear search">Clear</button>
+              <button type="button" className="pws-control__chip" onClick={() => setQuery('')} title="Clear search">Clear</button>
             ) : activeTab.hostname ? (
-              <button type="button" className="pws-search__action" onClick={() => setQuery(activeTab.hostname ?? '')}
+              <button type="button" className="pws-control__chip" onClick={() => setQuery(activeTab.hostname ?? '')}
                 title={`Show entries for ${activeTab.hostname}`}>Fill site</button>
             ) : null}
           </div>
@@ -374,7 +376,7 @@ export function VaultPopup({ transport, profileId, server, userId, activeTab, on
             editing={editingGroups} onEditingChange={setEditingGroups} /> : null}
         </div>
         {categories.length > 0 ? (
-          <select aria-label="Category" className="pws-filter__category" value={categoryId} onChange={(e) => setCategoryId(e.target.value)}>
+          <select aria-label="Category" className="pws-input" value={categoryId} onChange={(e) => setCategoryId(e.target.value)}>
             <option value="">All categories</option>
             {categories.map((cat) => (
               <option key={cat.id} value={cat.id}>{cat.name}</option>

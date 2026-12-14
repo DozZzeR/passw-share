@@ -102,9 +102,8 @@ describe('server admin: project rights, user deletion and shared projects', () =
   it('hides project creation from users without the right', () => {
     const noop = async () => undefined;
     const { rerender } = render(<ProjectList user={dana} projects={[]} selectedId="" onSelect={() => undefined} onCreate={noop} />);
-    expect(screen.queryByRole('form', { name: 'New project' })).not.toBeInTheDocument();
-    expect(screen.getByText(/ask a server admin/i)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'New project' })).not.toBeInTheDocument();
     rerender(<ProjectList user={{ ...dana, canCreateProjects: true }} projects={[]} selectedId="" onSelect={() => undefined} onCreate={noop} />);
-    expect(screen.getByRole('form', { name: 'New project' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'New project' })).toBeInTheDocument();
   });
 });

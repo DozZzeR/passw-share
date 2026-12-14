@@ -240,4 +240,8 @@ export const migrations: readonly Migration[] = Object.freeze([
       layout JSONB NOT NULL
     )`,
   },
+  {
+    version: '009_project_description',
+    sql: `ALTER TABLE projects ADD COLUMN IF NOT EXISTS description TEXT NOT NULL DEFAULT ''`,
+  },
 ]);

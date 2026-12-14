@@ -1,0 +1,287 @@
+/* ==========================================================================
+   PasswShare shared theme: palette and controls, used as is by the web app and the popup.
+   Each app sets only sizes: --control-h, --control-font, --label-font (and its layout).
+   Controls: .pws-btn (+ --primary --danger --icon --ghost --sm), .pws-input (one standalone
+   input/select/textarea), .pws-control (input group with toggles/actions), .pws-field (label + control),
+   .pws-badge.
+   ========================================================================== */
+
+:root {
+  color-scheme: light dark;
+  --font: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+  --bg: #f4f6f9;
+  --surface: #ffffff;
+  --surface-2: #f6f8fa;
+  --text: #1f2328;
+  --muted: #59636e;
+  --border: #d0d7de;
+  --border-strong: #afb8c1;
+  --accent: #1f6feb;
+  --accent-hover: #1a5fd0;
+  --accent-soft: #ddf4ff;
+  --accent-text: #ffffff;
+  --danger: #cf222e;
+  --danger-soft: #ffebe9;
+  --warn-soft: #fff8c5;
+  --ok: #1a7f37;
+  --ok-soft: #dafbe1;
+  --focus: 0 0 0 3px color-mix(in srgb, var(--accent) 35%, transparent);
+  --shadow: 0 1px 2px rgb(31 35 40 / 6%), 0 4px 16px rgb(31 35 40 / 6%);
+
+  --radius: 8px;
+  --radius-sm: 6px;
+  --control-h: 2.25rem;
+  --control-font: .9rem;
+  --label-font: .85rem;
+  /* Space kept free at the input's trailing edge for icons injected by browsers / password managers. */
+  --inject-reserve: 2.25rem;
+  --chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238b949e' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0d1117;
+    --surface: #161b22;
+    --surface-2: #1c2128;
+    --text: #e6edf3;
+    --muted: #9198a1;
+    --border: #30363d;
+    --border-strong: #484f58;
+    --accent: #388bfd;
+    --accent-hover: #58a6ff;
+    --accent-soft: #12263f;
+    --danger: #f85149;
+    --danger-soft: #3c1618;
+    --warn-soft: #3a2f0b;
+    --ok: #3fb950;
+    --ok-soft: #12321c;
+    --shadow: 0 1px 2px rgb(0 0 0 / 40%), 0 4px 16px rgb(0 0 0 / 30%);
+  }
+}
+
+/* ---------- Field: label over a control ---------------------------------- */
+
+.pws-field {
+  display: grid;
+  grid-template-rows: auto auto;
+  gap: .3rem;
+  min-width: 0;
+  margin: 0;
+}
+.pws-field__label { font-size: var(--label-font); font-weight: 500; color: var(--muted); }
+.pws-field__error { color: var(--danger); font-size: var(--label-font); }
+.pws-field--checkbox {
+  grid-template-columns: auto 1fr;
+  grid-template-rows: auto;
+  align-items: center;
+  gap: .5rem;
+}
+.pws-field--checkbox input { width: 1rem; height: 1rem; margin: 0; accent-color: var(--accent); }
+
+/*
+ * Input group. The input and every trailing segment (reveal toggle, action button) are separate grid
+ * columns, so nothing is ever painted on top of the typed text. The input additionally keeps
+ * `--inject-reserve` of padding at its trailing edge: browser autofill keys, Edge's reveal eye and
+ * password-manager badges (1Password, Bitwarden, LastPass, our own extension) live there.
+ * Any foreign element a script inserts into the group gets its own auto-sized column instead of
+ * overlapping the input.
+ */
+.pws-control {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-flow: column;
+  grid-auto-columns: auto;
+  align-items: stretch;
+  min-height: var(--control-h);
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  transition: border-color .12s, box-shadow .12s;
+}
+.pws-control:hover { border-color: var(--muted); }
+.pws-control:focus-within { border-color: var(--accent); box-shadow: var(--focus); }
+.pws-control[data-invalid='true'] { border-color: var(--danger); }
+.pws-control:has(:disabled) { background: var(--surface-2); opacity: .75; }
+
+.pws-control__input, .pws-control > :is(input, select, textarea) {
+  grid-column: 1;
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  padding: .35em .65em;
+  font: inherit;
+  font-size: var(--control-font);
+  color: inherit;
+  background: transparent;
+  border: 0;
+  border-radius: inherit;
+  outline: none;
+  box-shadow: none;
+}
+.pws-control__input:focus-visible, .pws-control > :is(input, select, textarea):focus-visible { box-shadow: none; }
+.pws-control__input::placeholder { color: var(--muted); opacity: .8; }
+/* Fields where password managers / autofill typically draw their badge. */
+:is(.pws-control__input, .pws-control > input):is([type='password'], [type='email'], [data-pws-secret='true'], [autocomplete~='username'], [autocomplete~='current-password'], [autocomplete~='new-password']) {
+  padding-inline-end: var(--inject-reserve);
+}
+/* Our own toggle replaces the native Edge/IE reveal eye: never show two eyes. */
+.pws-control__input::-ms-reveal, .pws-control__input::-ms-clear { display: none; }
+.pws-control__input::-webkit-credentials-auto-fill-button { margin-inline-end: 0; }
+.pws-control__input:-webkit-autofill {
+  -webkit-text-fill-color: var(--text);
+  box-shadow: 0 0 0 100px var(--surface) inset;
+  transition: background-color 9999s;
+}
+
+.pws-control--select { position: relative; }
+.pws-control--select select { appearance: none; padding-inline-end: 2rem; cursor: pointer; }
+.pws-control--select::after {
+  content: '';
+  position: absolute;
+  inset-inline-end: .75rem;
+  top: 50%;
+  width: .45rem;
+  height: .45rem;
+  border-right: 2px solid var(--muted);
+  border-bottom: 2px solid var(--muted);
+  transform: translateY(-70%) rotate(45deg);
+  pointer-events: none;
+}
+.pws-control--select option { color: var(--text); background: var(--surface); }
+
+.pws-control__toggle {
+  display: grid;
+  place-items: center;
+  width: var(--control-h);
+  padding: 0;
+  color: var(--muted);
+  background: transparent;
+  border: 0;
+  border-inline-start: 1px solid var(--border);
+  cursor: pointer;
+}
+.pws-control__toggle:last-child { border-radius: 0 var(--radius-sm) var(--radius-sm) 0; }
+.pws-control__toggle:hover { color: var(--text); background: var(--surface-2); }
+.pws-control__toggle[aria-pressed='true'] { color: var(--accent); }
+.pws-control__toggle:disabled { cursor: not-allowed; opacity: .5; }
+
+.pws-control__action { display: grid; }
+.pws-control__action > .pws-btn {
+  height: 100%;
+  border: 0;
+  border-inline-start: 1px solid var(--border);
+  border-radius: 0 calc(var(--radius-sm) - 1px) calc(var(--radius-sm) - 1px) 0;
+}
+
+/* ---------- Buttons, badges, banners ------------------------------------- */
+
+.pws-btn {
+  display: inline-grid;
+  grid-auto-flow: column;
+  place-items: center;
+  gap: .35rem;
+  min-height: var(--control-h);
+  padding: 0 .85em;
+  font: inherit;
+  font-size: var(--control-font);
+  font-weight: 500;
+  line-height: 1.2;
+  color: var(--text);
+  text-decoration: none;
+  white-space: nowrap;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: background-color .12s, border-color .12s, color .12s;
+}
+.pws-btn:hover:not(:disabled) { background: var(--surface-2); border-color: var(--border-strong); }
+.pws-btn:disabled { cursor: not-allowed; opacity: .55; }
+.pws-btn--primary { color: var(--accent-text); background: var(--accent); border-color: var(--accent); }
+.pws-btn--primary:hover:not(:disabled) { background: var(--accent-hover); border-color: var(--accent-hover); }
+.pws-btn--danger { color: var(--danger); }
+.pws-btn--danger:hover:not(:disabled) { background: var(--danger-soft); border-color: var(--danger); }
+.pws-btn[aria-pressed='true'] { color: var(--accent); background: var(--accent-soft); border-color: var(--accent); font-weight: 600; }
+.pws-btn--icon { width: var(--control-h); min-width: var(--control-h); padding: 0; color: var(--muted); }
+.pws-btn--icon:hover:not(:disabled) { color: var(--text); }
+
+.pws-badge {
+  display: inline-block;
+  padding: .05rem .5rem;
+  font-size: .8em;
+  font-weight: 500;
+  line-height: 1.4;
+  white-space: nowrap;
+  color: var(--muted);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+}
+.pws-badge--info { color: var(--accent); background: var(--accent-soft); border-color: transparent; }
+.pws-badge--warn { color: inherit; background: var(--warn-soft); border-color: transparent; }
+
+
+/* ---------- Standalone input / select / textarea -------------------------- */
+
+.pws-input, .pws-field > :is(input:not([type='checkbox'], [type='radio']), select, textarea) {
+  width: 100%;
+  min-width: 0;
+  min-height: var(--control-h);
+  margin: 0;
+  padding: .35em .65em;
+  font: inherit;
+  font-size: var(--control-font);
+  color: var(--text);
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-sm);
+  transition: border-color .12s, box-shadow .12s;
+}
+:is(.pws-input, .pws-field > :is(input, select, textarea)):hover:not(:disabled) { border-color: var(--muted); }
+:is(.pws-input, .pws-field > :is(input, select, textarea)):focus { outline: none; border-color: var(--accent); box-shadow: var(--focus); }
+:is(.pws-input, .pws-field > :is(input, select, textarea)):disabled { background-color: var(--surface-2); opacity: .75; }
+:is(.pws-input, .pws-field > :is(input, select, textarea))::placeholder { color: var(--muted); opacity: .8; }
+:is(textarea.pws-input, .pws-field > textarea) { resize: vertical; }
+.pws-field > :is(input[type='email'], input[autocomplete~='username']) { padding-inline-end: var(--inject-reserve); }
+select.pws-input, .pws-field > select, .pws-control--select select, .pws-control > select {
+  appearance: none;
+  padding-inline-end: 1.9em;
+  background-image: var(--chevron);
+  background-repeat: no-repeat;
+  background-position: right .55em center;
+  background-size: 1em;
+  cursor: pointer;
+}
+.pws-control--select::after { content: none; }
+select.pws-input option { color: var(--text); background: var(--surface); }
+/* A quiet select inside a card row: no frame until hovered. */
+.pws-input--ghost { min-height: calc(var(--control-h) - 6px); border-color: transparent; background-color: transparent; }
+.pws-input--ghost:hover:not(:disabled) { border-color: var(--border-strong); }
+/* A small button that lives inside an input group (Fill site, Clear). */
+.pws-control__chip {
+  align-self: center;
+  margin-inline-end: .3em;
+  padding: .15em .6em;
+  font: inherit;
+  font-size: calc(var(--control-font) * .85);
+  font-weight: 500;
+  color: var(--muted);
+  white-space: nowrap;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  cursor: pointer;
+}
+.pws-control__chip:hover { color: var(--text); border-color: var(--border-strong); }
+.pws-control > input[type='search']::-webkit-search-cancel-button { display: none; }
+
+.pws-btn--ghost { border-color: transparent; background: transparent; }
+.pws-btn--ghost:hover:not(:disabled) { border-color: transparent; background: var(--surface-2); }
+.pws-btn--sm { min-height: calc(var(--control-h) - 8px); padding: 0 .6em; font-size: calc(var(--control-font) * .9); }
+.pws-btn--icon.pws-btn--sm { width: calc(var(--control-h) - 8px); min-width: 0; }
+.pws-btn--wide { display: flex; justify-content: center; width: 100%; }
+.pws-btn > svg { flex: none; }
+.pws-btn--danger { border-color: color-mix(in srgb, var(--danger) 40%, var(--border)); }

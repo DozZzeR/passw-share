@@ -37,6 +37,8 @@ export interface Project {
   name: string;
   createdBy: Id;
   isPersonal: boolean;
+  /** Short free text shown under the project name; empty when not set. */
+  description?: string;
 }
 
 export interface Category {
@@ -229,6 +231,7 @@ export interface AuditMeta {
   'user.permissions_changed': { canCreateProjects: boolean };
   'user.deleted': { personalProjectId: Id | null; secretsDestroyed: number };
   'project.transferred': { toUserId: Id; demotedUserIds: Id[] };
+  'project.updated': { fields: string[] };
   'project.deleted': { secretsDestroyed: number };
 }
 

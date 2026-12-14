@@ -135,7 +135,7 @@ describe('Vault & explicit reveal', () => {
       call.search.includes('p2') ? reply(secretsByProject.p2) : slow.promise);
     await user.click(projectButton('Team Apollo'));
     await row('s9');
-    await user.click(projectButton('Personal'));
+    await user.click(projectButton('Personal Vault'));
     await user.click(projectButton('Team Apollo'));
     await act(async () => {
       slow.resolve(reply([{ id: 'stale', projectId: 'p1', title: 'Stale', version: 1 }]));
@@ -383,11 +383,12 @@ describe('Vault & explicit reveal', () => {
       ]),
       'POST /projects': reply({ id: 'p3', workspaceId: 'w2', name: 'Billing', createdBy: 'u1', isPersonal: false }, 201),
     });
+    await user.click(await screen.findByRole('button', { name: 'New project' }));
     const wsSelect = await screen.findByLabelText('Workspace');
     expect(within(wsSelect).queryByText(/personal/i)).not.toBeInTheDocument();
     expect(within(wsSelect).queryByText(/ReadOnlyClient/)).not.toBeInTheDocument();
 
-    await user.type(screen.getByLabelText('New project name'), 'Billing');
+    await user.type(screen.getByLabelText('Project name'), 'Billing');
     await user.selectOptions(wsSelect, 'w2');
     await user.click(screen.getByRole('button', { name: 'Create project' }));
 

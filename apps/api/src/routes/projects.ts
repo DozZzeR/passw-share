@@ -1,9 +1,9 @@
 import { DomainError } from '@passw-share/core';
 import type { FastifyInstance } from 'fastify';
 import type { Services } from '../app.js';
-import { requireAuth } from '../http/auth-plugin.js';
+import { requireAuth, requireHumanAuth } from '../http/auth-plugin.js';
 import {
-  addMemberBody, createCategoryBody, createProjectBody, idParams, memberParams, transferBody,
+  addMemberBody, createCategoryBody, createProjectBody, idParams, memberParams, transferBody, updateProjectBody,
 } from './schemas.js';
 
 export function projectRoutes(app: FastifyInstance, { vault, agents }: Services): void {
@@ -16,6 +16,12 @@ export function projectRoutes(app: FastifyInstance, { vault, agents }: Services)
     const { user } = requireAuth(request);
     const body = createProjectBody.parse(request.body);
     return reply.status(201).send(await vault.createProject(user.id, body));
+  });
+
+  app.patch('/projects/:id', async (request) => {
+    const { user } = requireHumanAuth(request);
+    const { id } = idParams.parse(request.params);
+    return vault.updateProject(user.id, id, updateProjectBody.parse(request.body));
   });
 
   app.get('/projects/:id/categories', async (request) => {

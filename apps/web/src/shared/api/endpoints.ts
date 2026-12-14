@@ -59,8 +59,13 @@ export const workspaceApi = {
 
 export const projectApi = {
   list: () => apiRequest<Project[]>('/projects'),
-  create: (name: string, workspaceId?: Id) =>
-    apiRequest<Project>('/projects', { method: 'POST', body: workspaceId ? { name, workspaceId } : { name } }),
+  create: (name: string, workspaceId?: Id, description?: string) =>
+    apiRequest<Project>('/projects', {
+      method: 'POST',
+      body: { name, ...(workspaceId ? { workspaceId } : {}), ...(description ? { description } : {}) },
+    }),
+  update: (projectId: Id, changes: { name?: string; description?: string }) =>
+    apiRequest<Project>(`/projects/${seg(projectId)}`, { method: 'PATCH', body: changes }),
   listCategories: (projectId: Id, signal?: AbortSignal) =>
     apiRequest<Category[]>(`/projects/${seg(projectId)}/categories`, { signal }),
   createCategory: (projectId: Id, name: string, slug?: string) =>

@@ -5,6 +5,7 @@ import { extractLoginPageUrl, loginDomainOf, validateSecretUrl } from '../shared
 import type { ManualDraft } from '../shared/manual-draft.js';
 import { formatPopupError, PopupError } from './messenger.js';
 import type { ActiveTabInfo, PopupTransport } from './messenger.js';
+import { projectLabel } from '../../../shared/projects.mjs';
 import { PasswordInput } from './PasswordInput.js';
 
 interface QuickSaveFormProps {
@@ -132,7 +133,7 @@ export function QuickSaveForm({
           {!hasPersonal && <option value="">Choose a team project…</option>}
           {projects.map((project) => (
             <option key={project.id} value={project.id}>
-              {project.name}{project.isPersonal ? ' (Personal)' : ''}
+              {projectLabel(project)}
             </option>
           ))}
         </select>
