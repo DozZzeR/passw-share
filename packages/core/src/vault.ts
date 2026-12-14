@@ -9,7 +9,7 @@ import type { SnapshotScope, VaultChange, VaultCrypto, VaultLock, VaultStore } f
 import { DomainError } from './types.js';
 import type {
   AccessGrant, AuditAction, AuditEvent, AuditMeta, Category, DomainErrorCode, GrantFilter, GrantRequest,
-  GrantTarget, Group, Id, Project, ProjectMember, ProjectRole, Secret, SecretMetadata, SecretPayload,
+  GrantTarget, Group, Id, Project, ProjectMember, ProjectRole, RevealedSecret, Secret, SecretMetadata, SecretPayload,
   SecretDirectory, SecretKnownBy, SecretSummary, User, UserStatus, VaultSnapshot, Workspace, WorkspaceKind,
 } from './types.js';
 import {
@@ -126,6 +126,29 @@ function metadata({ title, url, domain, username }: SecretMetadata): SecretMetad
     throw new DomainError('INVALID_INPUT');
   }
   return { title: required(title), url, domain, username };
+}
+
+/**
+ * The URL is the page where sign-in starts; the domain used for autofill matching is its hostname.
+ * A domain is only kept as sent when there is no usable URL (older entries, API clients without one).
+ */
+export function loginDomainOf(url: string | undefined): string | undefined {
+  const raw = url?.trim();
+  if (!raw) return undefined;
+  for (const candidate of [raw, `https://${raw}`]) {
+    try {
+      const host = new URL(candidate).hostname.toLowerCase().replace(/\.+$/, '');
+      if (host && (host.includes('.') || host === 'localhost')) return host;
+    } catch {
+      // try the next form
+    }
+  }
+  return undefined;
+}
+
+function withLoginDomain<T extends SecretMetadata>(details: T): T {
+  const derived = loginDomainOf(details.url);
+  return derived ? { ...details, domain: derived } : details;
 }
 
 function summary(secret: SecretSummary): SecretSummary {
@@ -340,7 +363,7 @@ export class VaultService {
 
   async createSecret(actorId: Id, input: CreateSecret): Promise<SecretSummary> {
     const { projectId, categoryId, payload } = input;
-    const details = metadata(input);
+    const details = withLoginDomain(metadata(input));
     const id = this.crypto.generateId();
     return this.store.withLocks([`project:${projectId}`, `secret:${id}`], async () => {
       const snapshot = await this.store.read({ projects: [projectId] });
@@ -731,7 +754,7 @@ export class VaultService {
   }
 
   /** `context.keyId` marks an AI agent key: it is audited and can never open the personal vault. */
-  async revealSecret(actorId: Id, secretId: Id, context?: { keyId?: Id }): Promise<SecretPayload> {
+  async revealSecret(actorId: Id, secretId: Id, context?: { keyId?: Id }): Promise<RevealedSecret> {
     return this.withTarget(secretTarget(secretId), [], async (snapshot) => {
       const secret = secretRecord(snapshot, secretId);
       if (context?.keyId !== undefined) approve(isTeamProject(snapshot, secret.projectId));
@@ -742,7 +765,7 @@ export class VaultService {
         ? { ...secretMeta(secret), keyId: context.keyId }
         : secretMeta(secret);
       await this.commit({ audit: [this.event(actorId, 'secret.revealed', secret.id, meta)] });
-      return payload;
+      return secret.url ? { ...payload, url: secret.url } : payload;
     }, { envelopes: true });
   }
 
@@ -763,7 +786,8 @@ export class VaultService {
         ? (() => { const live = liveSecretGrants(snapshot, current.id); approve(hasAccess(evaluateSecretAccess(snapshot, actorId, current.id), 'share') && (!this.isPrivate(snapshot, current.projectId) || snapshot.workspaces.get(snapshot.projects.get(current.projectId)!.workspaceId)?.ownerUserId === actorId) && live.every((grant) => canRevokeAccess(snapshot, actorId, grant))); return this.revoke(live, actorId, 'manual'); })()
         : { grants: [], audit: [] };
       const updated: Secret = {
-        ...current, ...details, url: input.preserveUrl ? current.url : details.url, updatedBy: actorId, version: current.version + 1,
+        ...current, ...withLoginDomain({ ...details, url: input.preserveUrl ? current.url : details.url }),
+        updatedBy: actorId, version: current.version + 1,
         envelope: this.crypto.encryptSecret(current.id, payload),
         envelopeRevision: current.envelopeRevision + 1,
       };

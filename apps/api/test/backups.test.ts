@@ -45,7 +45,7 @@ describe('portable backups', { timeout: 30_000 }, () => {
       expect(layout.folders).toHaveLength(1);
       const restored = layout.folders[0].entries[0];
       expect(restored).not.toBe(secret.id);
-      expect((await t.call({method:'POST',url:'/secrets/' + restored + '/reveal',bearer:bob.bearer})).json()).toEqual({password:'sample archive password'});
+      expect((await t.call({method:'POST',url:'/secrets/' + restored + '/reveal',bearer:bob.bearer})).json()).toEqual({password:'sample archive password',url:'https://mail.example.test/login'});
       const audit = JSON.stringify(await t.store.readAudit());
       expect(audit).not.toContain('sample archive password');
       expect(audit).toContain('secret.created');

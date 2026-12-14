@@ -26,7 +26,8 @@ describe('Vault & explicit reveal', () => {
     const github = await row('s1');
     expect(github).toHaveTextContent('GitHub');
     expect(github).toHaveTextContent('github.com');
-    expect(github).toHaveTextContent('dana');
+    // The username stays hidden until the entry is revealed, like the password.
+    expect(github).not.toHaveTextContent('dana');
     expect(github).toHaveTextContent('v3');
     expect(screen.queryByTestId('revealed-password')).not.toBeInTheDocument();
     expect(api.callsTo('POST', '/secrets')).toHaveLength(0);
@@ -179,7 +180,7 @@ describe('Vault & explicit reveal', () => {
     expect(banner).toHaveTextContent('changed by someone else');
     const [patch] = api.callsTo('PATCH', '/secrets/s1');
     expect(patch?.body).toEqual({
-      title: 'GitHub', domain: 'github.com', username: 'dana', preserveUrl: true, expectedVersion: 3, sharesSeen: [],
+      title: 'GitHub', url: 'https://github.com', domain: 'github.com', username: 'dana', expectedVersion: 3, sharesSeen: [],
       payload: { password: 'n3w-pass', notes: 'n' },
     });
 
@@ -202,7 +203,7 @@ describe('Vault & explicit reveal', () => {
     expect(api.callsTo('POST', '/secrets/s1/reveal')).toHaveLength(0);
     expect(within(form).getByRole('button', { name: 'Save changes' })).toBeDisabled();
     expect(within(form).getByLabelText('Password')).toBeDisabled();
-    expect(within(form).getByRole('checkbox', { name: 'Clear stored URL' })).not.toBeChecked();
+    expect(within(form).getByLabelText('Login page')).toBeDisabled();
 
     await user.click(within(form).getByRole('button', { name: 'Load current values' }));
     await waitFor(() => expect(within(form).getByLabelText('Password')).toHaveValue('old-pass'));
@@ -217,7 +218,8 @@ describe('Vault & explicit reveal', () => {
     expect(await row('s1')).toHaveTextContent('GitHub 2');
     const [patch] = api.callsTo('PATCH', '/secrets/s1');
     expect(patch?.body).toEqual({
-      title: 'GitHub 2', domain: 'github.com', username: 'dana', preserveUrl: true, expectedVersion: 3, sharesSeen: [], payload: current,
+      // An older entry with a domain and no URL gets it as its login page, so the domain is kept.
+      title: 'GitHub 2', url: 'https://github.com', domain: 'github.com', username: 'dana', expectedVersion: 3, sharesSeen: [], payload: current,
     });
   });
 
@@ -251,40 +253,55 @@ describe('Vault & explicit reveal', () => {
     expect(screen.queryByTestId('revealed-password')).not.toBeInTheDocument();
   });
 
-  it('replaces or explicitly clears stored URL from the edit form', async () => {
+  it('edits the login page, takes the domain from it, and clears both with an empty URL', async () => {
     const { api, user } = await renderVault({
+      'POST /secrets/:id/reveal': reply({ password: 'pw-for-s1', notes: 'n', url: 'https://github.com/session' }),
       'PATCH /secrets/:id': (call) => reply({
         id: 's1', projectId: 'p1', title: 'GitHub', domain: 'github.com', username: 'dana',
         version: ((call.body as { expectedVersion: number }).expectedVersion ?? 3) + 1,
       }),
     });
 
-    // 1. Replace URL: omits preserveUrl and sends the new url.
+    // 1. The current URL comes with the reveal; a new one replaces it and sets the domain.
     await user.click(within(await row('s1')).getByRole('button', { name: 'Edit' }));
     const replaceForm = screen.getByRole('form', { name: 'Edit secret' });
+    expect(within(replaceForm).queryByLabelText('Domain')).not.toBeInTheDocument();
     await user.click(within(replaceForm).getByRole('button', { name: 'Load current values' }));
-    await waitFor(() => expect(within(replaceForm).getByLabelText('Password')).toHaveValue('pw-for-s1'));
-    await user.type(within(replaceForm).getByLabelText('URL'), 'https://github.com/login');
+    const loginPage = within(replaceForm).getByLabelText('Login page');
+    await waitFor(() => expect(loginPage).toHaveValue('https://github.com/session'));
+    await user.clear(loginPage);
+    await user.type(loginPage, 'https://Login.GitHub.com/');
+    expect(replaceForm).toHaveTextContent('Autofill on login.github.com');
     await user.click(within(replaceForm).getByRole('button', { name: 'Save changes' }));
     await waitFor(() => expect(api.callsTo('PATCH', '/secrets/s1')).toHaveLength(1));
     expect(api.callsTo('PATCH', '/secrets/s1')[0]?.body).toEqual({
-      title: 'GitHub', url: 'https://github.com/login', domain: 'github.com', username: 'dana',
+      title: 'GitHub', url: 'https://Login.GitHub.com/', domain: 'login.github.com', username: 'dana',
       expectedVersion: 3, sharesSeen: [], payload: { password: 'pw-for-s1', notes: 'n' },
     });
 
-    // 2. Clear stored URL: disables URL input, omits both url and preserveUrl.
+    // 2. An empty login page clears the URL and the domain.
     await user.click(within(await row('s1')).getByRole('button', { name: 'Edit' }));
     const clearForm = screen.getByRole('form', { name: 'Edit secret' });
     await user.click(within(clearForm).getByRole('button', { name: 'Load current values' }));
     await waitFor(() => expect(within(clearForm).getByLabelText('Password')).toHaveValue('pw-for-s1'));
-    await user.click(within(clearForm).getByRole('checkbox', { name: 'Clear stored URL' }));
-    expect(within(clearForm).getByLabelText('URL')).toBeDisabled();
+    await user.clear(within(clearForm).getByLabelText('Login page'));
     await user.click(within(clearForm).getByRole('button', { name: 'Save changes' }));
     await waitFor(() => expect(api.callsTo('PATCH', '/secrets/s1')).toHaveLength(2));
     expect(api.callsTo('PATCH', '/secrets/s1')[1]?.body).toEqual({
-      title: 'GitHub', domain: 'github.com', username: 'dana',
+      title: 'GitHub', username: 'dana',
       expectedVersion: 4, sharesSeen: [], payload: { password: 'pw-for-s1', notes: 'n' },
     });
+  });
+
+  it('shows the username and a link to the login page only after a reveal', async () => {
+    const { user } = await renderVault({
+      'POST /secrets/:id/reveal': reply({ password: 'pw-for-s1', url: 'https://github.com/login' }),
+    });
+    const github = await row('s1');
+    expect(within(github).queryByRole('link', { name: 'Open login page' })).not.toBeInTheDocument();
+    await user.click(within(github).getByRole('button', { name: 'Reveal' }));
+    expect(await within(github).findByRole('link', { name: 'Open login page' })).toHaveAttribute('href', 'https://github.com/login');
+    expect(github).toHaveTextContent('dana');
   });
 
   it('keeps the chosen project when a create request from the previous project completes', async () => {

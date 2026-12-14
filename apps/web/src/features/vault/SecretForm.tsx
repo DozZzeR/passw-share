@@ -4,6 +4,7 @@ import { compact, describeError } from '../../shared/model/errors';
 import type {
   CreateSecretInput, Id, SecretPayload, SecretSummary, UpdateSecretInput,
 } from '../../shared/model/types';
+import { loginDomainOf } from '../../shared/model/login-url';
 import { useAsyncAction } from '../../shared/model/useAsyncAction';
 import { Button } from '../../shared/ui/Button';
 import { ErrorBanner } from '../../shared/ui/ErrorBanner';
@@ -31,9 +32,9 @@ export function SecretForm({
   projectId, secret, revealedPayload, onLoadPayload, onCreate, onUpdate, onDone, onReload,
 }: SecretFormProps) {
   const [title, setTitle] = useState(secret?.title ?? '');
-  const [url, setUrl] = useState('');
-  const [clearUrl, setClearUrl] = useState(false);
-  const [domain, setDomain] = useState(secret?.domain ?? '');
+  // Older entries may have a domain but no URL: offer it as the login page so saving keeps it.
+  const [url, setUrl] = useState(revealedPayload?.url ?? (secret?.domain ? `https://${secret.domain}` : ''));
+  const domain = loginDomainOf(url);
   const [username, setUsername] = useState(secret?.username ?? '');
   const [categoryId, setCategoryId] = useState('');
   const [initialPassword, setInitialPassword] = useState(revealedPayload?.password ?? '');
@@ -62,6 +63,7 @@ export function SecretForm({
       setInitialPassword(current.password);
       setPassword(current.password);
       setNotes(current.notes ?? '');
+      setUrl(current.url ?? (secret.domain ? `https://${secret.domain}` : ''));
       setKeptFields(current.fields);
       setLoaded(true);
     });
@@ -70,13 +72,13 @@ export function SecretForm({
   const submit = (event: FormEvent) => {
     event.preventDefault();
     if (!loaded) return;
-    const metadata = compact({ title: title.trim(), url: clearUrl ? '' : url.trim(), domain: domain.trim(), username });
+    // The domain is not a field of its own: it is the login page's hostname. An empty URL clears both.
+    const metadata = compact({ title: title.trim(), url: url.trim(), domain, username });
     const payload: SecretPayload = { password, ...compact({ notes }), ...(keptFields ? { fields: keptFields } : {}) };
     void run(async () => {
       if (secret) {
         await onUpdate(secret.id, {
           ...metadata,
-          ...(!clearUrl && !url.trim() ? { preserveUrl: true } : {}),
           ...(knownBy.length > 0 && revokeShares ? { revokeShares: true } : {}),
           // The server answers 409 if access changed since this list was shown, so a stale decision never applies.
           sharesSeen: knownBy.map((u) => u.id),
@@ -103,11 +105,11 @@ export function SecretForm({
         </p>
       ) : null}
       <Field label="Title" required value={title} onValueChange={setTitle} error={fields.title} />
-      <Field label="URL" type="url" disabled={clearUrl} value={url} onValueChange={setUrl} error={fields.url} />
-      {secret ? (
-        <label><input type="checkbox" checked={clearUrl} onChange={(event) => setClearUrl(event.target.checked)} /> Clear stored URL</label>
-      ) : null}
-      <Field label="Domain" value={domain} onValueChange={setDomain} error={fields.domain} />
+      <Field
+        label="Login page" type="url" placeholder="https://example.com/login" disabled={!loaded} value={url} onValueChange={setUrl}
+        error={fields.url ?? fields.domain}
+      />
+      <p className="pws-hint">{domain ? `Autofill on ${domain}` : 'No login page: the extension will not offer this entry on sites.'}</p>
       <Field
         label="Username" autoComplete="off" value={username} onValueChange={setUsername} error={fields.username}
       />

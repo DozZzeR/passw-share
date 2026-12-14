@@ -117,3 +117,43 @@ export function parseConnectString(raw: string): { apiBaseUrl: string; code: str
   const apiBaseUrl = validateApiBaseUrl(rawApi);
   return { apiBaseUrl, code };
 }
+
+/**
+ * The domain an entry is matched on for autofill: the hostname of its login page URL.
+ * Accepts a bare host ("example.com/login") as typed by a person. Null when there is none.
+ */
+export function loginDomainOf(rawUrl: string | undefined): string | null {
+  const raw = rawUrl?.trim();
+  if (!raw) return null;
+  for (const candidate of [raw, `https://${raw}`]) {
+    try {
+      const host = canonicalizeDomain(new URL(candidate).hostname);
+      if (host && (host.includes('.') || host === 'localhost')) return host;
+    } catch {
+      // try the next form
+    }
+  }
+  return null;
+}
+
+/** A link the popup may open: only http(s) URLs, never javascript: or other schemes. */
+export function openableUrl(rawUrl: string | undefined): string | null {
+  if (!rawUrl) return null;
+  try {
+    const parsed = new URL(rawUrl.trim());
+    return parsed.protocol === 'https:' || parsed.protocol === 'http:' ? parsed.href : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Login page of the active tab for "Fill from site": scheme, host, port and path, without
+ * query string, fragment or userinfo (those may carry tokens).
+ */
+export function extractLoginPageUrl(rawUrl: string | undefined): string | null {
+  const origin = extractSafeTabOrigin(rawUrl);
+  if (!origin || !rawUrl) return null;
+  const path = new URL(rawUrl).pathname;
+  return path && path !== '/' ? `${origin}${path}` : origin;
+}
