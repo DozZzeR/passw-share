@@ -55,7 +55,7 @@ describe('Extension Popup UI', () => {
     panel.unmount();
     render(<PopupApp transport={transport} />);
     const work = await screen.findByRole('region', { name: 'Work' });
-    expect(within(work).getByText('Database')).toBeInTheDocument();
+    expect(await within(work).findByText('Database')).toBeInTheDocument();
     expect(within(work).getByRole('button', { name: /Work/, expanded: true })).toBeInTheDocument();
     expect(screen.getByLabelText('Sort entries')).toHaveValue('title-desc');
     expect(saved.folders[0]?.entries).toEqual(['s']);
@@ -133,6 +133,37 @@ describe('Extension Popup UI', () => {
     }));
   });
 
+  it('starts with an empty search; Fill site puts the tab host in, Clear empties it', async () => {
+    const { transport } = makeTransport(async (msg) => {
+      switch (msg.type) {
+        case 'GET_STATUS': return { apiBaseUrl: 'https://vault.test/api', user: userProfile };
+        case 'LIST_PROJECTS': return [{ id: 'p', name: 'Team', createdBy: 'u2', isPersonal: false }];
+        case 'LIST_CATEGORIES': return [];
+        case 'LIST_SECRETS': return [
+          { id: 'g', projectId: 'p', title: 'GitHub', domain: 'github.com', version: 1 },
+          { id: 'j', projectId: 'p', title: 'Jira', domain: 'jira.test', version: 1 },
+        ];
+        default: return null;
+      }
+    });
+    const user = userEvent.setup();
+    render(<PopupApp transport={transport} />);
+    const vault = await screen.findByRole('region', { name: 'Current vault' });
+    expect(await within(vault).findByRole('heading', { name: 'Team' })).toBeInTheDocument();
+    expect(await within(vault).findByText(/Shared vault · 2 entries/)).toBeInTheDocument();
+    const search = screen.getByLabelText('Search');
+    expect(search).toHaveValue('');
+    expect(await screen.findByText('Jira')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Fill site' }));
+    expect(search).toHaveValue('github.com');
+    expect(screen.queryByText('Jira')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Clear' }));
+    expect(search).toHaveValue('');
+    expect(screen.getByRole('button', { name: 'Fill site' })).toBeInTheDocument();
+    await user.type(search, 'ji');
+    expect(screen.getByRole('button', { name: 'Clear' })).toBeInTheDocument();
+  });
+
   it('hides backup import when the server does not allow it', async () => {
     const { transport, sent } = makeTransport(async (msg) => {
       switch (msg.type) {
@@ -166,7 +197,7 @@ describe('Extension Popup UI', () => {
     });
     const user = userEvent.setup();
     render(<PopupApp transport={transport} />);
-    await user.click(await screen.findByRole('button', { name: 'Add' }));
+    await user.click(await screen.findByRole('button', { name: 'Add password' }));
     expect(screen.getByRole('group', { name: 'Website (optional)' })).toBeInTheDocument();
     await user.type(screen.getByLabelText('Title'), 'Backup.zip');
     await user.type(screen.getByLabelText('Password'), 'archive-pass');
@@ -304,7 +335,7 @@ describe('Extension Popup UI', () => {
       remove: async (key: string) => { delete drafts[key]; },
     } } });
     const panel = render(<PopupApp transport={transport} />);
-    await user.click(await screen.findByRole('button', { name: 'Add' }));
+    await user.click(await screen.findByRole('button', { name: 'Add password' }));
 
     for (const field of ['Title', 'Login page', 'Username', 'Password']) {
       expect(screen.getByLabelText(field)).toHaveValue('');
@@ -567,7 +598,7 @@ describe('Extension Popup UI', () => {
     await user.clear(await screen.findByLabelText('Search'));
     expect(await screen.findByText('My Personal')).toBeInTheDocument();
 
-    await user.selectOptions(screen.getByLabelText('Project'), '__shared__');
+    await user.selectOptions(screen.getByLabelText('Vault'), '__shared__');
     expect(await screen.findByText('Shared DB')).toBeInTheDocument();
     expect(screen.queryByText('My Personal')).not.toBeInTheDocument();
     expect(sent.some((c) => c.type === 'LIST_SECRETS' && c.projectId === undefined)).toBe(true);

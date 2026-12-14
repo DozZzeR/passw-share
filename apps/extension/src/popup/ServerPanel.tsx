@@ -18,7 +18,7 @@ interface ServerPanelProps {
   webAppUrl: string | null;
   onSaved: () => void;
   onRemove: () => void;
-  /** The server switcher, shown as the card's bottom row. */
+  /** The server switcher, shown as the card's top row. */
   children?: ReactNode;
 }
 
@@ -110,6 +110,7 @@ export function ServerPanel({ transport, profile, webAppUrl, onSaved, onRemove, 
   const signedIn = profile.user?.email;
   return (
     <section className="pws-srv" aria-label="Server">
+      {children}
       <div className="pws-srv__top">
         <span className="pws-srv__avatar" aria-hidden="true">{(profile.label.trim()[0] ?? '?').toUpperCase()}</span>
         <div>
@@ -140,7 +141,6 @@ export function ServerPanel({ transport, profile, webAppUrl, onSaved, onRemove, 
         </div>
         {profile.description ? <p className="pws-srv__desc">{profile.description}</p> : null}
       </div>
-      {children}
 
       {open ? (
         <div id={detailsId} className="pws-details">
