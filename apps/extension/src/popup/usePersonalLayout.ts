@@ -7,7 +7,7 @@ import type { PopupTransport } from './messenger.js';
 function parseLayout(value: unknown): SavedLayout | null {
   if (!value || typeof value !== 'object' || !('version' in value) || typeof value.version !== 'number' ||
       !Number.isSafeInteger(value.version) || value.version < 0 || !('sort' in value) ||
-      (value.sort !== 'title-asc' && value.sort !== 'title-desc') || !('folders' in value) ||
+      (value.sort !== 'title-asc' && value.sort !== 'title-desc' && value.sort !== 'manual') || !('folders' in value) ||
       !Array.isArray(value.folders)) return null;
   const folders: SavedLayout['folders'] = [];
   for (const folder of value.folders) {
@@ -72,4 +72,25 @@ export function usePersonalLayout(transport: PopupTransport, server: string, use
     }
   };
   return { layout, ready, save, error, retry: () => { setError(''); setAttempt((n) => n + 1); } };
+}
+
+/** Which groups are folded, per server and account; kept on this device only (the layout cache storage). */
+export function useCollapsedGroups(server: string, userId: string, profileId?: string) {
+  const key = 'vault_groups_collapsed:' + JSON.stringify([server, userId, profileId]);
+  const [collapsed, setCollapsed] = useState<string[]>([]);
+  useEffect(() => {
+    let current = true;
+    setCollapsed([]);
+    void layoutCacheStorage()?.get(key).then((values) => {
+      const saved: unknown = values?.[key];
+      if (current && Array.isArray(saved)) setCollapsed(saved.filter((id): id is string => typeof id === 'string'));
+    }).catch(() => undefined);
+    return () => { current = false; };
+  }, [key]);
+  const toggle = (groupId: string) => setCollapsed((list) => {
+    const next = list.includes(groupId) ? list.filter((id) => id !== groupId) : [...list, groupId];
+    void layoutCacheStorage()?.set({ [key]: next }).catch(() => undefined);
+    return next;
+  });
+  return { collapsed, toggle };
 }

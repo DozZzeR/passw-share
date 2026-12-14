@@ -1,4 +1,6 @@
-import { BackupPanel } from '../../../../shared/BackupPanel.jsx';
+import { BackupForm } from '../../../../shared/BackupPanel.jsx';
+import { GroupTools } from '../../../../shared/GroupTree.jsx';
+import { SharedIcon } from '../../../../shared/icons.jsx';
 import { apiRequest } from '../../shared/api/client';
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
@@ -14,11 +16,13 @@ import { SecretForm } from './SecretForm';
 import { SecretList } from './SecretList';
 import { useReveal } from './useReveal';
 import { SHARED_PROJECT_ID, useVault } from './useVault';
+import { usePersonalLayout } from './usePersonalLayout';
 
 type Dialog =
   | { kind: 'create' }
   | { kind: 'move'; secret: SecretSummary }
   | { kind: 'copy'; secret: SecretSummary }
+  | { kind: 'backup' }
   | null;
 
 export function VaultView({ user }: { user?: PublicUser } = {}) {
@@ -35,6 +39,11 @@ export function VaultView({ user }: { user?: PublicUser } = {}) {
       .then(rights => { if (active) setBackup({ id, ...rights }); }).catch(() => { if (active) setBackup(null); });
     return () => { active = false; };
   }, [vault.projectId]);
+  const ownPersonal = Boolean(user && vault.projects.some((p) => p.id === vault.projectId && p.isPersonal && p.createdBy === user.id));
+  const personal = usePersonalLayout(ownPersonal);
+  const [editingGroups, setEditingGroups] = useState(false);
+  const [collapsed, setCollapsed] = useState<string[]>([]);
+  const backupRights = backup && backup.id === vault.projectId && (backup.export || backup.import) ? backup : null;
   const close = () => setDialog(null);
   const reload = () => {
     close();
@@ -64,6 +73,7 @@ export function VaultView({ user }: { user?: PublicUser } = {}) {
         projects={vault.projects} selectedId={vault.projectId}
         onSelect={(id) => {
           close();
+          setEditingGroups(false);
           vault.selectProject(id);
         }}
         onCreate={vault.createProject}
@@ -78,14 +88,25 @@ export function VaultView({ user }: { user?: PublicUser } = {}) {
               action={<Button type="submit">Apply</Button>}
             />
           </form>
-          {vault.projectId && vault.projectId !== SHARED_PROJECT_ID ? (
-            <Button variant="primary" onClick={() => setDialog({ kind: 'create' })}>New secret</Button>
-          ) : null}
+          <div className="pws-vault__tools">
+            {personal.layout ? <GroupTools layout={personal.layout} ready={personal.ready} save={personal.save}
+              editing={editingGroups} onEditingChange={setEditingGroups} /> : null}
+            {backupRights ? (
+              <Button onClick={() => setDialog({ kind: 'backup' })}><SharedIcon name="lock" />Backup</Button>
+            ) : null}
+            {vault.projectId && vault.projectId !== SHARED_PROJECT_ID ? (
+              <Button variant="primary" onClick={() => setDialog({ kind: 'create' })}><SharedIcon name="plus" />New secret</Button>
+            ) : null}
+          </div>
         </div>
-        {backup && backup.id === vault.projectId && <BackupPanel key={backup.id}
-          allowExport={backup.export} allowImport={backup.import} onRestore={reload}
-          run={(action, body) => apiRequest('/projects/' + encodeURIComponent(backup.id) + '/backup/' + action, { method: 'POST', body })} />}
+        <ErrorBanner error={personal.error} onDismiss={personal.clearError} />
         <SecretList
+          filtering={Boolean(vault.domain)}
+          groups={personal.layout ? {
+            layout: personal.layout, ready: personal.ready, save: personal.save,
+            editing: editingGroups, onEditingChange: setEditingGroups, collapsed,
+            onToggle: (id) => setCollapsed((list) => list.includes(id) ? list.filter((g) => g !== id) : [...list, id]),
+          } : null}
           secrets={vault.secrets} loading={vault.loading} reveal={reveal}
           onUpdate={vault.updateSecret} onReload={reload}
           onMove={(secret) => setDialog({ kind: 'move', secret })}
@@ -101,6 +122,13 @@ export function VaultView({ user }: { user?: PublicUser } = {}) {
               onUpdate={async () => undefined}
               onDone={() => setDialog((active) => active === dialog ? null : active)} onReload={reload}
             />
+          </Modal>
+        ) : null}
+        {dialog?.kind === 'backup' && backupRights ? (
+          <Modal title="Encrypted backup" onClose={close}>
+            <BackupForm key={backupRights.id} allowExport={backupRights.export} allowImport={backupRights.import}
+              onRestore={() => void vault.reload()}
+              run={(action, body) => apiRequest('/projects/' + encodeURIComponent(backupRights.id) + '/backup/' + action, { method: 'POST', body })} />
           </Modal>
         ) : null}
         {dialog?.kind === 'move' ? (

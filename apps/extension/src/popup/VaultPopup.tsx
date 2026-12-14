@@ -7,8 +7,9 @@ import type { ActiveTabInfo, PopupTransport } from './messenger.js';
 import { QuickSaveForm } from './QuickSaveForm.js';
 import { EditSecretForm } from './EditSecretForm.js';
 import { Icon } from './Icon.js';
-import { groupEntries, PersonalFolders } from './PersonalFolders.js';
-import { usePersonalLayout } from './usePersonalLayout.js';
+import { GroupTools, GroupTree } from '../../../shared/GroupTree.jsx';
+import { SharedIcon } from '../../../shared/icons.jsx';
+import { useCollapsedGroups, usePersonalLayout } from './usePersonalLayout.js';
 import { manualDraftKey } from '../shared/manual-draft.js';
 import { openableUrl } from '../shared/url.js';
 import type { ManualDraft } from '../shared/manual-draft.js';
@@ -29,6 +30,8 @@ interface VaultPopupProps {
 
 export function VaultPopup({ transport, profileId, server, userId, activeTab, onUnauthorized, onSettingsChanged }: VaultPopupProps) {
   const preferences = usePersonalLayout(transport, server, userId, profileId);
+  const groups = useCollapsedGroups(server, userId, profileId);
+  const [editingGroups, setEditingGroups] = useState(false);
   const [projects, setProjects] = useState<Project[]>([]);
   const [projectId, setProjectId] = useState<Id>('');
   const [categories, setCategories] = useState<Category[]>([]);
@@ -282,13 +285,18 @@ export function VaultPopup({ transport, profileId, server, userId, activeTab, on
     );
   }
 
-  return (
-    <section aria-label="Extension vault" className="pws-vault">
-      {error ? <p role="alert" className="pws-alert">{error}</p> : null}
+  const backupSlot = (
+    <>
       {personalSelected && backupRights && backupRights.id === projectId && (backupRights.export || backupRights.import) &&
         <BackupPanel key={projectId} allowExport={backupRights.export} allowImport={backupRights.import}
         run={(action, body) => transport.send({ type: 'VAULT_BACKUP', action, profileId, projectId, ...body })}
         onRestore={() => { preferences.retry(); setListRevision(n => n + 1); }} />}
+    </>
+  );
+
+  return (
+    <section aria-label="Extension vault" className="pws-vault">
+      {error ? <p role="alert" className="pws-alert">{error}</p> : null}
       {pendingSave ? (
         <div role="status" className="pws-banner">
           <div>
@@ -316,17 +324,37 @@ export function VaultPopup({ transport, profileId, server, userId, activeTab, on
         </div>
       ) : null}
       <div className="pws-controls">
-        <label className="pws-field">
-          <span>Project</span>
-          <select value={projectId} onChange={(e) => setProjectId(e.target.value)}>
+        <div className="pws-bar">
+          <input
+            aria-label="Search"
+            type="search"
+            placeholder="Title, domain or username"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+          <button type="button" disabled={!ready || !projects.length} className="pws-btn pws-btn--primary" onClick={() => setShowQuickSave(true)}>
+            <SharedIcon name="plus" />Add
+          </button>
+        </div>
+        {activeTab.hostname && query !== activeTab.hostname ? (
+          <div className="pws-row">
+            <button type="button" className="pws-btn" onClick={() => setQuery(activeTab.hostname ?? '')}>
+              This site ({activeTab.hostname})
+            </button>
+          </div>
+        ) : null}
+        <div className="pws-bar">
+          <select aria-label="Project" value={projectId} onChange={(e) => { setEditingGroups(false); setProjectId(e.target.value); }}>
             {projects.map((project) => (
               <option key={project.id} value={project.id}>
-                {project.name}{project.isPersonal ? ' (Personal)' : ''}
+                {project.name}{project.isPersonal && project.name !== 'Personal' ? ' (Personal)' : ''}
               </option>
             ))}
             <option value={SHARED_PROJECT_ID}>Shared with me</option>
           </select>
-        </label>
+          {layout ? <GroupTools layout={layout} ready={preferences.ready} save={preferences.save}
+            editing={editingGroups} onEditingChange={setEditingGroups} /> : null}
+        </div>
         {categories.length > 0 ? (
           <label className="pws-field">
             <span>Category</span>
@@ -338,35 +366,24 @@ export function VaultPopup({ transport, profileId, server, userId, activeTab, on
             </select>
           </label>
         ) : null}
-        <label className="pws-field">
-          <span>Search</span>
-          <input
-            placeholder="Title, domain or username"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-          />
-        </label>
-        <div className="pws-row">
-          {activeTab.hostname ? (
-            <button type="button" className="pws-btn" onClick={() => setQuery(activeTab.hostname ?? '')}>
-              This site ({activeTab.hostname})
-            </button>
-          ) : null}
-          <button type="button" disabled={!ready || !projects.length} className="pws-btn pws-btn--primary" onClick={() => setShowQuickSave(true)}>
-            Add
-          </button>
-        </div>
       </div>
 
-      {layout && <PersonalFolders layout={layout} ready={preferences.ready} save={preferences.save} />}
-      {personal && preferences.error && <p role="status">{preferences.error} <button type="button" onClick={preferences.retry}>Refresh layout</button></p>}
-      {visibleSecrets.length === 0 ? (
+      {personal && preferences.error && <p role="status" className="pws-alert">{preferences.error} <button type="button" className="pws-btn" onClick={preferences.retry}>Refresh layout</button></p>}
+      {visibleSecrets.length === 0 && !(layout && (editingGroups || layout.folders.length)) ? (
         <p className="pws-hint">No matching secrets.</p>
+      ) : layout ? (
+        <GroupTree items={visibleSecrets} layout={layout} ready={preferences.ready} save={preferences.save}
+          editing={editingGroups} onEditingChange={setEditingGroups}
+          collapsed={groups.collapsed} onToggle={groups.toggle} filtering={Boolean(normalizedQuery)}
+          newId={() => crypto.randomUUID()} renderEntry={(secret) => renderCard(secret)} />
       ) : (
-        groupEntries(visibleSecrets, layout).filter((group) => group.items.length).map((group) => <div key={group.id}>
-          {layout && <h3>{group.name}</h3>}
-          <ul className="pws-list">
-          {group.items.map((secret) => {
+        <ul className="pws-list">{visibleSecrets.map((secret) => renderCard(secret))}</ul>
+      )}
+      {backupSlot}
+    </section>
+  );
+
+  function renderCard(secret: SecretSummary) {
             const open = revealed?.secret.id === secret.id ? revealed : null;
             // While a card is open its freshest summary is the one saved from the edit form.
             const shown = open?.secret ?? secret;
@@ -393,6 +410,7 @@ export function VaultPopup({ transport, profileId, server, userId, activeTab, on
             return (
               <li key={secret.id} data-testid={`ext-secret-${secret.id}`} className="pws-item">
                 <div className="pws-item__head">
+                  <span className="pws-fav" aria-hidden="true">{(shown.title.trim()[0] ?? '?').toUpperCase()}</span>
                   <strong>{shown.title}</strong>
                   {shown.domain ? <div className="pws-meta">{shown.domain}</div> : null}
                   {shown.knownBy?.length ? <div className="pws-meta">Has access ({shown.knownBy.length}): {shown.knownBy.map((u) => u.name).join(', ')}</div> : null}
@@ -431,17 +449,6 @@ export function VaultPopup({ transport, profileId, server, userId, activeTab, on
                     </button>
                   )}
                 </div>
-                {layout && layout.folders.length > 0 && <label className="pws-field">Folder
-                  <select disabled={!preferences.ready} value={group.id} onChange={(e) => {
-                    const target = e.target.value;
-                    void preferences.save({ ...layout, folders: layout.folders.map((f) => ({
-                      ...f, entries: f.id === target ? [...f.entries, secret.id] : f.entries.filter((id) => id !== secret.id),
-                    })) });
-                  }}>
-                    <option value="">Unfiled</option>
-                    {layout.folders.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
-                  </select>
-                </label>}
                 {open?.view === 'secret' ? (
                   <>
                     {shown.username ? copyRow('username', 'Username', shown.username) : null}
@@ -478,10 +485,5 @@ export function VaultPopup({ transport, profileId, server, userId, activeTab, on
                 ) : null}
               </li>
             );
-          })}
-          </ul>
-        </div>)
-      )}
-    </section>
-  );
+  }
 }

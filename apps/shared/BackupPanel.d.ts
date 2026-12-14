@@ -8,4 +8,7 @@ export interface BackupProps {
 }
 export const MIN_BACKUP_PASSPHRASE: number;
 export function summarizeImport(result: ImportResult): string;
+/** The form alone (Download / Restore tabs), e.g. inside a dialog. */
+export function BackupForm(props: BackupProps): ReactElement | null;
+/** A collapsed "Encrypted backup" row that opens the form in place. */
 export function BackupPanel(props: BackupProps): ReactElement | null;

@@ -8,6 +8,8 @@ import { CopyIcon, EyeIcon, GoIcon, InfoIcon, PencilIcon } from '../../shared/ui
 import { SecretForm } from './SecretForm';
 import { useClipboard } from './useClipboard';
 import type { RevealModel } from './useReveal';
+import { GroupTree } from '../../../../shared/GroupTree.jsx';
+import type { SavedLayout } from '../../../../shared/layout.js';
 
 export interface SecretActions {
   onMove: (secret: SecretSummary) => void;
@@ -18,25 +20,38 @@ export interface SecretActions {
   onReload: () => void;
 }
 
+/** Personal groups: present only for the user's own personal project. */
+export interface SecretGroups {
+  layout: SavedLayout;
+  ready: boolean;
+  save(layout: SavedLayout): Promise<void>;
+  editing: boolean;
+  onEditingChange(editing: boolean): void;
+  collapsed: readonly string[];
+  onToggle(groupId: string): void;
+}
+
 interface SecretListProps extends SecretActions {
   secrets: readonly SecretSummary[];
   loading: boolean;
   reveal: RevealModel;
+  groups?: SecretGroups | null;
+  filtering?: boolean;
 }
 
 /** Metadata only. Login, password and login page appear solely after an explicit Reveal on one card. */
-export function SecretList({ secrets, loading, reveal, ...actions }: SecretListProps) {
+export function SecretList({ secrets, loading, reveal, groups, filtering = false, ...actions }: SecretListProps) {
   const { copy, autoClear, setAutoClear } = useClipboard();
+  const row = (secret: SecretSummary) => <SecretRow key={secret.id} secret={secret} reveal={reveal} copy={copy} {...actions} />;
   return (
     <>
-      <details>
-        <summary>Clipboard settings</summary>
-        <label>
-          <input type="checkbox" checked={autoClear} onChange={e => setAutoClear(e.target.checked)} />
-          Clear copied passwords after 45 seconds
-        </label>
-      </details>
-      {loading ? <p role="status">Loading secrets…</p> : secrets.length === 0 ? <p>No secrets in this project yet.</p> : (
+      <label className="pws-clipboard-setting">
+        <input type="checkbox" checked={autoClear} onChange={e => setAutoClear(e.target.checked)} />
+        Clear copied passwords after 45 seconds
+      </label>
+      {loading ? <p role="status">Loading secrets…</p> : groups && (secrets.length || groups.layout.folders.length || groups.editing) ? (
+        <GroupTree items={secrets} {...groups} filtering={filtering} newId={() => crypto.randomUUID()} renderEntry={row} />
+      ) : secrets.length === 0 ? <p className="pws-hint">No secrets in this project yet.</p> : (
         <ul className="pws-secrets" aria-label="Secrets">
           {secrets.map((secret) => (
             <SecretRow key={secret.id} secret={secret} reveal={reveal} copy={copy} {...actions} />
@@ -96,6 +111,7 @@ function SecretRow({ secret, reveal, copy, onMove, onCopy, onDelete, onUpdate, o
   return (
     <li data-testid={`secret-${secret.id}`} className="pws-secret" data-view={open?.view ?? 'closed'}>
       <div className="pws-secret__head">
+        <span className="pws-fav" aria-hidden="true">{(secret.title.trim()[0] ?? '?').toUpperCase()}</span>
         <strong>{secret.title}</strong>
         {secret.domain ? <span className="pws-secret__domain">{secret.domain}</span> : null}
         {secret.knownBy?.length ? (

@@ -4,6 +4,7 @@ import { LoginView } from './LoginView.js';
 import { createChromeTransport, formatPopupError } from './messenger.js';
 import type { ActiveTabInfo, PopupTransport } from './messenger.js';
 import { SecurityModePanel } from './SecurityModePanel.js';
+import { SharedIcon } from '../../../shared/icons.jsx';
 import { Icon } from './Icon.js';
 import { ServerPanel } from './ServerPanel.js';
 import { UnlockView } from './UnlockView.js';
@@ -180,10 +181,10 @@ export function PopupApp({ transport }: PopupAppProps = {}) {
       <header className="pws-header">
         <h1>PasswShare</h1>
         <div className="pws-header__actions">
-          {status.user ? <span className="pws-meta pws-header__email">{status.user.email}</span> : null}
           {!status.locked && status.profiles.length > 0 ? (
-            <button type="button" className="pws-btn" onClick={() => { setShowSecurity((v) => !v); setAddingServer(false); }}>
-              Security
+            <button type="button" className="pws-btn pws-btn--icon" aria-label="Security" title="Security" aria-pressed={showSecurity}
+              onClick={() => { setShowSecurity((v) => !v); setAddingServer(false); }}>
+              <SharedIcon name="shield" />
             </button>
           ) : null}
           {!status.locked && status.unlockMode !== 'session' && status.user ? (
@@ -197,39 +198,46 @@ export function PopupApp({ transport }: PopupAppProps = {}) {
 
       {!status.locked && status.profiles.length > 0 ? (
         <div className="pws-profiles">
-          <div className="pws-profile-row">
-            <select
-              aria-label="Server profile"
-              value={status.activeProfileId ?? ''}
-              onChange={(e) => void switchProfile(e.target.value)}
-            >
-              {status.profiles.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.label}{p.user ? '' : ' (signed out)'}
-                </option>
-              ))}
-            </select>
-            <button
-              type="button"
-              className="pws-btn pws-btn--icon"
-              aria-label="Add server"
-              title="Add server"
-              aria-pressed={addingServer}
-              onClick={() => { setAddingServer((v) => !v); setShowSecurity(false); setConfirmRemoveId(null); }}
-            >
-              <Icon name="plus" />
-            </button>
-          </div>
-          {activeProfile && !addingServer ? (
-            <ServerPanel
-              key={activeProfile.id}
-              transport={client}
-              profile={activeProfile}
-              webAppUrl={webLink && webLink.profileId === profileId && webLink.base === profileBase ? webLink.url : null}
-              onSaved={() => void refreshStatus().catch(() => undefined)}
-              onRemove={() => setConfirmRemoveId((curr) => (curr === activeProfile.id ? null : activeProfile.id))}
-            />
-          ) : null}
+          {(() => {
+            const switcher = (
+              <div className="pws-srv__switch">
+                <span>Server</span>
+                <select
+                  aria-label="Server profile"
+                  value={status.activeProfileId ?? ''}
+                  onChange={(e) => void switchProfile(e.target.value)}
+                >
+                  {status.profiles.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.label}{p.user ? '' : ' (signed out)'}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  className="pws-btn pws-btn--icon"
+                  aria-label="Add server"
+                  title="Add server"
+                  aria-pressed={addingServer}
+                  onClick={() => { setAddingServer((v) => !v); setShowSecurity(false); setConfirmRemoveId(null); }}
+                >
+                  <Icon name="plus" />
+                </button>
+              </div>
+            );
+            return activeProfile ? (
+              <ServerPanel
+                key={activeProfile.id}
+                transport={client}
+                profile={activeProfile}
+                webAppUrl={webLink && webLink.profileId === profileId && webLink.base === profileBase ? webLink.url : null}
+                onSaved={() => void refreshStatus().catch(() => undefined)}
+                onRemove={() => setConfirmRemoveId((curr) => (curr === activeProfile.id ? null : activeProfile.id))}
+              >
+                {switcher}
+              </ServerPanel>
+            ) : <section className="pws-srv" aria-label="Server">{switcher}</section>;
+          })()}
           {confirmRemoveId && activeProfile && confirmRemoveId === activeProfile.id ? (
             <div className="pws-row" role="alert">
               <span className="pws-meta">Remove &ldquo;{activeProfile.label}&rdquo;?</span>

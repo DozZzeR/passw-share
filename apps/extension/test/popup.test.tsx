@@ -44,14 +44,19 @@ describe('Extension Popup UI', () => {
     }, {});
     const user = userEvent.setup();
     const panel = render(<PopupApp transport={transport} />);
-    await user.click(await screen.findByRole('button', { name: 'Manage folders' }));
-    await user.type(screen.getByLabelText('Folder name'), 'Work');
-    await user.click(screen.getByRole('button', { name: 'Add folder' }));
-    await user.selectOptions(screen.getByLabelText('Folder'), 'Work');
+    await user.click(await screen.findByRole('button', { name: 'Edit groups' }));
+    await user.type(screen.getByLabelText('New group name'), 'Work');
+    await user.click(screen.getByRole('button', { name: 'Add group' }));
+    await waitFor(() => expect(screen.getByLabelText('Group of Database')).toBeEnabled());
+    await user.selectOptions(screen.getByLabelText('Group of Database'), 'Work');
+    await waitFor(() => expect(screen.getByLabelText('Sort entries')).toBeEnabled());
     await user.selectOptions(screen.getByLabelText('Sort entries'), 'title-desc');
+    await user.click(screen.getByRole('button', { name: 'Done' }));
     panel.unmount();
     render(<PopupApp transport={transport} />);
-    expect(await screen.findByRole('heading', { name: 'Work' })).toBeInTheDocument();
+    const work = await screen.findByRole('region', { name: 'Work' });
+    expect(within(work).getByText('Database')).toBeInTheDocument();
+    expect(within(work).getByRole('button', { name: /Work/, expanded: true })).toBeInTheDocument();
     expect(screen.getByLabelText('Sort entries')).toHaveValue('title-desc');
     expect(saved.folders[0]?.entries).toEqual(['s']);
     expect(sent.some((m) => m.type === 'UPDATE_SECRET')).toBe(false);
@@ -140,7 +145,10 @@ describe('Extension Popup UI', () => {
       }
     }, {});
     render(<PopupApp transport={transport} />);
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole('button', { name: /Encrypted backup/ }));
     expect(await screen.findByRole('button', { name: 'Download encrypted backup' })).toBeInTheDocument();
+    expect(screen.queryByRole('tab', { name: 'Restore' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Restore missing entries' })).not.toBeInTheDocument();
     expect(sent.find((m) => m.type === 'GET_BACKUP_RIGHTS')).toMatchObject({ projectId: 'p' });
   });
@@ -525,7 +533,8 @@ describe('Extension Popup UI', () => {
     expect(await screen.findByText('dana@corp.test')).toBeInTheDocument();
     await waitFor(() => expect(screen.getByRole('link', { name: 'Open web app' })).toHaveAttribute('href', 'https://portal.test/team/'));
 
-    // Remove Corp server profile via trash button + confirmation -> falls back to Personal.
+    // Remove Corp server profile from the server details (⋯) + confirmation -> falls back to Personal.
+    await user.click(screen.getByRole('button', { name: 'Server details' }));
     await user.click(screen.getByRole('button', { name: 'Remove server' }));
     await user.click(screen.getByRole('button', { name: 'Remove' }));
     expect(await screen.findByText('dana@example.test')).toBeInTheDocument();

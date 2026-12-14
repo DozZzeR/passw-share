@@ -7,7 +7,7 @@ import type { LayoutStore } from '../services/personal-layout.js';
 const id = z.string().min(1).max(128);
 export const layoutBody = z.object({
   version: z.number().int().min(0).max(2147483646),
-  sort: z.enum(['title-asc', 'title-desc']),
+  sort: z.enum(['title-asc', 'title-desc', 'manual']),
   folders: z.array(z.object({
     id, name: z.string().trim().min(1).max(80), entries: z.array(id).max(2000),
   }).strict()).max(100),
