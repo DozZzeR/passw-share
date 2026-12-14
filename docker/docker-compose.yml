@@ -95,6 +95,8 @@ services:
       api:
         condition: service_healthy
     read_only: true
+    tmpfs:
+      - /tmp:noexec,nosuid,nodev,size=16m
     cap_drop:
       - ALL
     cap_add:

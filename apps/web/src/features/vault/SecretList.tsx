@@ -21,15 +21,24 @@ interface SecretListProps extends SecretActions {
 
 /** Metadata only. Passwords appear solely after an explicit Reveal on one row. */
 export function SecretList({ secrets, loading, reveal, ...actions }: SecretListProps) {
-  const { copy } = useClipboard();
-  if (loading) return <p role="status">Loading secrets…</p>;
-  if (secrets.length === 0) return <p>No secrets in this project yet.</p>;
+  const { copy, autoClear, setAutoClear } = useClipboard();
   return (
-    <ul className="pws-secrets" aria-label="Secrets">
-      {secrets.map((secret) => (
-        <SecretRow key={secret.id} secret={secret} reveal={reveal} copy={copy} {...actions} />
-      ))}
-    </ul>
+    <>
+      <details>
+        <summary>Clipboard settings</summary>
+        <label>
+          <input type="checkbox" checked={autoClear} onChange={e => setAutoClear(e.target.checked)} />
+          Clear copied passwords after 45 seconds
+        </label>
+      </details>
+      {loading ? <p role="status">Loading secrets…</p> : secrets.length === 0 ? <p>No secrets in this project yet.</p> : (
+        <ul className="pws-secrets" aria-label="Secrets">
+          {secrets.map((secret) => (
+            <SecretRow key={secret.id} secret={secret} reveal={reveal} copy={copy} {...actions} />
+          ))}
+        </ul>
+      )}
+    </>
   );
 }
 
@@ -94,7 +103,7 @@ function SecretRow({ secret, reveal, copy, onEdit, onMove, onCopy, onDelete }: S
           {shown.notes ? <p className="pws-secret__notes">{shown.notes}</p> : null}
         </div>
       ) : null}
-      {copyState === 'copied' ? <small role="status">Copied. The clipboard is cleared in 45 s.</small> : null}
+      {copyState === 'copied' ? <small role="status">Copied.</small> : null}
       {copyState === 'failed' ? <small role="status">Copy failed: clipboard unavailable.</small> : null}
       <ErrorBanner error={failure} />
     </li>

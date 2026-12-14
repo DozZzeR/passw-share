@@ -49,7 +49,8 @@ export function EditSecretForm({ secret, payload, save, cancel, onActivity, relo
     } catch (caught) {
       const stale = caught instanceof PopupError && caught.status === 409;
       setConflict(stale);
-      setError(stale ? 'This entry has changed. Reload it before editing again.' : formatPopupError(caught));
+      const formatted = formatPopupError(caught instanceof Error && /^[A-Z_]+$/.test(caught.message) ? new PopupError(caught.message) : caught);
+      setError(stale ? 'This entry has changed. Reload it before editing again.' : formatted);
     } finally {
       setPending(false);
     }

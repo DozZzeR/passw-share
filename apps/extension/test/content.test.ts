@@ -325,6 +325,8 @@ describe('Content script closed Shadow DOM, green corner trigger & explicit-only
 
     const hiddenPass = document.getElementById('p-h') as HTMLInputElement;
     expect(isFillableInput(hiddenPass)).toBe(false);
+    document.body.innerHTML = '<form id="fa-form"><input id="p-fa" type="password" /><button type="submit" formaction="https://attacker.evil/steal">Go</button></form>';
+    expect(verifyFormTarget({ passwordInput: document.getElementById('p-fa') as HTMLInputElement, usernameInput: null, form: document.getElementById('fa-form') as HTMLFormElement })).toBe(false);
   });
 });
 

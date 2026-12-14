@@ -165,6 +165,7 @@ export function createFillPortal(
     && 'isVisible' in IntersectionObserverEntry.prototype;
   const visibilityObserver = supportsTrackVisibility
     ? new IntersectionObserver((entries) => {
+      if (menu.hidden) return;
       for (const entry of entries) {
         const visible = (entry as IntersectionObserverEntry & { isVisible?: boolean }).isVisible === true;
         visibleSince = visible ? (visibleSince ?? Date.now()) : null;
@@ -172,7 +173,6 @@ export function createFillPortal(
       }
     }, { trackVisibility: true, delay: 100 } as IntersectionObserverInit)
     : null;
-  visibilityObserver?.observe(menu);
 
   /**
    * 'ready': visible long enough to trust a click. 'settling': just opened, visibility not confirmed yet
@@ -247,6 +247,7 @@ export function createFillPortal(
 
   const close = () => {
     openTicket += 1;
+    visibilityObserver?.unobserve?.(menu);
     visibleSince = null;
     reportedHidden = false;
     openAnchor = null;
@@ -270,6 +271,15 @@ export function createFillPortal(
   };
 
   const fillCandidate = async (anchor: LoginAnchor, item: DomainCandidate) => {
+    const visibility = menuVisibility();
+    if (visibility === 'settling') {
+      showNotice('Checking that this menu is visible. Click the login again in a moment.');
+      return;
+    }
+    if (visibility === 'covered') {
+      showNotice('PasswShare menu is covered by the page. Use the PasswShare popup instead.');
+      return;
+    }
     // 2-step login Step 1 (username only): fill directly from metadata without decrypting password.
     if (anchor.passwordInput === null) {
       if (anchor.usernameInput && item.username && verifyUsernameTarget(anchor.usernameInput, anchor.form)) {
@@ -280,15 +290,6 @@ export function createFillPortal(
     }
 
     if (filling) return;
-    const visibility = menuVisibility();
-    if (visibility === 'settling') {
-      showNotice('Checking that this menu is visible. Click the login again in a moment.');
-      return;
-    }
-    if (visibility === 'covered') {
-      showNotice('PasswShare menu is covered by the page. Use the PasswShare popup instead.');
-      return;
-    }
     const target = captureFormTarget(anchor.passwordInput, anchor.usernameInput);
     if (!verifyFormTarget(target) || isNewPasswordField(target.passwordInput, getScopePasswords(target.passwordInput))) {
       close();
@@ -343,9 +344,13 @@ export function createFillPortal(
   const open = async (anchor: LoginAnchor, note?: string) => {
     ensureMounted();
     const mine = ++openTicket;
+    visibilityObserver?.unobserve?.(menu);
+    visibleSince = null;
+    reportedHidden = false;
     openAnchor = anchor;
     menu.hidden = false;
     positionMenu(anchor);
+    visibilityObserver?.observe(menu);
     renderStatus('Loading…');
 
     const response = await sendMessage<DomainCandidate[]>({ type: 'GET_DOMAIN_CANDIDATES' });

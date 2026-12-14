@@ -34,7 +34,7 @@ export function QuickSaveForm({
     ? defaultProjectId
     : (projects.find((p) => p.isPersonal)?.id ?? (hasPersonal ? defaultProjectId : ''));
   const [fields, setFields] = useState<ManualDraft>(() => (!initialDraft && manualDraft) || {
-    projectId: initialDraft ? defaultProjectId : safeDefaultProjectId,
+    projectId: safeDefaultProjectId,
     title: initialDraft?.domain ?? '', domain: initialDraft?.domain ?? '',
     url: initialDraft?.origin ?? '', username: initialDraft?.username ?? '', password: initialDraft?.password ?? '',
     notes: '',

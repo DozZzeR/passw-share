@@ -22,7 +22,7 @@ function requestOrigin(request: FastifyRequest): string | undefined {
  */
 export function registerCsrf(app: FastifyInstance, config: ApiConfig): void {
   const allowed = new Set(config.allowedOrigins);
-  app.addHook('preHandler', async (request) => {
+  app.addHook('onRequest', async (request) => {
     if (!mutating.has(request.method) || request.headers.authorization !== undefined) return;
     if (!readCookie(request.headers.cookie, config.cookieName)) return;
     const origin = requestOrigin(request);

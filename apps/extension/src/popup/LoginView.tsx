@@ -44,7 +44,7 @@ export function LoginView({
     setError(null);
     setPending(true);
     try {
-      const normalized = validateApiBaseUrl(serverUrl);
+      const normalized = validateApiBaseUrl(newServer ? serverUrl : (initialApiBaseUrl ?? serverUrl));
       const granted = await transport.requestHostPermission(normalized);
       if (!granted) {
         setError('Host permission for the configured server was declined.');
@@ -58,7 +58,7 @@ export function LoginView({
         type: 'LOGIN',
         email: email.trim(),
         password,
-        url: normalized,
+        ...(newServer || !profileId ? { url: normalized } : {}),
         ...(trimmedLabel ? { label: trimmedLabel } : {}),
         ...(newServer && description.trim() ? { description: description.trim() } : {}),
         ...(profileId ? { profileId } : {}),

@@ -290,7 +290,7 @@ export function PopupApp({ transport }: PopupAppProps = {}) {
         />
       ) : (
         <LoginView
-          key={status.activeProfileId ?? 'initial'}
+          key={`${status.activeProfileId ?? 'initial'}:${activeProfile?.apiBaseUrl ?? ''}`}
           transport={client}
           initialApiBaseUrl={activeProfile?.apiBaseUrl ?? status.apiBaseUrl}
           {...(activeProfile?.id ? { profileId: activeProfile.id } : {})}

@@ -1,60 +1,60 @@
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 export const CLIPBOARD_CLEAR_MS = 45_000;
+const preference = 'pws_clipboard_autoclear';
 
-/**
- * Best-effort overwrite with ''. The clipboard is read (to skip the clear when the user has copied
- * something else since) only where reading is already allowed: calling `readText()` while the
- * permission is still "prompt" would pop a browser permission dialog in the middle of the user's work.
- */
-async function canReadClipboard(): Promise<boolean> {
-  try {
-    const status = await globalThis.navigator?.permissions?.query({ name: 'clipboard-read' as PermissionName });
-    return status?.state === 'granted';
-  } catch {
-    return false;
-  }
+function enabledInBrowser() {
+  return document.cookie.split(';').some(part => part.trim() === preference + '=1');
 }
 
-async function clearClipboard(copied: string): Promise<void> {
-  const clipboard = globalThis.navigator?.clipboard;
-  if (!clipboard) return;
-  if (await canReadClipboard()) {
-    try {
-      if ((await clipboard.readText()) !== copied) return;
-    } catch {
-      // Read failed after all: overwrite anyway.
-    }
-  }
-  try {
-    await clipboard.writeText('');
-  } catch {
-    // Nothing more can be done without focus or permission.
-  }
-}
-
-/** Copies a value and schedules its removal; pending clears run immediately on unmount (logout / 401). */
 export function useClipboard() {
-  const pending = useRef<{ value: string; timer: ReturnType<typeof setTimeout> } | null>(null);
+  const [autoClear, setEnabled] = useState(enabledInBrowser);
+  const generation = useRef(0);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
-  const flush = useCallback(() => {
-    const entry = pending.current;
-    if (!entry) return;
-    clearTimeout(entry.timer);
-    pending.current = null;
-    void clearClipboard(entry.value);
+  const cancel = useCallback(() => {
+    generation.current++;
+    clearTimeout(timer.current);
   }, []);
 
+  const setAutoClear = (enabled: boolean) => {
+    cancel();
+    document.cookie = preference + '=' + (enabled ? '1' : '') +
+      '; Path=/; SameSite=Strict; Max-Age=' + (enabled ? '31536000' : '0') +
+      (location.protocol === 'https:' ? '; Secure' : '');
+    setEnabled(enabledInBrowser());
+  };
+
   const copy = useCallback(async (value: string) => {
-    const clipboard = globalThis.navigator?.clipboard;
+    const clipboard = navigator.clipboard;
     if (!clipboard) throw new Error('Clipboard unavailable');
+    cancel();
+    const ticket = generation.current;
     await clipboard.writeText(value);
-    if (pending.current) clearTimeout(pending.current.timer);
-    const entry = { value, timer: setTimeout(flush, CLIPBOARD_CLEAR_MS) };
-    pending.current = entry;
-  }, [flush]);
+    const stillEnabled = () => generation.current === ticket && enabledInBrowser();
+    if (!stillEnabled()) return;
+    timer.current = setTimeout(async () => {
+      if (!stillEnabled()) return;
+      try {
+        let canRead = false;
+        try {
+          const access = await navigator.permissions?.query({ name: 'clipboard-read' as PermissionName });
+          canRead = access?.state === 'granted';
+        } catch {
+          canRead = false;
+        }
+        if (!stillEnabled()) return;
+        if (canRead) {
+          if (await clipboard.readText() === value && stillEnabled()) await clipboard.writeText('');
+        } else if (document.hasFocus() && stillEnabled()) {
+          await clipboard.writeText('');
+        }
+      } catch {
+        // Reading or writing may be unavailable once the page loses focus.
+      }
+    }, CLIPBOARD_CLEAR_MS);
+  }, [cancel]);
 
-  useEffect(() => flush, [flush]);
-
-  return { copy };
+  useEffect(() => cancel, [cancel]);
+  return { copy, autoClear, setAutoClear };
 }

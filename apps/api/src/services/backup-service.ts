@@ -145,7 +145,7 @@ export function createBackupService(store: VaultStore, crypto: VaultCrypto, { va
           const assigned = new Set(folders.flatMap(f => f.entries));
           const known = new Set(folders.map(f => f.id));
           // Folder IDs are client-made, so an original ID is trusted only in the vault the file came from.
-          const sameVault = archive.entries.some(e => s.secrets.get(e.id)?.projectId === projectId);
+          const sameVault = archive.sourceId === projectId || archive.entries.some(e => s.secrets.get(e.id)?.projectId === projectId);
           for (const f of archive.layout.folders) {
             const entries = f.entries.filter(source => placed.has(source) && !assigned.has(placed.get(source)!));
             if (!entries.length) continue;

@@ -227,22 +227,36 @@ export function captureFormTarget(
  * Re-verifies DOM identity right before writing a revealed password, defending against a page
  * swapping, hiding, or reparenting form fields while REVEAL_FOR_FILL is in flight.
  */
-function isSafeFormAction(form: HTMLFormElement | null): boolean {
-  if (!form) return true;
-  const rawAction = form.getAttribute('action')?.trim();
-  if (!rawAction) return true;
-  const doc = form.ownerDocument;
-  const pageUrl = doc?.location?.href;
-  if (!pageUrl || pageUrl === 'about:blank') return true;
+function isSafeActionUrl(raw: string, current: URL, baseUri: string): boolean {
   try {
-    const current = new URL(pageUrl);
-    const resolved = new URL(rawAction, doc.baseURI || pageUrl);
+    const resolved = new URL(raw, baseUri);
     if (resolved.origin !== current.origin) return false;
     if (current.protocol === 'https:' && resolved.protocol !== 'https:') return false;
     return true;
   } catch {
     return false;
   }
+}
+
+function isSafeFormAction(form: HTMLFormElement | null): boolean {
+  if (!form) return true;
+  const doc = form.ownerDocument;
+  const pageUrl = doc?.location?.href;
+  if (!pageUrl || pageUrl === 'about:blank') return true;
+  let current: URL;
+  try {
+    current = new URL(pageUrl);
+  } catch {
+    return false;
+  }
+  const baseUri = doc.baseURI || pageUrl;
+  const rawAction = form.getAttribute('action');
+  if (rawAction !== null && !isSafeActionUrl(rawAction.trim(), current, baseUri)) return false;
+  for (const el of Array.from(form.elements)) {
+    const rawFormAction = el.getAttribute('formaction');
+    if (rawFormAction !== null && !isSafeActionUrl(rawFormAction.trim(), current, baseUri)) return false;
+  }
+  return true;
 }
 
 export function verifyFormTarget(target: FormTarget): boolean {

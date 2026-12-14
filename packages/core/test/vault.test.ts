@@ -370,6 +370,11 @@ describe('vault access and lifecycle', () => {
     expect(recipientView?.knownBy).toBeUndefined();
     await vault.revokeAccess('owner', readGrant.id);
     expect((await vault.listSecrets('owner', 'private'))[0]?.knownBy?.map((u) => u.id)).toEqual(['writer']);
+    // A grantee with share on a personal secret cannot use revokeShares to revoke the owner's grants.
+    await shareSecret(secret.id, 'writer', 'share');
+    await expect(vault.updateSecret('writer', secret.id, {
+      expectedVersion: 1, title: secret.title, revokeShares: true, payload,
+    })).rejects.toMatchObject(forbidden);
     // Updating with revokeShares: true revokes remaining active shares atomically.
     await vault.updateSecret('owner', secret.id, {
       expectedVersion: 1, title: secret.title, revokeShares: true, payload: { password: 'rotated-private-password' },

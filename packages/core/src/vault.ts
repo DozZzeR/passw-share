@@ -760,7 +760,7 @@ export class VaultService {
         throw new DomainError('VERSION_CONFLICT');
       }
       const revoked = input.revokeShares
-        ? (() => { approve(hasAccess(evaluateSecretAccess(snapshot, actorId, current.id), 'share')); return this.revoke(liveSecretGrants(snapshot, current.id), actorId, 'manual'); })()
+        ? (() => { const live = liveSecretGrants(snapshot, current.id); approve(hasAccess(evaluateSecretAccess(snapshot, actorId, current.id), 'share') && (!this.isPrivate(snapshot, current.projectId) || snapshot.workspaces.get(snapshot.projects.get(current.projectId)!.workspaceId)?.ownerUserId === actorId) && live.every((grant) => canRevokeAccess(snapshot, actorId, grant))); return this.revoke(live, actorId, 'manual'); })()
         : { grants: [], audit: [] };
       const updated: Secret = {
         ...current, ...details, url: input.preserveUrl ? current.url : details.url, updatedBy: actorId, version: current.version + 1,

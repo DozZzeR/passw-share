@@ -129,9 +129,22 @@ describe('Vault & explicit reveal', () => {
     expect(screen.queryByText('Stale')).not.toBeInTheDocument();
   });
 
-  it('copies to the clipboard and clears it after 45 s', async () => {
+  it.each([
+    ['default', false, false, false],
+    ['enabled', true, false, false],
+    ['replaced', true, true, false],
+    ['disabled after copying', true, false, true],
+  ] as const)('respects clipboard preferences: %s', async (_, enable, replace, disable) => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
+    document.cookie = 'pws_clipboard_autoclear=; Path=/; Max-Age=0';
     const { user } = await renderVault();
+    await user.click(screen.getByText('Clipboard settings'));
+    const setting = screen.getByRole('checkbox', { name: /Clear copied passwords/ });
+    expect(setting).not.toBeChecked();
+    if (enable) await user.click(setting);
+    Object.defineProperty(navigator, 'permissions', { configurable: true, value: {
+      query: async () => ({ state: 'granted' }),
+    } });
     let clipboardText = '';
     const writeText = vi.fn(async (text: string) => {
       clipboardText = text;
@@ -142,12 +155,14 @@ describe('Vault & explicit reveal', () => {
     await user.click(within(await row('s1')).getByRole('button', { name: 'Reveal' }));
     await user.click(await screen.findByRole('button', { name: 'Copy' }));
     await waitFor(() => expect(writeText).toHaveBeenCalledWith('pw-for-s1'));
+    if (disable) await user.click(setting);
+    if (replace) clipboardText = 'Something copied later';
 
     await act(async () => {
       vi.advanceTimersByTime(CLIPBOARD_CLEAR_MS);
     });
-    await waitFor(() => expect(writeText).toHaveBeenLastCalledWith(''));
-    expect(clipboardText).toBe('');
+    expect(clipboardText).toBe(replace ? 'Something copied later' : enable && !disable ? '' : 'pw-for-s1');
+    document.cookie = 'pws_clipboard_autoclear=; Path=/; Max-Age=0';
   });
 
   it('shows a conflict banner on 409 and reloads instead of retrying', async () => {
