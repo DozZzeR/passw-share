@@ -563,3 +563,23 @@ td:first-child { white-space: nowrap; font-variant-numeric: tabular-nums; }
 
 .pws-section-head { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: .75rem; }
 .pws-field--narrow { max-width: 24rem; }
+
+/* ---------- Vault: toolbar tools, groups, entry avatar ------------------ */
+.pws-vault__tools { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; justify-content: flex-end; }
+.pws-vault__tools .pws-btn { display: inline-flex; gap: .35rem; align-items: center; }
+.pws-vault__tools .pws-btn--icon { width: var(--control-h); min-height: var(--control-h); padding: 0; color: var(--muted); }
+.pws-clipboard-setting { display: inline-flex; gap: .4rem; align-items: center; justify-self: start; font-size: .85rem; color: var(--muted); }
+.pws-tree { gap: .75rem; }
+.pws-group__head { min-height: 2.4rem; }
+.pws-group__toggle { height: 2.3rem; font-size: 1rem; }
+.pws-group__items {
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 22rem), 1fr));
+  gap: .75rem; align-items: start; padding-left: .85rem;
+}
+.pws-group__items > .pws-group__empty { grid-column: 1 / -1; }
+.pws-tree--editing .pws-group__items { grid-template-columns: 1fr; gap: .4rem; }
+.pws-secret__head { grid-template-columns: auto minmax(0, 1fr); column-gap: .6rem; align-items: center; }
+.pws-secret__head > .pws-fav { grid-row: span 2; align-self: start; width: 2rem; height: 2rem; font-size: .85rem; }
+.pws-secret__head > :not(.pws-fav) { grid-column: 2; }
+.pws-modal .pws-backup__form fieldset { padding: 0; }
+.pws-modal .pws-backup__status { padding: .5rem 0 0; }

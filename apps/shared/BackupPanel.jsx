@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { openArchive, sealArchive } from './archive.mjs';
+import { SharedIcon } from './icons.jsx';
 
 export const MIN_BACKUP_PASSPHRASE = 12;
 
@@ -13,11 +14,14 @@ export function summarizeImport(result) {
 
 /**
  * The account password only authorizes the request on the server. The file is always sealed with a
- * separate backup passphrase that never leaves the browser.
+ * separate backup passphrase that never leaves the browser. Download and Restore are two tabs; a tab
+ * the server does not allow is not shown.
  */
-export function BackupPanel({ run, allowExport, allowImport, onRestore }) {
+export function BackupForm({ run, allowExport, allowImport, onRestore }) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState('');
+  const [tab, setTab] = useState(allowExport ? 'export' : 'import');
+  const [fileName, setFileName] = useState('');
   async function submit(event) {
     event.preventDefault();
     if (busy) return;
@@ -28,7 +32,7 @@ export function BackupPanel({ run, allowExport, allowImport, onRestore }) {
     setBusy(true);
     setMessage('');
     try {
-      if (event.nativeEvent.submitter?.value === 'restore') {
+      if (tab === 'import') {
         const file = fields.get('file');
         if (!file?.size) throw new Error('Select a backup file.');
         const archive = await openArchive(file, passphrase);
@@ -51,16 +55,48 @@ export function BackupPanel({ run, allowExport, allowImport, onRestore }) {
         setMessage('Encrypted backup downloaded. Keep the passphrase apart from the file.');
       }
       form.reset();
+      setFileName('');
     } catch (error) { setMessage(error instanceof Error ? error.message : 'Backup failed.'); }
     finally { setBusy(false); }
   }
   if (!allowExport && !allowImport) return null;
-  return <details><summary>Encrypted backup</summary><form onSubmit={submit}><fieldset disabled={busy}>
-    <label>Current account password <input name="password" type="password" autoComplete="current-password" required /></label>
-    <label>Backup passphrase <input name="archivePassword" type="password" autoComplete="off" required /></label>
-    <small>The file is encrypted in this browser with the backup passphrase. The server never receives it.</small>
-    {allowExport && <button type="submit" value="export">Download encrypted backup</button>}
-    {allowImport && <><label>Backup file <input name="file" type="file" accept=".pwsbackup" /></label>
-      <button type="submit" value="restore">Restore missing entries</button></>}
-    </fieldset><p role="status">{busy ? 'Working…' : message}</p></form></details>;
+  const restoring = tab === 'import';
+  return <form className="pws-backup__form" onSubmit={submit}><fieldset disabled={busy}>
+    {allowExport && allowImport && <div className="pws-backup__tabs" role="tablist" aria-label="Backup action">
+      <button type="button" role="tab" aria-selected={!restoring} onClick={() => { setTab('export'); setMessage(''); }}>Download</button>
+      <button type="button" role="tab" aria-selected={restoring} onClick={() => { setTab('import'); setMessage(''); }}>Restore</button>
+    </div>}
+    {restoring && <label className="pws-backup__file">
+      <input name="file" type="file" accept=".pwsbackup" aria-label="Backup file"
+        onChange={(e) => setFileName(e.currentTarget.files?.[0]?.name ?? '')} />
+      <SharedIcon name="upload" />
+      <span>{fileName ? <b>{fileName}</b> : <>Choose a <b>.pwsbackup</b> file</>}</span>
+    </label>}
+    <label className="pws-backup__field"><span>Current account password</span>
+      <input name="password" type="password" autoComplete="current-password" required /></label>
+    <label className="pws-backup__field"><span>Backup passphrase</span>
+      <input name="archivePassword" type="password" autoComplete="off" required
+        placeholder={restoring ? 'Passphrase of the file' : 'At least ' + MIN_BACKUP_PASSPHRASE + ' characters'} /></label>
+    {restoring
+      ? <p className="pws-backup__note">Entries that already exist are skipped; nothing is overwritten.</p>
+      : <p className="pws-backup__note"><SharedIcon name="shield" />The file is encrypted in this browser with the backup passphrase. The server never receives it.</p>}
+    <button type="submit" className="pws-btn pws-btn--primary pws-backup__submit">
+      {restoring ? 'Restore missing entries' : <><SharedIcon name="download" />Download encrypted backup</>}
+    </button>
+    </fieldset><p role="status" className="pws-backup__status">{busy ? 'Working…' : message}</p></form>;
+}
+
+/** A one-line row ("Encrypted backup ›") that opens the form in place. */
+export function BackupPanel(props) {
+  const [open, setOpen] = useState(false);
+  if (!props.allowExport && !props.allowImport) return null;
+  return <section className={'pws-backup' + (open ? ' pws-backup--open' : '')} aria-label="Encrypted backup">
+    <button type="button" className="pws-backup__row" aria-expanded={open} onClick={() => setOpen(!open)}>
+      <SharedIcon name="lock" />
+      <span className="pws-backup__title"><b>Encrypted backup</b>
+        {!open && <small>{props.allowImport ? 'Download or restore a .pwsbackup file' : 'Download a .pwsbackup file'}</small>}</span>
+      <SharedIcon name={open ? 'close' : 'chevron'} />
+    </button>
+    {open && <BackupForm {...props} />}
+  </section>;
 }

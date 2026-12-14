@@ -1,35 +1,38 @@
 /* PasswShare popup — 340px wide, grid layout, light/dark tokens. */
 :root {
   color-scheme: light dark;
-  --bg: #f8fafc;
+  /* Same palette as the web app (apps/web/src/app/styles.css). */
+  --bg: #f4f6f9;
   --surface: #ffffff;
-  --surface-2: #f1f5f9;
-  --text: #0f172a;
-  --muted: #475569;
-  --border: #e2e8f0;
-  --border-strong: #cbd5e1;
-  --accent: #0f172a;
-  --accent-text: #f8fafc;
-  --danger-bg: #fee2e2;
-  --danger-text: #991b1b;
-  --focus: 0 0 0 3px rgb(59 130 246 / 35%);
-  --radius: 6px;
+  --surface-2: #f6f8fa;
+  --text: #1f2328;
+  --muted: #59636e;
+  --border: #d0d7de;
+  --border-strong: #afb8c1;
+  --accent: #1f6feb;
+  --accent-text: #ffffff;
+  --danger-bg: #ffebe9;
+  --danger-text: #cf222e;
+  --ok: #1a7f37;
+  --focus: 0 0 0 3px rgb(31 111 235 / 35%);
+  --radius: 8px;
   --control-h: 32px;
   --inject-reserve: 30px;
 }
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg: #0b1120;
-    --surface: #111827;
-    --surface-2: #1f2937;
-    --text: #e5e7eb;
-    --muted: #9ca3af;
-    --border: #1f2937;
-    --border-strong: #374151;
-    --accent: #e5e7eb;
-    --accent-text: #0b1120;
-    --danger-bg: #3f1d1d;
-    --danger-text: #fca5a5;
+    --bg: #0d1117;
+    --surface: #161b22;
+    --surface-2: #1c2128;
+    --text: #e6edf3;
+    --muted: #9198a1;
+    --border: #30363d;
+    --border-strong: #484f58;
+    --accent: #388bfd;
+    --accent-text: #ffffff;
+    --danger-bg: #3c1618;
+    --danger-text: #ffa198;
+    --ok: #3fb950;
   }
 }
 
@@ -38,32 +41,49 @@ body { margin: 0; width: auto; font: 13px/1.4 system-ui, -apple-system, 'Segoe U
 h1, h2, h3, p { margin: 0; }
 :focus-visible { outline: none; box-shadow: var(--focus); }
 
-.pws-popup { display: grid; gap: 10px; padding: 12px; }
+.pws-popup { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; padding: 12px; }
 
 .pws-header {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   align-items: center;
   gap: 8px;
-  padding-bottom: 8px;
-  border-bottom: 1px solid var(--border);
 }
 .pws-header h1 { font-size: 15px; }
 .pws-header__actions { display: flex; flex-wrap: wrap; justify-content: flex-end; align-items: center; gap: 4px; min-width: 0; }
 .pws-header__email { flex: 1 1 100%; text-align: end; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .pws-profiles { display: grid; gap: 8px; }
-/* [ server select, full width | + ] */
-.pws-profile-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; align-items: center; }
 
-/* Chosen server: [▸ Name], description, then the action buttons on their own line. */
-.pws-server { display: grid; gap: 4px; }
-.pws-server__head { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 2px; align-items: center; }
-.pws-server__name { font-size: 18px; font-weight: 600; line-height: 1.25; overflow-wrap: anywhere; }
-.pws-server__toggle svg { transition: transform .15s; }
-.pws-server__toggle[aria-expanded='true'] svg { transform: rotate(90deg); }
-.pws-server__desc { color: var(--muted); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
-.pws-server__actions { display: flex; flex-wrap: wrap; gap: 4px; padding-top: 2px; }
+/* Chosen server: a card. [avatar | name / ● account | ↗ ⋯], then the switcher row, then details. */
+.pws-srv { background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--radius); overflow: hidden; }
+.pws-srv__top { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 10px; align-items: center; padding: 10px; }
+.pws-srv__avatar {
+  display: grid; place-items: center; width: 32px; height: 32px; border-radius: 8px;
+  font-weight: 700; color: #fff; background: linear-gradient(135deg, #2563eb, #7c3aed);
+}
+.pws-srv__name { font-size: 14px; font-weight: 600; line-height: 1.25; overflow-wrap: anywhere; }
+.pws-srv__sub { display: flex; align-items: center; gap: 6px; min-width: 0; font-size: 11px; color: var(--muted); }
+.pws-srv__sub > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pws-srv__dot { flex: none; width: 7px; height: 7px; border-radius: 50%; background: var(--ok); }
+.pws-srv__dot--off { background: var(--muted); }
+.pws-srv__desc { grid-column: 2 / -1; color: var(--muted); font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.pws-srv__actions { display: flex; gap: 2px; }
+.pws-srv__actions .pws-btn--icon { border-color: transparent; background: transparent; }
+.pws-srv__actions .pws-btn--icon[aria-expanded='true'] { color: var(--text); background: var(--surface-2); }
+.pws-srv__switch {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 6px; align-items: center;
+  padding: 4px 6px 4px 10px; font-size: 12px; color: var(--muted);
+  background: var(--surface-2); border-top: 1px solid var(--border);
+}
+.pws-srv__switch > select {
+  min-width: 0; height: 26px; padding: 0 4px; font: inherit; font-size: 12px; color: var(--text);
+  background: transparent; border: 1px solid transparent; border-radius: 4px;
+}
+.pws-srv__switch > select:hover { border-color: var(--border-strong); }
+.pws-srv__switch .pws-btn--icon { width: 26px; min-height: 26px; border-color: transparent; background: transparent; }
+.pws-srv > .pws-details { margin: 0; border: 0; border-top: 1px solid var(--border); border-radius: 0; }
+.pws-detail--danger { padding-top: 4px; border-top: 1px solid var(--border); }
 
 .pws-details {
   display: grid;
@@ -83,7 +103,7 @@ h1, h2, h3, p { margin: 0; }
 .pws-form, .pws-controls, .pws-vault { display: grid; gap: 8px; }
 
 .pws-field { display: grid; gap: 3px; font-size: 12px; color: var(--muted); }
-.pws-field > input, .pws-field > select, .pws-field > textarea, .pws-input, .pws-profile-row > select, .pws-control {
+.pws-field > input, .pws-field > select, .pws-field > textarea, .pws-input, .pws-control {
   min-width: 0;
   min-height: var(--control-h);
   font: inherit;
@@ -93,9 +113,9 @@ h1, h2, h3, p { margin: 0; }
   border: 1px solid var(--border-strong);
   border-radius: 4px;
 }
-.pws-field > input, .pws-field > select, .pws-field > textarea, .pws-input, .pws-profile-row > select { width: 100%; padding: 5px 8px; }
+.pws-field > input, .pws-field > select, .pws-field > textarea, .pws-input { width: 100%; padding: 5px 8px; }
 .pws-field > textarea, textarea.pws-input { resize: vertical; }
-.pws-field > input:focus, .pws-field > select:focus, .pws-field > textarea:focus, .pws-input:focus, .pws-profile-row > select:focus, .pws-control:focus-within {
+.pws-field > input:focus, .pws-field > select:focus, .pws-field > textarea:focus, .pws-input:focus:focus, .pws-control:focus-within {
   outline: none;
   border-color: #3b82f6;
   box-shadow: var(--focus);
@@ -232,3 +252,24 @@ code.pws-copy__value { font-size: 12px; }
   background: var(--surface-2);
   border-radius: 4px;
 }
+
+/* Search + Add; project + sort + edit groups. */
+.pws-bar { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; align-items: center; }
+.pws-bar > select, .pws-bar > input { width: 100%; min-width: 0; height: var(--control-h); padding: 0 8px; font: inherit; color: var(--text);
+  background: var(--surface); border: 1px solid var(--border-strong); border-radius: 6px; }
+.pws-bar > input:focus, .pws-bar > select:focus { outline: none; border-color: var(--accent); box-shadow: var(--focus); }
+.pws-bar > .pws-btn { min-height: var(--control-h); }
+.pws-btn--primary { display: inline-flex; gap: 4px; align-items: center; }
+
+/* Entry card head: [avatar | title / domain] */
+.pws-item__head { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0 8px; align-items: center; }
+.pws-item__head > .pws-fav { grid-row: span 2; align-self: start; }
+.pws-item__head > :not(.pws-fav) { grid-column: 2; }
+.pws-item { padding: 7px 8px; }
+
+/* "Save new login?" prompt */
+.pws-banner { padding: 8px 10px; font-size: 12px; background: color-mix(in srgb, var(--accent) 12%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--accent) 35%, var(--border)); border-radius: var(--radius); }
+.pws-btn--danger { display: inline-flex; gap: 6px; justify-self: start; color: var(--danger-text); border-color: color-mix(in srgb, var(--danger-text) 40%, var(--border)); }
+.pws-btn--danger:hover:not(:disabled) { background: var(--danger-bg); }
+.pws-vault, .pws-controls { grid-template-columns: minmax(0, 1fr); }

@@ -5,7 +5,7 @@ export interface PersonalFolder {
 }
 
 export interface PersonalLayout {
-  sort: 'title-asc' | 'title-desc';
+  sort: 'title-asc' | 'title-desc' | 'manual';
   folders: PersonalFolder[];
 }
 

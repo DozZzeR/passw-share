@@ -130,6 +130,7 @@ export const auditEvents: AuditEvent[] = [
 export function sessionRoutes(user: PublicUser): Record<string, Route> {
   return {
     'GET /me': reply(user),
+    'GET /me/personal-layout': reply({ version: 0, sort: 'title-asc', folders: [] }),
     'GET /workspaces': reply(workspaces),
     'GET /groups': reply(groups),
     'GET /admin/agents': reply([]),

@@ -154,7 +154,6 @@ describe('Vault & explicit reveal', () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     document.cookie = 'pws_clipboard_autoclear=; Path=/; Max-Age=0';
     const { user } = await renderVault();
-    await user.click(screen.getByText('Clipboard settings'));
     const setting = screen.getByRole('checkbox', { name: /Clear copied passwords/ });
     expect(setting).not.toBeChecked();
     if (enable) await user.click(setting);

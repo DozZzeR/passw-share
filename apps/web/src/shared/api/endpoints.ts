@@ -1,3 +1,4 @@
+import type { SavedLayout } from '../../../../shared/layout.js';
 import type {
   AccessGrant, AuditEvent, Category, ConnectCode, CopySecretInput, CreateSecretInput, GrantRequest, Group, Id, Invitation,
   IssuedAgentKey, ManagedProject, MoveSecretInput, Project, ProjectMember, ProjectRole, PublicAgent, PublicAgentKey, PublicUser,
@@ -101,4 +102,10 @@ export const grantApi = {
     apiRequest<AccessGrant[]>('/grants', { query: filter, signal }),
   create: (input: GrantRequest) => apiRequest<AccessGrant>('/grants', { method: 'POST', body: input }),
   revoke: (id: Id) => apiRequest<{ revoked: boolean }>(`/grants/${seg(id)}`, { method: 'DELETE' }),
+};
+
+/** The signed-in user's own groups for their personal project; `version` guards concurrent edits (409). */
+export const layoutApi = {
+  get: () => apiRequest<SavedLayout>('/me/personal-layout'),
+  save: (layout: SavedLayout) => apiRequest<SavedLayout>('/me/personal-layout', { method: 'PUT', body: layout }),
 };

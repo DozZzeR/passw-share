@@ -6,6 +6,7 @@ import { validateApiBaseUrl } from '../shared/url.js';
 import { formatPopupError, PopupError } from './messenger.js';
 import type { PopupTransport } from './messenger.js';
 import { Icon } from './Icon.js';
+import { SharedIcon } from '../../../shared/icons.jsx';
 
 type Field = 'label' | 'description' | 'apiBaseUrl';
 
@@ -17,14 +18,16 @@ interface ServerPanelProps {
   webAppUrl: string | null;
   onSaved: () => void;
   onRemove: () => void;
+  /** The server switcher, shown as the card's bottom row. */
+  children?: ReactNode;
 }
 
 /**
- * The chosen server: its name, description, action buttons and a details expander. Name,
+ * The chosen server as a card: avatar, name, account, web-app link and a details expander (⋯). Name,
  * description and API URL are set once when the server is added; they are edited here, one field
  * at a time, with the pencil in front of the field.
  */
-export function ServerPanel({ transport, profile, webAppUrl, onSaved, onRemove }: ServerPanelProps) {
+export function ServerPanel({ transport, profile, webAppUrl, onSaved, onRemove, children }: ServerPanelProps) {
   const detailsId = useId();
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<Field | null>(null);
@@ -104,47 +107,40 @@ export function ServerPanel({ transport, profile, webAppUrl, onSaved, onRemove }
     </div>
   );
 
+  const signedIn = profile.user?.email;
   return (
-    <section className="pws-server" aria-label="Server">
-      <div className="pws-server__head">
-        <button
-          type="button"
-          className="pws-btn pws-btn--icon pws-btn--ghost pws-server__toggle"
-          aria-expanded={open}
-          aria-controls={detailsId}
-          aria-label="Server details"
-          title={open ? 'Hide details' : 'Show details'}
-          onClick={() => { setOpen((v) => !v); cancelEdit(); }}
-        >
-          <Icon name="chevron" />
-        </button>
-        <h2 className="pws-server__name">{profile.label}</h2>
-      </div>
-      {profile.description ? <p className="pws-server__desc">{profile.description}</p> : null}
-
-      <div className="pws-server__actions">
-        {webAppUrl ? (
-          <a
+    <section className="pws-srv" aria-label="Server">
+      <div className="pws-srv__top">
+        <span className="pws-srv__avatar" aria-hidden="true">{(profile.label.trim()[0] ?? '?').toUpperCase()}</span>
+        <div>
+          <h2 className="pws-srv__name">{profile.label}</h2>
+          <div className="pws-srv__sub">
+            <span className={'pws-srv__dot' + (signedIn ? '' : ' pws-srv__dot--off')} aria-hidden="true" />
+            <span>{signedIn ?? 'Signed out'}</span>
+          </div>
+        </div>
+        <div className="pws-srv__actions">
+          {webAppUrl ? (
+            <a className="pws-btn pws-btn--icon" href={webAppUrl} target="_blank" rel="noopener noreferrer"
+              aria-label="Open web app" title={webAppUrl}>
+              <Icon name="external" />
+            </a>
+          ) : null}
+          <button
+            type="button"
             className="pws-btn pws-btn--icon"
-            href={webAppUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            aria-label="Open web app"
-            title={webAppUrl}
+            aria-expanded={open}
+            aria-controls={detailsId}
+            aria-label="Server details"
+            title={open ? 'Hide details' : 'Server details'}
+            onClick={() => { setOpen((v) => !v); cancelEdit(); }}
           >
-            <Icon name="external" />
-          </a>
-        ) : null}
-        <button
-          type="button"
-          className="pws-btn pws-btn--icon"
-          aria-label="Remove server"
-          title={`Remove ${profile.label}`}
-          onClick={onRemove}
-        >
-          <Icon name="trash" />
-        </button>
+            <SharedIcon name="more" />
+          </button>
+        </div>
+        {profile.description ? <p className="pws-srv__desc">{profile.description}</p> : null}
       </div>
+      {children}
 
       {open ? (
         <div id={detailsId} className="pws-details">
@@ -187,11 +183,10 @@ export function ServerPanel({ transport, profile, webAppUrl, onSaved, onRemove }
               {webAppUrl ? <code>{webAppUrl}</code> : <span className="pws-meta">Unknown</span>}
             </div>
           </div>
-          <div className="pws-detail">
-            <span className="pws-detail__title">Account</span>
-            <div className="pws-detail__value pws-detail__value--plain">
-              {profile.user ? profile.user.email : <span className="pws-meta">Signed out</span>}
-            </div>
+          <div className="pws-detail pws-detail--danger">
+            <button type="button" className="pws-btn pws-btn--danger" aria-label="Remove server" onClick={onRemove}>
+              <Icon name="trash" /> Remove {profile.label}
+            </button>
           </div>
         </div>
       ) : null}
