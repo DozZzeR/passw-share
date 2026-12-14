@@ -6,6 +6,7 @@ import { formatPopupError, PopupError } from './messenger.js';
 import type { ActiveTabInfo, PopupTransport } from './messenger.js';
 import { QuickSaveForm } from './QuickSaveForm.js';
 import { EditSecretForm } from './EditSecretForm.js';
+import { Icon } from './Icon.js';
 import { groupEntries, PersonalFolders } from './PersonalFolders.js';
 import { usePersonalLayout } from './usePersonalLayout.js';
 import { manualDraftKey } from '../shared/manual-draft.js';
@@ -33,7 +34,7 @@ export function VaultPopup({ transport, profileId, server, userId, activeTab, on
   const [secrets, setSecrets] = useState<SecretSummary[]>([]);
   const [revealed, setRevealed] = useState<{ secret: SecretSummary; payload: SecretPayload; editing: boolean } | null>(null);
   const [listRevision, setListRevision] = useState(0);
-  const [copiedId, setCopiedId] = useState<Id | null>(null);
+  const [copied, setCopied] = useState<{ id: Id; field: 'username' | 'password' } | null>(null);
   const [showQuickSave, setShowQuickSave] = useState(false);
   const [pendingSave, setPendingSave] = useState<PendingSaveSummary | null>(null);
   const [quickSaveDraft, setQuickSaveDraft] = useState<PendingSaveSummary | null>(null);
@@ -216,9 +217,19 @@ export function VaultPopup({ transport, profileId, server, userId, activeTab, on
   const handleCopy = async (secretId: Id, password: string) => {
     try {
       await navigator.clipboard.writeText(password);
-      setCopiedId(secretId);
+      setCopied({ id: secretId, field: 'password' });
       // Delegate the 45 s clear to background so it survives closing the popup.
       await transport.send({ type: 'SCHEDULE_CLIPBOARD_CLEAR', expectedValue: password, delayMs: CLIPBOARD_CLEAR_MS });
+    } catch (caught) {
+      handleError(caught);
+    }
+  };
+
+  /** The username is not secret: copied as is, with no scheduled clear. */
+  const handleCopyUsername = async (secretId: Id, username: string) => {
+    try {
+      await navigator.clipboard.writeText(username);
+      setCopied({ id: secretId, field: 'username' });
     } catch (caught) {
       handleError(caught);
     }
@@ -357,9 +368,36 @@ export function VaultPopup({ transport, profileId, server, userId, activeTab, on
                 <div className="pws-item__head">
                   <strong>{secret.title}</strong>
                   {secret.domain ? <span className="pws-meta"> · {secret.domain}</span> : null}
-                  {secret.username ? <div className="pws-meta">{secret.username}</div> : null}
                   {secret.knownBy?.length ? <div className="pws-meta">Has access ({secret.knownBy.length}): {secret.knownBy.map((u) => u.name).join(', ')}</div> : null}
                 </div>
+                <div className="pws-item__actions">
+                  {isRevealed && !revealed.editing ? (
+                    <button type="button" className="pws-btn pws-btn--icon" aria-label="Edit" title="Edit" onClick={() => {
+                      setRevealed({ ...revealed, editing: true });
+                      scheduleHide();
+                    }}>
+                      <Icon name="pencil" />
+                    </button>
+                  ) : null}
+                  {isRevealed ? (
+                    <button type="button" className="pws-btn pws-btn--icon" aria-label="Hide" title="Hide" onClick={hideReveal}>
+                      <Icon name="eyeOff" />
+                    </button>
+                  ) : (
+                    <button type="button" className="pws-btn pws-btn--icon" aria-label="Reveal" title="Reveal"
+                      onClick={() => void handleReveal(secret)}>
+                      <Icon name="eye" />
+                    </button>
+                  )}
+                </div>
+                {secret.username ? (
+                  <button type="button" className="pws-copy" aria-label="Copy username" title="Copy username"
+                    onClick={() => void handleCopyUsername(secret.id, secret.username!)}>
+                    <Icon name="copy" />
+                    <span className="pws-copy__value">{secret.username}</span>
+                    {copied?.id === secret.id && copied.field === 'username' ? <span className="pws-copy__note" role="status">Copied</span> : null}
+                  </button>
+                ) : null}
                 {layout && layout.folders.length > 0 && <label className="pws-field">Folder
                   <select disabled={!preferences.ready} value={group.id} onChange={(e) => {
                     const target = e.target.value;
@@ -386,27 +424,17 @@ export function VaultPopup({ transport, profileId, server, userId, activeTab, on
                     }}
                   />
                 ) : isRevealed ? (
-                  <div className="pws-revealed">
-                    <code data-testid="ext-revealed-password">{revealed.payload.password}</code>
-                    <button
-                      type="button"
-                      className="pws-btn"
-                      onClick={() => void handleCopy(secret.id, revealed.payload.password)}
-                    >
-                      {copiedId === secret.id ? 'Copied · clear requested' : 'Copy'}
+                  <>
+                    <button type="button" className="pws-copy" aria-label="Copy password" title="Copy password"
+                      onClick={() => void handleCopy(secret.id, revealed.payload.password)}>
+                      <Icon name="copy" />
+                      <code className="pws-copy__value" data-testid="ext-revealed-password">{revealed.payload.password}</code>
+                      {copied?.id === secret.id && copied.field === 'password'
+                        ? <span className="pws-copy__note" role="status">Copied · clear requested</span> : null}
                     </button>
-                    <button type="button" className="pws-btn" onClick={() => {
-                      setRevealed({ ...revealed, editing: true });
-                      scheduleHide();
-                    }}>Edit</button>
-                    <button type="button" className="pws-btn" onClick={hideReveal}>Hide</button>
-                    {revealed.payload.notes ? <div className="pws-meta" style={{ whiteSpace: 'pre-wrap' }}>{revealed.payload.notes}</div> : null}
-                  </div>
-                ) : (
-                  <button type="button" className="pws-btn" onClick={() => void handleReveal(secret)}>
-                    Reveal
-                  </button>
-                )}
+                    {revealed.payload.notes ? <div className="pws-item__notes pws-meta">{revealed.payload.notes}</div> : null}
+                  </>
+                ) : null}
               </li>
             );
           })}
