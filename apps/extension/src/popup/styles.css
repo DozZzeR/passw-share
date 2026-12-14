@@ -74,7 +74,7 @@ h1, h2, h3, p { margin: 0; }
 .pws-srv__switch {
   display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 6px; align-items: center;
   padding: 4px 6px 4px 10px; font-size: 12px; color: var(--muted);
-  background: var(--surface-2); border-top: 1px solid var(--border);
+  background: var(--surface-2); border-bottom: 1px solid var(--border);
 }
 .pws-srv__switch > select {
   min-width: 0; height: 26px; padding: 0 4px; font: inherit; font-size: 12px; color: var(--text);
@@ -273,3 +273,36 @@ code.pws-copy__value { font-size: 12px; }
 .pws-btn--danger { display: inline-flex; gap: 6px; justify-self: start; color: var(--danger-text); border-color: color-mix(in srgb, var(--danger-text) 40%, var(--border)); }
 .pws-btn--danger:hover:not(:disabled) { background: var(--danger-bg); }
 .pws-vault, .pws-controls { grid-template-columns: minmax(0, 1fr); }
+
+/* Vault card: [Vault ▾] switcher row, name + short description, full-width "+ Add password". */
+.pws-vault-card { display: grid; background: var(--surface); border: 1px solid var(--border-strong); border-radius: var(--radius); overflow: hidden; }
+.pws-vault-card__switch {
+  display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px; align-items: center;
+  padding: 4px 6px 4px 10px; font-size: 12px; color: var(--muted); background: var(--surface-2); border-bottom: 1px solid var(--border);
+}
+.pws-vault-card__switch > select {
+  min-width: 0; height: 26px; padding: 0 4px; font: inherit; font-size: 12px; color: var(--text);
+  background: transparent; border: 1px solid transparent; border-radius: 4px;
+}
+.pws-vault-card__switch > select:hover { border-color: var(--border-strong); }
+.pws-vault-card__info { display: grid; gap: 2px; padding: 10px 10px 8px; }
+.pws-vault-card__info h2 { font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+.pws-vault-card__info p { font-size: 12px; color: var(--muted); }
+.pws-vault-card__add { display: flex; justify-content: center; gap: 6px; margin: 0 10px 10px; min-height: var(--control-h); }
+
+/* Filter: [search | Fill site / Clear] [sort] [✎] */
+.pws-filter { display: grid; gap: 6px; }
+.pws-filter__row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px; align-items: center; }
+.pws-filter__category { height: var(--control-h); padding: 0 8px; font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--border-strong); border-radius: 6px; }
+.pws-search {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; min-width: 0; height: var(--control-h);
+  background: var(--surface); border: 1px solid var(--border-strong); border-radius: 6px;
+}
+.pws-search:focus-within { border-color: var(--accent); box-shadow: var(--focus); }
+.pws-search > input { min-width: 0; height: 100%; padding: 0 8px; font: inherit; color: var(--text); background: transparent; border: 0; outline: none; }
+.pws-search > input::-webkit-search-cancel-button { display: none; }
+.pws-search__action {
+  height: 22px; margin-right: 4px; padding: 0 8px; font: inherit; font-size: 11px; font-weight: 500; color: var(--muted);
+  background: var(--surface-2); border: 1px solid var(--border); border-radius: 4px; cursor: pointer; white-space: nowrap;
+}
+.pws-search__action:hover { color: var(--text); border-color: var(--border-strong); }
