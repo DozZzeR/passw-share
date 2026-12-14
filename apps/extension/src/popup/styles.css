@@ -188,6 +188,12 @@ h1, h2, h3, p { margin: 0; }
 .pws-item__actions { display: flex; gap: 4px; }
 .pws-item > :not(.pws-item__head):not(.pws-item__actions) { grid-column: 1 / -1; }
 .pws-item__notes { white-space: pre-wrap; }
+/* Details view: only filled fields, a small label over each value. */
+.pws-details { display: grid; gap: 6px; margin: 0; }
+.pws-details > div { display: grid; gap: 2px; }
+.pws-details dt { font-size: 11px; color: var(--muted); }
+.pws-details dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+.pws-field__hint { margin: -4px 0 0; font-size: 11px; color: var(--muted); }
 
 /* A whole value row is the copy button; the icon only shows that it copies. */
 .pws-copy {

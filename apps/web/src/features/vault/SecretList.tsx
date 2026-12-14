@@ -3,6 +3,7 @@ import type { SecretSummary } from '../../shared/model/types';
 import { Badge } from '../../shared/ui/Badge';
 import { Button } from '../../shared/ui/Button';
 import { ErrorBanner } from '../../shared/ui/ErrorBanner';
+import { openableUrl } from '../../shared/model/login-url';
 import { useClipboard } from './useClipboard';
 import type { RevealModel } from './useReveal';
 
@@ -53,6 +54,8 @@ function SecretRow({ secret, reveal, copy, onEdit, onMove, onCopy, onDelete }: S
   const [copyState, setCopyState] = useState<'idle' | 'copied' | 'failed'>('idle');
   const shown = reveal.revealed?.secretId === secret.id ? reveal.revealed.payload : null;
   const failure = reveal.failure?.secretId === secret.id ? reveal.failure.error : null;
+  // The login page comes with the reveal: summaries never carry the URL.
+  const loginPage = openableUrl(shown?.url);
 
   const copyPassword = (password: string) => {
     copy(password).then(() => setCopyState('copied'), () => setCopyState('failed'));
@@ -64,10 +67,11 @@ function SecretRow({ secret, reveal, copy, onEdit, onMove, onCopy, onDelete }: S
         <strong>{secret.title}</strong>
         <Badge>v{secret.version}</Badge>
       </div>
-      {secret.domain || secret.username ? (
+      {/* The username stays hidden until the entry is revealed, like the password. */}
+      {secret.domain || (shown && secret.username) ? (
         <div className="pws-secret__details">
           {secret.domain ? <span className="pws-secret__domain">{secret.domain}</span> : null}
-          {secret.username ? <span className="pws-secret__username">{secret.username}</span> : null}
+          {shown && secret.username ? <span className="pws-secret__username">{secret.username}</span> : null}
         </div>
       ) : null}
       {secret.knownBy?.length ? (
@@ -76,6 +80,9 @@ function SecretRow({ secret, reveal, copy, onEdit, onMove, onCopy, onDelete }: S
         </div>
       ) : null}
       <div className="pws-secret__actions">
+        {loginPage ? (
+          <a className="pws-btn pws-btn--secondary" href={loginPage} target="_blank" rel="noopener noreferrer" title={loginPage}>Open login page</a>
+        ) : null}
         {shown ? null : (
           <Button disabled={reveal.pendingId === secret.id} onClick={() => void reveal.reveal(secret.id)}>
             Reveal

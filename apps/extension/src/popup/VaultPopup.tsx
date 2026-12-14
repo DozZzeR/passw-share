@@ -10,9 +10,12 @@ import { Icon } from './Icon.js';
 import { groupEntries, PersonalFolders } from './PersonalFolders.js';
 import { usePersonalLayout } from './usePersonalLayout.js';
 import { manualDraftKey } from '../shared/manual-draft.js';
+import { openableUrl } from '../shared/url.js';
 import type { ManualDraft } from '../shared/manual-draft.js';
 
 export const SHARED_PROJECT_ID = '__shared__';
+
+type CardView = 'secret' | 'details' | 'edit';
 
 interface VaultPopupProps {
   server: string;
@@ -32,9 +35,10 @@ export function VaultPopup({ transport, profileId, server, userId, activeTab, on
   const [categoryId, setCategoryId] = useState<Id>('');
   const [query, setQuery] = useState(activeTab.hostname ?? '');
   const [secrets, setSecrets] = useState<SecretSummary[]>([]);
-  const [revealed, setRevealed] = useState<{ secret: SecretSummary; payload: SecretPayload; editing: boolean } | null>(null);
+  /** One card at a time is open: `secret` shows login and password, `details` every filled field, `edit` the form. */
+  const [revealed, setRevealed] = useState<{ secret: SecretSummary; payload: SecretPayload; view: CardView } | null>(null);
   const [listRevision, setListRevision] = useState(0);
-  const [copied, setCopied] = useState<{ id: Id; field: 'username' | 'password' } | null>(null);
+  const [copied, setCopied] = useState<{ id: Id; field: 'url' | 'username' | 'password' } | null>(null);
   const [showQuickSave, setShowQuickSave] = useState(false);
   const [pendingSave, setPendingSave] = useState<PendingSaveSummary | null>(null);
   const [quickSaveDraft, setQuickSaveDraft] = useState<PendingSaveSummary | null>(null);
@@ -207,7 +211,7 @@ export function VaultPopup({ transport, profileId, server, userId, activeTab, on
         ...(profileId ? { profileId } : {}),
       });
       if (mine !== revealGen.current) return;
-      setRevealed({ secret, payload, editing: false });
+      setRevealed({ secret, payload, view: 'secret' });
       scheduleHide();
     } catch (caught) {
       if (mine === revealGen.current) handleError(caught);
@@ -225,11 +229,12 @@ export function VaultPopup({ transport, profileId, server, userId, activeTab, on
     }
   };
 
-  /** The username is not secret: copied as is, with no scheduled clear. */
-  const handleCopyUsername = async (secretId: Id, username: string) => {
+  /** The username and login page are not secret: copied as is, with no scheduled clear. */
+  const handleCopyPlain = async (secretId: Id, field: 'url' | 'username', value: string) => {
     try {
-      await navigator.clipboard.writeText(username);
-      setCopied({ id: secretId, field: 'username' });
+      await navigator.clipboard.writeText(value);
+      setCopied({ id: secretId, field });
+      scheduleHide();
     } catch (caught) {
       handleError(caught);
     }
@@ -362,24 +367,60 @@ export function VaultPopup({ transport, profileId, server, userId, activeTab, on
           {layout && <h3>{group.name}</h3>}
           <ul className="pws-list">
           {group.items.map((secret) => {
-            const isRevealed = revealed?.secret.id === secret.id;
+            const open = revealed?.secret.id === secret.id ? revealed : null;
+            // While a card is open its freshest summary is the one saved from the edit form.
+            const shown = open?.secret ?? secret;
+            const loginUrl = open?.payload.url;
+            const loginPage = openableUrl(loginUrl);
+            const copyRow = (field: 'url' | 'username', label: string, value: string) => (
+              <button type="button" className="pws-copy" aria-label={`Copy ${label.toLowerCase()}`} title={`Copy ${label.toLowerCase()}`}
+                onClick={() => void handleCopyPlain(secret.id, field, value)}>
+                <Icon name="copy" />
+                <span className="pws-copy__value">{value}</span>
+                {copied?.id === secret.id && copied.field === field ? <span className="pws-copy__note" role="status">Copied</span> : null}
+              </button>
+            );
+            const passwordRow = open ? (
+              <button type="button" className="pws-copy" aria-label="Copy password" title="Copy password"
+                onClick={() => void handleCopy(secret.id, open.payload.password)}>
+                <Icon name="copy" />
+                <code className="pws-copy__value" data-testid="ext-revealed-password">{open.payload.password}</code>
+                {copied?.id === secret.id && copied.field === 'password'
+                  ? <span className="pws-copy__note" role="status">Copied · clear requested</span> : null}
+              </button>
+            ) : null;
+            const customFields = open ? Object.entries(open.payload.fields ?? {}).filter(([, value]) => value) : [];
             return (
               <li key={secret.id} data-testid={`ext-secret-${secret.id}`} className="pws-item">
                 <div className="pws-item__head">
-                  <strong>{secret.title}</strong>
-                  {secret.domain ? <span className="pws-meta"> · {secret.domain}</span> : null}
-                  {secret.knownBy?.length ? <div className="pws-meta">Has access ({secret.knownBy.length}): {secret.knownBy.map((u) => u.name).join(', ')}</div> : null}
+                  <strong>{shown.title}</strong>
+                  {shown.domain ? <div className="pws-meta">{shown.domain}</div> : null}
+                  {shown.knownBy?.length ? <div className="pws-meta">Has access ({shown.knownBy.length}): {shown.knownBy.map((u) => u.name).join(', ')}</div> : null}
                 </div>
                 <div className="pws-item__actions">
-                  {isRevealed && !revealed.editing ? (
+                  {loginPage ? (
+                    <a className="pws-btn pws-btn--icon" href={loginPage} target="_blank" rel="noopener noreferrer"
+                      aria-label="Open login page" title={loginPage}>
+                      <Icon name="go" />
+                    </a>
+                  ) : null}
+                  {open?.view === 'secret' ? (
+                    <button type="button" className="pws-btn pws-btn--icon" aria-label="Details" title="Details" onClick={() => {
+                      setRevealed({ ...open, view: 'details' });
+                      scheduleHide();
+                    }}>
+                      <Icon name="info" />
+                    </button>
+                  ) : null}
+                  {open?.view === 'details' ? (
                     <button type="button" className="pws-btn pws-btn--icon" aria-label="Edit" title="Edit" onClick={() => {
-                      setRevealed({ ...revealed, editing: true });
+                      setRevealed({ ...open, view: 'edit' });
                       scheduleHide();
                     }}>
                       <Icon name="pencil" />
                     </button>
                   ) : null}
-                  {isRevealed ? (
+                  {open ? (
                     <button type="button" className="pws-btn pws-btn--icon" aria-label="Hide" title="Hide" onClick={hideReveal}>
                       <Icon name="eyeOff" />
                     </button>
@@ -390,14 +431,6 @@ export function VaultPopup({ transport, profileId, server, userId, activeTab, on
                     </button>
                   )}
                 </div>
-                {secret.username ? (
-                  <button type="button" className="pws-copy" aria-label="Copy username" title="Copy username"
-                    onClick={() => void handleCopyUsername(secret.id, secret.username!)}>
-                    <Icon name="copy" />
-                    <span className="pws-copy__value">{secret.username}</span>
-                    {copied?.id === secret.id && copied.field === 'username' ? <span className="pws-copy__note" role="status">Copied</span> : null}
-                  </button>
-                ) : null}
                 {layout && layout.folders.length > 0 && <label className="pws-field">Folder
                   <select disabled={!preferences.ready} value={group.id} onChange={(e) => {
                     const target = e.target.value;
@@ -409,9 +442,24 @@ export function VaultPopup({ transport, profileId, server, userId, activeTab, on
                     {layout.folders.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}
                   </select>
                 </label>}
-                {isRevealed && revealed.editing ? (
-                  <EditSecretForm secret={revealed.secret} payload={revealed.payload}
-                    onActivity={scheduleHide} cancel={hideReveal}
+                {open?.view === 'secret' ? (
+                  <>
+                    {shown.username ? copyRow('username', 'Username', shown.username) : null}
+                    {passwordRow}
+                  </>
+                ) : null}
+                {open?.view === 'details' ? (
+                  <dl className="pws-details" aria-label="Details">
+                    {loginUrl ? <div><dt>Login page</dt><dd>{copyRow('url', 'Login page', loginUrl)}</dd></div> : null}
+                    {shown.username ? <div><dt>Username</dt><dd>{copyRow('username', 'Username', shown.username)}</dd></div> : null}
+                    <div><dt>Password</dt><dd>{passwordRow}</dd></div>
+                    {open.payload.notes ? <div><dt>Notes</dt><dd className="pws-item__notes">{open.payload.notes}</dd></div> : null}
+                    {customFields.map(([name, value]) => <div key={name}><dt>{name}</dt><dd className="pws-item__notes">{value}</dd></div>)}
+                  </dl>
+                ) : null}
+                {open?.view === 'edit' ? (
+                  <EditSecretForm secret={open.secret} payload={open.payload}
+                    onActivity={scheduleHide} cancel={() => setRevealed({ ...open, view: 'details' })}
                     reload={() => setListRevision((revision) => revision + 1)}
                     save={async (input) => {
                       const ticket = revealGen.current;
@@ -420,20 +468,13 @@ export function VaultPopup({ transport, profileId, server, userId, activeTab, on
                       });
                       setSecrets((list) => list.map((item) =>
                         item.id === updated.id && item.version < updated.version ? updated : item));
-                      if (ticket === revealGen.current) hideReveal();
+                      // Back to the details of what was just saved, not to the closed card.
+                      if (ticket === revealGen.current) {
+                        setRevealed({ secret: updated, payload: { ...input.payload, ...(input.url ? { url: input.url } : {}) }, view: 'details' });
+                        scheduleHide();
+                      }
                     }}
                   />
-                ) : isRevealed ? (
-                  <>
-                    <button type="button" className="pws-copy" aria-label="Copy password" title="Copy password"
-                      onClick={() => void handleCopy(secret.id, revealed.payload.password)}>
-                      <Icon name="copy" />
-                      <code className="pws-copy__value" data-testid="ext-revealed-password">{revealed.payload.password}</code>
-                      {copied?.id === secret.id && copied.field === 'password'
-                        ? <span className="pws-copy__note" role="status">Copied · clear requested</span> : null}
-                    </button>
-                    {revealed.payload.notes ? <div className="pws-item__notes pws-meta">{revealed.payload.notes}</div> : null}
-                  </>
                 ) : null}
               </li>
             );

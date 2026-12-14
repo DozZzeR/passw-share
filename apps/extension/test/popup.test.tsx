@@ -57,15 +57,16 @@ describe('Extension Popup UI', () => {
     expect(sent.some((m) => m.type === 'UPDATE_SECRET')).toBe(false);
   });
   it('saves a revealed entry using its original version and retains hidden metadata', async () => {
-    const secret = { id: 'db', projectId: 'p', title: 'DB', version: 3 };
+    const secret = { id: 'db', projectId: 'p', title: 'DB', domain: 'db.example.test', version: 3 };
     const payload = { password: 'old', notes: 'memo', fields: { port: '5432' } };
+    const revealed = { ...payload, url: 'https://db.example.test/admin' };
     const { transport, sent } = makeTransport(async (msg) => {
       switch (msg.type) {
         case 'GET_STATUS': return { apiBaseUrl: 'https://vault.test/api', user: userProfile };
         case 'LIST_PROJECTS': return [{ id: 'p', name: 'Personal', isPersonal: true }];
         case 'LIST_CATEGORIES': return [];
         case 'LIST_SECRETS': return [secret];
-        case 'REVEAL_SECRET': return payload;
+        case 'REVEAL_SECRET': return revealed;
         case 'UPDATE_SECRET': return { ...secret, title: msg.input.title, version: 4 };
         default: return null;
       }
@@ -73,17 +74,28 @@ describe('Extension Popup UI', () => {
     const user = userEvent.setup();
     render(<PopupApp transport={transport} />);
     await user.click(await screen.findByRole('button', { name: 'Reveal' }));
+    await user.click(await screen.findByRole('button', { name: 'Details' }));
     await user.click(await screen.findByRole('button', { name: 'Edit' }));
     const editor = within(screen.getByRole('form', { name: 'Edit secret' }));
+    expect(editor.getByLabelText(/Login page/)).toHaveValue('https://db.example.test/admin');
+    expect(editor.queryByLabelText(/Domain/)).not.toBeInTheDocument();
     await user.type(editor.getByLabelText('Title'), ' backup');
     await user.clear(editor.getByLabelText('Password'));
     await user.type(editor.getByLabelText('Password'), 'changed');
     await user.click(editor.getByRole('button', { name: 'Save changes' }));
     expect(await screen.findByText('DB backup')).toBeInTheDocument();
-    expect(sent.find((msg) => msg.type === 'UPDATE_SECRET')?.input).toMatchObject({
-      expectedVersion: 3, preserveUrl: true, payload: { ...payload, password: 'changed' },
-    });
+    const input = sent.find((msg) => msg.type === 'UPDATE_SECRET')?.input;
+    // The URL is sent as is (the server derives the domain); the payload never carries it.
+    expect(input).toMatchObject({ expectedVersion: 3, url: 'https://db.example.test/admin', payload: { ...payload, password: 'changed' } });
+    expect(input).not.toHaveProperty('preserveUrl');
+    expect(input).not.toHaveProperty('domain');
+    expect(input?.payload).not.toHaveProperty('url');
+    // Saving goes back to the details of the entry, not to the closed card.
     expect(screen.queryByRole('form', { name: 'Edit secret' })).not.toBeInTheDocument();
+    const details = within(screen.getByLabelText('Details'));
+    expect(details.getByTestId('ext-revealed-password')).toHaveTextContent('changed');
+    expect(details.getByText('memo')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Open login page' })).toHaveAttribute('href', 'https://db.example.test/admin');
   });
 
   it('offers to revoke current access when the password changes and sends the list it showed', async () => {
@@ -103,6 +115,7 @@ describe('Extension Popup UI', () => {
     render(<PopupApp transport={transport} />);
     expect(await screen.findByText('Has access (1): Bob')).toBeInTheDocument();
     await user.click(await screen.findByRole('button', { name: 'Reveal' }));
+    await user.click(await screen.findByRole('button', { name: 'Details' }));
     await user.click(await screen.findByRole('button', { name: 'Edit' }));
     const editor = within(screen.getByRole('form', { name: 'Edit secret' }));
     const revoke = editor.getByRole('checkbox', { name: /Revoke access \(1: Bob\)/ });
@@ -224,16 +237,25 @@ describe('Extension Popup UI', () => {
     await user.selectOptions(screen.getByLabelText('Category'), 'c1');
     expect(screen.queryByTestId('ext-secret-s2')).not.toBeInTheDocument();
 
-    // The username row copies without revealing and without a scheduled clear; Edit needs a reveal.
+    // A closed card shows title and domain only: no username, no Details/Edit before a reveal.
+    expect(row).toHaveTextContent('github.com');
+    expect(row).not.toHaveTextContent('dana');
+    expect(within(row).queryByRole('button', { name: 'Copy username' })).not.toBeInTheDocument();
+    expect(within(row).queryByRole('button', { name: 'Details' })).not.toBeInTheDocument();
     expect(within(row).queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument();
-    await user.click(within(row).getByRole('button', { name: 'Copy username' }));
-    await waitFor(() => expect(writeText).toHaveBeenCalledWith('dana'));
-    expect(sent.some((m) => m.type === 'SCHEDULE_CLIPBOARD_CLEAR' || m.type === 'REVEAL_SECRET')).toBe(false);
 
-    // Explicit Reveal + Copy schedules background 45s clear + auto-hides after 30s.
+    // Explicit Reveal shows login and password; the username copies with no scheduled clear.
     await user.click(within(row).getByRole('button', { name: 'Reveal' }));
     expect(within(row).getByRole('button', { name: 'Hide' })).toBeInTheDocument();
-    expect(within(row).getByRole('button', { name: 'Edit' })).toBeInTheDocument();
+    expect(within(row).getByRole('button', { name: 'Details' })).toBeInTheDocument();
+    expect(within(row).queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument();
+    // No login page stored: no button to go to it.
+    expect(within(row).queryByRole('link', { name: 'Open login page' })).not.toBeInTheDocument();
+    await user.click(within(row).getByRole('button', { name: 'Copy username' }));
+    await waitFor(() => expect(writeText).toHaveBeenCalledWith('dana'));
+    expect(sent.some((m) => m.type === 'SCHEDULE_CLIPBOARD_CLEAR')).toBe(false);
+
+    // Copy password schedules background 45s clear + auto-hides after 30s.
     expect(await screen.findByTestId('ext-revealed-password')).toHaveTextContent('ext-secret-password');
     await user.click(within(row).getByRole('button', { name: 'Copy password' }));
     await waitFor(() => expect(writeText).toHaveBeenCalledWith('ext-secret-password'));
@@ -276,12 +298,14 @@ describe('Extension Popup UI', () => {
     const panel = render(<PopupApp transport={transport} />);
     await user.click(await screen.findByRole('button', { name: 'Add' }));
 
-    for (const field of ['Title', 'Domain', 'URL', 'Username', 'Password']) {
+    for (const field of ['Title', 'Login page', 'Username', 'Password']) {
       expect(screen.getByLabelText(field)).toHaveValue('');
     }
+    expect(screen.queryByLabelText('Domain')).not.toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Fill from site' }));
-    expect(screen.getByLabelText('URL')).toHaveValue('https://github.com');
-    expect(screen.getByLabelText('Domain')).toHaveValue('github.com');
+    // The login page keeps the path but drops the query string and fragment.
+    expect(screen.getByLabelText('Login page')).toHaveValue('https://github.com/login');
+    expect(screen.getByText('Autofill on github.com')).toBeInTheDocument();
     expect(screen.getByLabelText('Title')).toHaveValue('github.com');
     expect(screen.getByLabelText('Username')).toHaveValue('');
     expect(screen.getByLabelText('Password')).toHaveValue('');
@@ -295,7 +319,7 @@ describe('Extension Popup UI', () => {
     expect(await screen.findByLabelText('Password')).toHaveValue('new-secret-pw');
     expect(screen.getByLabelText('Username')).toHaveValue('ops');
     expect(screen.getByLabelText('Project')).toHaveValue('p-ro');
-    const urlField = screen.getByLabelText('URL');
+    const urlField = screen.getByLabelText('Login page');
     await user.clear(urlField);
     await user.type(urlField, 'https://bad:cred@github.com');
     await user.click(screen.getByRole('button', { name: 'Save secret' }));

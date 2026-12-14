@@ -9,6 +9,8 @@ import type {
 
 const marker = 'do-not-disclose!-a4';
 const payload: SecretPayload = { password: marker, fields: { token: marker }, notes: marker };
+/** An explicit reveal also returns the login page URL (read-level data, never in summaries). */
+const revealedWithUrl = { ...payload, url: marker };
 const crypto = createVaultCrypto(new KeyRing({ 1: Buffer.alloc(32, 1) }, 1));
 const forbidden = { code: 'FORBIDDEN' };
 const conflict = { code: 'VERSION_CONFLICT' };
@@ -87,7 +89,7 @@ describe('vault access and lifecycle', () => {
     expect(await vault.listSecrets('reader', undefined, undefined, true)).toEqual([]);
     await expect(vault.revealSecret('reader', secret.id, { keyId: 'test-agent-key' })).rejects.toMatchObject(forbidden);
     expect(decryptSecret).not.toHaveBeenCalled();
-    expect(await vault.revealSecret('reader', secret.id)).toEqual(payload);
+    expect(await vault.revealSecret('reader', secret.id)).toEqual(revealedWithUrl);
   });
 
   it('can preserve, replace and explicitly clear an existing URL without revealing it in summaries', async () => {
@@ -107,6 +109,29 @@ describe('vault access and lifecycle', () => {
     await expect(vault.updateSecret('owner', secret.id, {
       preserveUrl: true, url: 'https://conflict.example.test', expectedVersion: version, title: 'Bad', payload,
     })).rejects.toMatchObject({ code: 'INVALID_INPUT' });
+  });
+
+  it('takes the domain from the login page URL and keeps a sent domain only when there is no URL', async () => {
+    const { store, vault, create } = setup();
+    const secret = await create();
+    const domainOf = async () => (await store.read()).secrets.get(secret.id)?.domain;
+    let version = secret.version;
+    for (const [options, expected] of [
+      [{ url: 'https://Lk.Example.test/login?next=1', domain: 'ignored.test' }, 'lk.example.test'],
+      [{ preserveUrl: true, domain: 'ignored.test' }, 'lk.example.test'],
+      [{ domain: 'legacy.example.test' }, 'legacy.example.test'],
+      [{}, undefined],
+    ] as const) {
+      const updated = await vault.updateSecret('owner', secret.id, { ...options, expectedVersion: version, title: 'T', payload });
+      expect(await domainOf()).toBe(expected);
+      expect(updated.domain).toBe(expected);
+      version = updated.version;
+    }
+    const created = await vault.createSecret('owner', {
+      projectId: 'alpha', title: 'Bare', url: 'shop.example.test/signin', payload,
+    });
+    expect(created.domain).toBe('shop.example.test');
+    expect(await vault.revealSecret('owner', created.id)).toEqual({ ...payload, url: 'shop.example.test/signin' });
   });
 
   it('audits user status transitions and writes no audit event when unauthorized', async () => {
@@ -183,7 +208,7 @@ describe('vault access and lifecycle', () => {
     const direct = await shareSecret(shared.id, 'root', 'share');
     expect(evaluateProjectAccess(await store.read(), 'root', 'private')).toBe('none');
     expect(await vault.listSecrets('root', 'private')).toEqual([shared]);
-    expect(await vault.revealSecret('root', shared.id)).toEqual(payload);
+    expect(await vault.revealSecret('root', shared.id)).toEqual(revealedWithUrl);
     await expect(shareSecret(shared.id, 'reader', 'see', 'root')).rejects.toMatchObject(forbidden);
     await expect(vault.revokeAccess('root', direct.id)).rejects.toMatchObject(forbidden);
     await expect(shareSecret(shared.id, 'disabled')).rejects.toMatchObject(forbidden);
@@ -306,13 +331,13 @@ describe('vault access and lifecycle', () => {
       expectedVersion: 1, projectId: 'beta', preserveSecretGrants: true,
     })).rejects.toMatchObject(forbidden);
     expect(store.readAudit()).toEqual(audit);
-    expect(await vault.revealSecret('reader', secret.id)).toEqual(payload);
+    expect(await vault.revealSecret('reader', secret.id)).toEqual(revealedWithUrl);
     const moved = await vault.moveSecret('writer', secret.id, { expectedVersion: 1, projectId: 'beta' });
     expect(moved).toMatchObject({ projectId: 'beta', categoryId: undefined, version: 2 });
     await expect(vault.revealSecret('reader', secret.id)).rejects.toMatchObject(forbidden);
     expect((await store.read()).grants.get(direct.id)?.revokedAt).toEqual(expect.any(String));
     expect(store.readAudit().filter(({ action }) => action === 'grant.revoked')).toHaveLength(2);
-    expect(await vault.revealSecret('writer', secret.id)).toEqual(payload);
+    expect(await vault.revealSecret('writer', secret.id)).toEqual(revealedWithUrl);
   });
 
   it('blocks moving secrets out of a personal vault or without source container write', async () => {
@@ -344,12 +369,12 @@ describe('vault access and lifecycle', () => {
     const copied = await vault.copySecret('writer', secret.id, { projectId: 'beta' });
     expect(copied.id).not.toBe(secret.id);
     expect(copied).toMatchObject({ projectId: 'beta', title: secret.title, version: 1 });
-    expect(await vault.revealSecret('writer', copied.id)).toEqual(payload);
+    expect(await vault.revealSecret('writer', copied.id)).toEqual(revealedWithUrl);
     // Updating the original secret does NOT propagate to the independent copy.
     await vault.updateSecret('owner', secret.id, {
       expectedVersion: 1, title: secret.title, payload: { password: 'rotated-owner-password' },
     });
-    expect(await vault.revealSecret('writer', copied.id)).toEqual(payload);
+    expect(await vault.revealSecret('writer', copied.id)).toEqual(revealedWithUrl);
     expect(store.readAudit().some((e) => e.action === 'secret.revealed' && e.targetId === secret.id && e.actorId === 'writer')).toBe(true);
     expect(store.readAudit().some((e) => e.action === 'secret.created' && e.targetId === copied.id && e.actorId === 'writer')).toBe(true);
   });
@@ -412,7 +437,7 @@ describe('vault access and lifecycle', () => {
     await expect(vault.updateSecret('owner', secret.id, {
       expectedVersion: 1, title: secret.title, revokeShares: true, sharesSeen: ['reader'], payload: { password: 'rotated' },
     })).rejects.toMatchObject({ code: 'VERSION_CONFLICT' });
-    expect(await vault.revealSecret('reader', secret.id)).toEqual(payload);
+    expect(await vault.revealSecret('reader', secret.id)).toEqual(revealedWithUrl);
     // With the current list the same request goes through.
     await vault.updateSecret('owner', secret.id, {
       expectedVersion: 1, title: secret.title, revokeShares: true, sharesSeen: ['writer', 'reader'], payload: { password: 'rotated' },
@@ -505,7 +530,7 @@ describe('safe projection and audit', () => {
     secret.title = 'tampered';
     const revealed = await vault.revealSecret('reader', summary.id);
     revealed.password = 'tampered';
-    expect(await vault.revealSecret('reader', summary.id)).toEqual(payload);
+    expect(await vault.revealSecret('reader', summary.id)).toEqual(revealedWithUrl);
     expect(await vault.listSecrets('reader')).toStrictEqual([summary]);
     const journal = store.readAudit() as AuditEvent[];
     const first = journal[0];
@@ -542,6 +567,6 @@ describe('safe projection and audit', () => {
     expect(state.secrets.get(secret.id)).toMatchObject({ projectId: 'alpha', version: 1 });
     expect(state.grants.get(share.id)?.revokedAt).toBeNull();
     store.fail = false;
-    expect(await vault.revealSecret('reader', secret.id)).toEqual(payload);
+    expect(await vault.revealSecret('reader', secret.id)).toEqual(revealedWithUrl);
   });
 });

@@ -64,6 +64,14 @@ export interface SecretPayload {
   fields?: Record<string, string>;
 }
 
+/**
+ * What an explicit reveal returns: the decrypted payload plus the login page URL. The URL is
+ * read-level data (its path may say more than the domain), so summaries never carry it.
+ */
+export interface RevealedSecret extends SecretPayload {
+  url?: string;
+}
+
 export interface EncryptedEnvelope {
   ciphertext: Buffer;
   iv: Buffer;

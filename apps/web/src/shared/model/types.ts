@@ -109,6 +109,8 @@ export interface SecretPayload {
   password: string;
   notes?: string;
   fields?: Record<string, string>;
+  /** Login page, returned by an explicit reveal only (never in summaries); `domain` is its hostname. */
+  url?: string;
 }
 
 export interface SecretMetadataInput {

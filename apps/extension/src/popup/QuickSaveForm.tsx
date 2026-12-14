@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import type { CreateSecretInput, Id, PendingSaveSummary, Project, SecretSummary } from '../shared/types.js';
-import { extractSafeTabOrigin, validateSecretUrl } from '../shared/url.js';
+import { extractLoginPageUrl, loginDomainOf, validateSecretUrl } from '../shared/url.js';
 import type { ManualDraft } from '../shared/manual-draft.js';
 import { formatPopupError, PopupError } from './messenger.js';
 import type { ActiveTabInfo, PopupTransport } from './messenger.js';
@@ -45,7 +45,9 @@ export function QuickSaveForm({
     mounted.current = true;
     return () => { mounted.current = false; };
   }, []);
-  const { projectId, title, domain, url, username, password, notes = '' } = fields;
+  const { projectId, title, url, username, password, notes = '' } = fields;
+  // Not a field of its own: autofill matches the hostname of the login page.
+  const domain = loginDomainOf(url);
   const selectedProject = projects.find((p) => p.id === projectId);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -59,10 +61,10 @@ export function QuickSaveForm({
     try {
       const tab = await transport.getActiveTab();
       if (!mounted.current) return;
-      const origin = extractSafeTabOrigin(tab.url);
-      if (!origin) throw new Error('Site details are unavailable for this tab.');
-      const host = new URL(origin).hostname;
-      update({ domain: host, url: origin, title: tab.title?.trim() || host });
+      const loginPage = extractLoginPageUrl(tab.url);
+      if (!loginPage) throw new Error('Site details are unavailable for this tab.');
+      const host = new URL(loginPage).hostname;
+      update({ domain: host, url: loginPage, title: tab.title?.trim() || host });
       setError(null);
     } catch (caught) {
       setError(formatPopupError(caught));
@@ -92,7 +94,7 @@ export function QuickSaveForm({
         projectId,
         title: title.trim(),
         ...(normalizedUrl ? { url: normalizedUrl } : {}),
-        ...(domain.trim() ? { domain: domain.trim().toLowerCase() } : {}),
+        ...(domain ? { domain } : {}),
         ...(username.trim() ? { username: username.trim() } : {}),
         payload: { password, ...(notes.trim() ? { notes } : {}) },
       };
@@ -158,13 +160,11 @@ export function QuickSaveForm({
         <legend>Website (optional)</legend>
         {!initialDraft && <button type="button" className="pws-btn" onClick={() => void fillFromSite()}>Fill from site</button>}
         <label className="pws-field">
-          <span>Domain</span>
-          <input value={domain} onChange={(e) => update({ domain: e.target.value })} />
+          <span>Login page</span>
+          <input type="url" placeholder="https://example.com/login" value={url}
+            onChange={(e) => update({ url: e.target.value, domain: loginDomainOf(e.target.value) ?? '' })} />
         </label>
-        <label className="pws-field">
-          <span>URL</span>
-          <input type="url" placeholder="https://example.com" value={url} onChange={(e) => update({ url: e.target.value })} />
-        </label>
+        <p className="pws-field__hint">{domain ? `Autofill on ${domain}` : 'No login page: no autofill on sites'}</p>
       </fieldset>
       <div className="pws-row">
         <button type="submit" disabled={pending || !projectId} className="pws-btn pws-btn--primary">Save secret</button>

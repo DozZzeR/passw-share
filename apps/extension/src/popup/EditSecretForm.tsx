@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
 import type { SecretPayload, SecretSummary, UpdateSecretInput } from '../shared/types.js';
-import { validateSecretUrl } from '../shared/url.js';
+import { loginDomainOf, validateSecretUrl } from '../shared/url.js';
 import { formatPopupError, PopupError } from './messenger.js';
 
 interface Props {
@@ -18,6 +18,9 @@ export function EditSecretForm({ secret, payload, save, cancel, onActivity, relo
   const [error, setError] = useState('');
   const [conflict, setConflict] = useState(false);
   const knownBy = secret.knownBy ?? [];
+  // Older entries may have a domain but no URL: offer it as the login page so saving keeps it.
+  const [url, setUrl] = useState(payload.url ?? (secret.domain ? `https://${secret.domain}` : ''));
+  const domain = loginDomainOf(url);
   // Same rule as the web form: changing the password proposes revoking current shares until the user decides.
   const [revokeShares, setRevokeShares] = useState(false);
   const [revokeTouched, setRevokeTouched] = useState(false);
@@ -32,7 +35,7 @@ export function EditSecretForm({ secret, payload, save, cancel, onActivity, relo
     setPending(true);
     setError('');
     try {
-      const url = value('url').trim();
+      const loginUrl = url.trim();
       const notes = value('notes');
       const nextPayload: SecretPayload = {
         ...(payload.fields ? { fields: payload.fields } : {}),
@@ -41,7 +44,8 @@ export function EditSecretForm({ secret, payload, save, cancel, onActivity, relo
       };
       await save({
         expectedVersion: secret.version, title: value('title').trim(), username: value('username').trim(),
-        domain: value('domain').trim(), ...(url ? { url: validateSecretUrl(url) } : { preserveUrl: true }),
+        // The server takes the domain from the URL; an empty URL clears both.
+        ...(loginUrl ? { url: validateSecretUrl(loginUrl) } : {}),
         payload: nextPayload,
         ...(knownBy.length > 0 && revokeShares ? { revokeShares: true } : {}),
         sharesSeen: knownBy.map((u) => u.id),
@@ -57,6 +61,10 @@ export function EditSecretForm({ secret, payload, save, cancel, onActivity, relo
   };
   return <form className="pws-form" aria-label="Edit secret" onInput={onActivity} onSubmit={(e) => void submit(e)}>
     <label className="pws-field">Title<input name="title" required defaultValue={secret.title} /></label>
+    <label className="pws-field">Login page (optional)
+      <input name="url" type="url" placeholder="https://example.com/login" value={url} onChange={(e) => setUrl(e.currentTarget.value)} />
+    </label>
+    <p className="pws-field__hint">{domain ? `Autofill on ${domain}` : 'No login page: no autofill on sites'}</p>
     <label className="pws-field">Username<input name="username" autoComplete="off" defaultValue={secret.username} /></label>
     <label className="pws-field">Password<input name="password" type="password" autoComplete="new-password" defaultValue={payload.password}
       onChange={(e) => onPasswordInput(e.currentTarget.value)} /></label>
@@ -67,8 +75,6 @@ export function EditSecretForm({ secret, payload, save, cancel, onActivity, relo
     </label>}
     {knownBy.length > 0 && !revokeShares && <p className="pws-meta">They will still be able to read the new password.</p>}
     <label className="pws-field">Notes (encrypted, optional)<textarea name="notes" rows={3} defaultValue={payload.notes ?? ''} placeholder="Rotation steps, recovery email, 2FA notes (encrypted)" /></label>
-    <label className="pws-field">Domain (optional)<input name="domain" defaultValue={secret.domain} /></label>
-    <label className="pws-field">Replace URL (optional)<input name="url" type="url" placeholder="Leave blank to keep current URL" /></label>
     {error && <p role="alert">{error}</p>}
     <div className="pws-row">
       <button type="submit" className="pws-btn pws-btn--primary" disabled={pending || conflict}>Save changes</button>
