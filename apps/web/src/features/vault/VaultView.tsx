@@ -2,7 +2,6 @@ import { BackupPanel } from '../../../../shared/BackupPanel.jsx';
 import { apiRequest } from '../../shared/api/client';
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
-import { secretApi } from '../../shared/api/endpoints';
 import type { PublicUser, SecretSummary } from '../../shared/model/types';
 import { Button } from '../../shared/ui/Button';
 import { ErrorBanner } from '../../shared/ui/ErrorBanner';
@@ -18,7 +17,6 @@ import { SHARED_PROJECT_ID, useVault } from './useVault';
 
 type Dialog =
   | { kind: 'create' }
-  | { kind: 'edit'; secret: SecretSummary }
   | { kind: 'move'; secret: SecretSummary }
   | { kind: 'copy'; secret: SecretSummary }
   | null;
@@ -89,27 +87,18 @@ export function VaultView({ user }: { user?: PublicUser } = {}) {
           run={(action, body) => apiRequest('/projects/' + encodeURIComponent(backup.id) + '/backup/' + action, { method: 'POST', body })} />}
         <SecretList
           secrets={vault.secrets} loading={vault.loading} reveal={reveal}
-          onEdit={(secret) => setDialog({ kind: 'edit', secret })}
+          onUpdate={vault.updateSecret} onReload={reload}
           onMove={(secret) => setDialog({ kind: 'move', secret })}
           onCopy={(secret) => setDialog({ kind: 'copy', secret })}
           onDelete={remove}
         />
-        {dialog && vault.projectId && (dialog.kind === 'create' || dialog.kind === 'edit') ? (
-          <Modal title={dialog.kind === 'edit' ? 'Edit secret' : 'New secret'} onClose={close}>
+        {dialog?.kind === 'create' && vault.projectId ? (
+          <Modal title="New secret" onClose={close}>
             <SecretForm
-              key={dialog.kind === 'edit' ? dialog.secret.id : 'new'}
-              projectId={dialog.kind === 'edit' ? dialog.secret.projectId : vault.projectId}
-              secret={dialog.kind === 'edit' ? dialog.secret : undefined}
-              revealedPayload={
-                dialog.kind === 'edit' && reveal.revealed?.secretId === dialog.secret.id
-                  ? reveal.revealed.payload : undefined
-              }
-              onLoadPayload={secretApi.reveal}
+              key="new"
+              projectId={vault.projectId}
               onCreate={vault.createSecret}
-              onUpdate={async (id, input) => {
-                await vault.updateSecret(id, input);
-                reveal.hide(); // the revealed payload is now outdated
-              }}
+              onUpdate={async () => undefined}
               onDone={() => setDialog((active) => active === dialog ? null : active)} onReload={reload}
             />
           </Modal>

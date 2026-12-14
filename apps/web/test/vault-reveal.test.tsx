@@ -12,6 +12,20 @@ const row = (id: string) => screen.findByTestId(`secret-${id}`);
 const projectButton = (name: string) =>
   within(screen.getByRole('navigation', { name: 'Projects' })).getByRole('button', { name });
 
+/** Reveal, then the card's (i): every filled field, with Edit, Move, Copy to… and Delete. */
+async function openDetails(user: ReturnType<typeof userEvent.setup>, id: string) {
+  const card = within(await row(id));
+  await user.click(card.getByRole('button', { name: 'Reveal' }));
+  await user.click(await card.findByRole('button', { name: 'Details' }));
+  return card;
+}
+
+async function openEditor(user: ReturnType<typeof userEvent.setup>, id: string) {
+  const card = await openDetails(user, id);
+  await user.click(card.getByRole('button', { name: 'Edit' }));
+  return screen.getByRole('form', { name: 'Edit secret' });
+}
+
 async function renderVault(overrides: Record<string, Route> = {}) {
   const api = mockApi({ ...sessionRoutes(regularUser), ...overrides });
   const user = userEvent.setup();
@@ -28,7 +42,8 @@ describe('Vault & explicit reveal', () => {
     expect(github).toHaveTextContent('github.com');
     // The username stays hidden until the entry is revealed, like the password.
     expect(github).not.toHaveTextContent('dana');
-    expect(github).toHaveTextContent('v3');
+    // A closed card has only the eye: details, edit and the rest need a reveal first.
+    expect(within(github).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual(['Reveal']);
     expect(screen.queryByTestId('revealed-password')).not.toBeInTheDocument();
     expect(api.callsTo('POST', '/secrets')).toHaveLength(0);
     // Strict list schema: only non-empty params are sent.
@@ -154,7 +169,7 @@ describe('Vault & explicit reveal', () => {
       configurable: true, value: { writeText, readText: vi.fn(async () => clipboardText) },
     });
     await user.click(within(await row('s1')).getByRole('button', { name: 'Reveal' }));
-    await user.click(await screen.findByRole('button', { name: 'Copy' }));
+    await user.click(await screen.findByRole('button', { name: 'Copy password' }));
     await waitFor(() => expect(writeText).toHaveBeenCalledWith('pw-for-s1'));
     if (disable) await user.click(setting);
     if (replace) clipboardText = 'Something copied later';
@@ -168,8 +183,7 @@ describe('Vault & explicit reveal', () => {
 
   it('shows a conflict banner on 409 and reloads instead of retrying', async () => {
     const { api, user } = await renderVault({ 'PATCH /secrets/:id': fail(409, 'VERSION_CONFLICT') });
-    await user.click(within(await row('s1')).getByRole('button', { name: 'Edit' }));
-    await user.click(screen.getByRole('button', { name: 'Load current values' }));
+    await openEditor(user, 's1');
     const password = screen.getByLabelText('Password');
     await waitFor(() => expect(password).toHaveValue('pw-for-s1'));
     await user.clear(password);
@@ -191,57 +205,62 @@ describe('Vault & explicit reveal', () => {
     expect(screen.queryByRole('form', { name: 'Edit secret' })).not.toBeInTheDocument();
   });
 
-  it('edit never saves before the current payload is loaded, and keeps notes and fields', async () => {
+  it('edits inside the card with the revealed values, keeps custom fields, and returns to the details', async () => {
     const current: SecretPayload = { password: 'old-pass', notes: 'recovery codes', fields: { pin: '1234' } };
     const { api, user } = await renderVault({
       'POST /secrets/:id/reveal': reply(current),
       'PATCH /secrets/:id': reply({ id: 's1', projectId: 'p1', title: 'GitHub 2', domain: 'github.com', username: 'dana', version: 4 }),
     });
-    await user.click(within(await row('s1')).getByRole('button', { name: 'Edit' }));
-    const form = screen.getByRole('form', { name: 'Edit secret' });
-    // Nothing is revealed implicitly and the form cannot be submitted with an empty payload.
-    expect(api.callsTo('POST', '/secrets/s1/reveal')).toHaveLength(0);
-    expect(within(form).getByRole('button', { name: 'Save changes' })).toBeDisabled();
-    expect(within(form).getByLabelText('Password')).toBeDisabled();
-    expect(within(form).getByLabelText('Login page')).toBeDisabled();
+    const form = within(await openEditor(user, 's1'));
+    // The reveal already holds the payload: no second reveal, no "Load current values" step.
+    expect(form.queryByRole('button', { name: 'Load current values' })).not.toBeInTheDocument();
+    expect(form.getByLabelText('Password')).toHaveValue('old-pass');
+    expect(form.getByLabelText('Notes')).toHaveValue('recovery codes');
+    expect(form.getByText('1 custom field(s) are kept unchanged.')).toBeInTheDocument();
 
-    await user.click(within(form).getByRole('button', { name: 'Load current values' }));
-    await waitFor(() => expect(within(form).getByLabelText('Password')).toHaveValue('old-pass'));
-    expect(within(form).getByLabelText('Notes')).toHaveValue('recovery codes');
-    expect(form).toHaveTextContent('1 custom field(s) are kept unchanged.');
-
-    const title = within(form).getByLabelText('Title');
+    const title = form.getByLabelText('Title');
     await user.clear(title);
     await user.type(title, 'GitHub 2');
-    await user.click(within(form).getByRole('button', { name: 'Save changes' }));
+    await user.click(form.getByRole('button', { name: 'Save changes' }));
 
+    const card = within(await row('s1'));
+    await waitFor(() => expect(card.getByLabelText('Details')).toBeInTheDocument());
     expect(await row('s1')).toHaveTextContent('GitHub 2');
     const [patch] = api.callsTo('PATCH', '/secrets/s1');
     expect(patch?.body).toEqual({
       // An older entry with a domain and no URL gets it as its login page, so the domain is kept.
       title: 'GitHub 2', url: 'https://github.com', domain: 'github.com', username: 'dana', expectedVersion: 3, sharesSeen: [], payload: current,
     });
+    // Saving goes back to the details of what was saved, not to the closed card.
+    expect(screen.queryByRole('form', { name: 'Edit secret' })).not.toBeInTheDocument();
+    const details = within(card.getByLabelText('Details'));
+    expect(details.getByTestId('revealed-password')).toHaveTextContent('old-pass');
+    expect(details.getByText('1234')).toBeInTheDocument();
+    expect(details.getByRole('button', { name: 'Copy login page' })).toHaveTextContent('https://github.com');
+    expect(card.getByRole('button', { name: 'Edit' })).toBeInTheDocument();
+    expect(api.callsTo('POST', '/secrets/s1/reveal')).toHaveLength(1);
   });
 
-  it('edit reuses an already revealed payload instead of revealing again', async () => {
-    const { api, user } = await renderVault({
-      'PATCH /secrets/:id': reply({ id: 's1', projectId: 'p1', title: 'GitHub', version: 4 }),
-    });
-    await user.click(within(await row('s1')).getByRole('button', { name: 'Reveal' }));
-    await screen.findByTestId('revealed-password');
-    await user.click(within(await row('s1')).getByRole('button', { name: 'Edit' }));
+  it('typing in the editor restarts the auto-hide, an idle editor is still wiped', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { user } = await renderVault();
+    const form = within(await openEditor(user, 's1'));
+    act(() => { vi.advanceTimersByTime(AUTO_HIDE_MS - 1_000); });
+    await user.type(form.getByLabelText('Title'), '!');
+    act(() => { vi.advanceTimersByTime(2_000); });
+    expect(screen.getByRole('form', { name: 'Edit secret' })).toBeInTheDocument();
+    act(() => { vi.advanceTimersByTime(AUTO_HIDE_MS); });
+    expect(screen.queryByRole('form', { name: 'Edit secret' })).not.toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent('pw-for-s1');
+  });
 
-    const form = screen.getByRole('form', { name: 'Edit secret' });
-    expect(within(form).queryByRole('button', { name: 'Load current values' })).not.toBeInTheDocument();
-    expect(within(form).getByLabelText('Password')).toHaveValue('pw-for-s1');
-    expect(within(form).getByLabelText('Notes')).toHaveValue('n');
-    await user.click(within(form).getByRole('button', { name: 'Save changes' }));
-
-    await waitFor(() => expect(api.callsTo('PATCH', '/secrets/s1')).toHaveLength(1));
-    expect(api.callsTo('PATCH', '/secrets/s1')[0]?.body).toMatchObject({ payload: { password: 'pw-for-s1', notes: 'n' } });
-    expect(api.callsTo('POST', '/secrets/s1/reveal')).toHaveLength(1);
-    // The old plaintext is outdated after a successful save, so it is wiped.
-    await waitFor(() => expect(screen.queryByTestId('revealed-password')).not.toBeInTheDocument());
+  it('cancel in the editor goes back to the details', async () => {
+    const { api, user } = await renderVault();
+    const form = within(await openEditor(user, 's1'));
+    await user.click(form.getByRole('button', { name: 'Cancel' }));
+    const card = within(await row('s1'));
+    expect(card.getByLabelText('Details')).toBeInTheDocument();
+    expect(api.callsTo('PATCH', '/secrets')).toHaveLength(0);
   });
 
   it('shows Retry-After on 429 from reveal', async () => {
@@ -263,10 +282,8 @@ describe('Vault & explicit reveal', () => {
     });
 
     // 1. The current URL comes with the reveal; a new one replaces it and sets the domain.
-    await user.click(within(await row('s1')).getByRole('button', { name: 'Edit' }));
-    const replaceForm = screen.getByRole('form', { name: 'Edit secret' });
+    const replaceForm = await openEditor(user, 's1');
     expect(within(replaceForm).queryByLabelText('Domain')).not.toBeInTheDocument();
-    await user.click(within(replaceForm).getByRole('button', { name: 'Load current values' }));
     const loginPage = within(replaceForm).getByLabelText('Login page');
     await waitFor(() => expect(loginPage).toHaveValue('https://github.com/session'));
     await user.clear(loginPage);
@@ -279,11 +296,12 @@ describe('Vault & explicit reveal', () => {
       expectedVersion: 3, sharesSeen: [], payload: { password: 'pw-for-s1', notes: 'n' },
     });
 
-    // 2. An empty login page clears the URL and the domain.
-    await user.click(within(await row('s1')).getByRole('button', { name: 'Edit' }));
+    // 2. Back in the details with the new login page; an empty one clears the URL and the domain.
+    const card = within(await row('s1'));
+    expect(await card.findByRole('link', { name: 'Open login page' })).toHaveAttribute('href', 'https://login.github.com/');
+    await user.click(card.getByRole('button', { name: 'Edit' }));
     const clearForm = screen.getByRole('form', { name: 'Edit secret' });
-    await user.click(within(clearForm).getByRole('button', { name: 'Load current values' }));
-    await waitFor(() => expect(within(clearForm).getByLabelText('Password')).toHaveValue('pw-for-s1'));
+    expect(within(clearForm).getByLabelText('Login page')).toHaveValue('https://Login.GitHub.com/');
     await user.clear(within(clearForm).getByLabelText('Login page'));
     await user.click(within(clearForm).getByRole('button', { name: 'Save changes' }));
     await waitFor(() => expect(api.callsTo('PATCH', '/secrets/s1')).toHaveLength(2));
@@ -344,7 +362,7 @@ describe('Vault & explicit reveal', () => {
 
   it('deletes with expectedVersion in the query, no request body, and wipes revealed secret', async () => {
     const { api, user } = await renderVault({ 'DELETE /secrets/:id': { status: 204 } });
-    await user.click(within(await row('s2')).getByRole('button', { name: 'Reveal' }));
+    await openDetails(user, 's2');
     expect(await screen.findByTestId('revealed-password')).toHaveTextContent('pw-for-s2');
 
     await user.click(within(await row('s2')).getByRole('button', { name: 'Delete' }));
@@ -377,23 +395,17 @@ describe('Vault & explicit reveal', () => {
     await waitFor(() => expect(api.callsTo('POST', '/projects')[0]?.body).toEqual({ name: 'Billing', workspaceId: 'w2' }));
   });
 
-  it('invalidates an in-flight reveal when a same-project move completes', async () => {
-    const slowReveal = deferred<MockReply>();
+  it('wipes the revealed secret when a same-project move completes', async () => {
     const { user } = await renderVault({
-      'POST /secrets/:id/reveal': () => slowReveal.promise,
       'POST /secrets/:id/move': reply({ id: 's1', projectId: 'p1', categoryId: 'c1', title: 'GitHub', version: 4 }),
     });
-    await user.click(within(await row('s1')).getByRole('button', { name: 'Reveal' }));
+    await openDetails(user, 's1');
+    expect(screen.getByTestId('revealed-password')).toHaveTextContent('pw-for-s1');
     await user.click(within(await row('s1')).getByRole('button', { name: 'Move' }));
     await user.click(within(screen.getByRole('form', { name: 'Move secret' })).getByRole('button', { name: 'Move' }));
-    await waitFor(() => expect(screen.getByTestId('secret-s1')).toHaveTextContent('v4'));
-
-    await act(async () => {
-      slowReveal.resolve(reply({ password: 'stale-after-move' }));
-      await slowReveal.promise;
-    });
+    await waitFor(() => expect(screen.queryByRole('form', { name: 'Move secret' })).not.toBeInTheDocument());
     expect(screen.queryByTestId('revealed-password')).not.toBeInTheDocument();
-    expect(document.body).not.toHaveTextContent('stale-after-move');
+    expect(document.body).not.toHaveTextContent('pw-for-s1');
   });
 
   it('lists and reveals direct secret-level grants in the Shared with me view', async () => {
