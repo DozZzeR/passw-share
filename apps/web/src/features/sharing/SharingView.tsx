@@ -18,6 +18,8 @@ export function SharingView({ initialProjectId }: { initialProjectId?: Id } = {}
   const canCategories = !project || canProject(project, 'categoriesManage');
   const canMembers = !project || canProject(project, 'membersManage');
   const canAccess = !project || canProject(project, 'accessManage');
+  // `update` is project_admin or super_admin: the same actors that may hand out privileged project roles.
+  const canPrivileged = !project || canProject(project, 'update');
 
   return (
     <section aria-label="Sharing" className="pws-sharing">
@@ -44,6 +46,7 @@ export function SharingView({ initialProjectId }: { initialProjectId?: Id } = {}
             isPersonal={isPersonal}
             forbidden={sharing.membersForbidden}
             canManage={canMembers}
+            canManagePrivileged={canPrivileged}
             onAdd={sharing.addMember}
             onRemove={sharing.removeMember}
           />
@@ -61,7 +64,15 @@ export function SharingView({ initialProjectId }: { initialProjectId?: Id } = {}
         />
       ) : null}
       {(canAccess || sharing.grants.length > 0) ? (
-        <GrantList grants={sharing.grants} onRevoke={sharing.revokeGrant} />
+        <GrantList
+          grants={sharing.grants}
+          onRevoke={sharing.revokeGrant}
+          projectName={project ? projectLabel(project) : undefined}
+          members={sharing.members}
+          groups={sharing.groups}
+          categories={sharing.categories}
+          accessReport={sharing.accessReport}
+        />
       ) : null}
       {canAccess && !isPersonal ? <AccessExplain report={sharing.accessReport} /> : null}
     </section>

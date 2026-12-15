@@ -395,3 +395,50 @@ td:first-child { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .pws-secret__head > :not(.pws-fav) { grid-column: 2; }
 .pws-modal .pws-backup__form fieldset { padding: 0; }
 .pws-modal .pws-backup__status { padding: .5rem 0 0; }
+
+/* ---------- People / grants / effective access rows ------------------------ */
+/* One row shape for members, grants and effective access: who on the left, tags, action at the end. */
+.pws-people > li { flex-wrap: wrap; }
+.pws-people__who { display: grid; gap: .1rem; flex: 1 1 0; min-width: 0; overflow-wrap: anywhere; }
+.pws-people__who small { color: var(--muted); font-size: var(--label-font); }
+.pws-people__tags { display: flex; flex-wrap: wrap; gap: .3rem; margin-top: .2rem; }
+.pws-people > li > .pws-btn { flex: none; margin-left: auto; }
+.pws-people .pws-people__sources {
+  flex-basis: 100%;
+  border: 0;
+  border-left: 2px solid var(--border);
+  border-radius: 0;
+  padding-left: .6rem;
+}
+.pws-people .pws-people__sources > li { padding: .1rem 0; border: 0; color: var(--muted); font-size: var(--label-font); }
+
+/* Segmented switch (admin sections): same look as the backup panel tabs, sized like a control. */
+.pws-segmented {
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-self: start;
+  gap: 2px;
+  padding: 2px;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+.pws-segmented > button {
+  min-height: calc(var(--control-h) - 6px);
+  padding: 0 .85em;
+  font: inherit;
+  font-size: var(--control-font);
+  color: var(--muted);
+  background: none;
+  border: 1px solid transparent;
+  border-radius: calc(var(--radius-sm) - 2px);
+  cursor: pointer;
+}
+.pws-segmented > button:hover { color: var(--text); }
+.pws-segmented > button:focus-visible { outline: none; box-shadow: var(--focus); }
+.pws-segmented > button[aria-selected='true'] {
+  color: var(--text);
+  font-weight: 600;
+  background: var(--surface);
+  border-color: var(--border-strong);
+}

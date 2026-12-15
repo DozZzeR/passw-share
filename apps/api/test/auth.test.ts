@@ -105,6 +105,8 @@ describe('auth lifecycle', () => {
     const user = await onboard(admin, 'gina');
     expect((await call({ method: 'POST', url: '/auth/invitations', bearer: user.bearer, payload: { email: 'x@example.test' } })).statusCode).toBe(403);
     expect((await call({ method: 'POST', url: '/auth/invitations', bearer: admin.bearer, payload: { email: 'gina@example.test' } })).statusCode).toBe(409);
+    // Agent service-account domain is reserved: such accounts bypass project membership in core.
+    expect((await call({ method: 'POST', url: '/auth/invitations', bearer: admin.bearer, payload: { email: 'human@agents.passwshare.local' } })).statusCode).toBe(400);
     expect((await call({ method: 'POST', url: '/auth/invitations', payload: { email: 'x@example.test' } })).statusCode).toBe(401);
     expect((await call({ method: 'GET', url: '/me', bearer: 'not-a-real-token-value' })).statusCode).toBe(401);
     // A broken Authorization header never falls back to a valid cookie.

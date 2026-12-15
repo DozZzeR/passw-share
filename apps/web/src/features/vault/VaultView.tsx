@@ -101,7 +101,7 @@ export function VaultView({ user, onManageProject }: VaultViewProps = {}) {
           project={selectedProject}
           onSave={vault.updateProject}>
           {canManageSelectedProject && selectedProject ? (
-            <Button onClick={() => onManageProject?.(selectedProject.id)}>Access &amp; Members</Button>
+            <Button onClick={() => onManageProject?.(selectedProject.id)}>Members &amp; access</Button>
           ) : null}
           {backupRights ? (
             <Button onClick={() => setDialog({ kind: 'backup' })}><SharedIcon name="lock" />Backup</Button>

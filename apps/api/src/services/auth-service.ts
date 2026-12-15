@@ -62,6 +62,9 @@ export class AuthService {
 
   async invite(actorId: Id, email: string): Promise<{ inviteToken: string; expiresAt: string }> {
     approve(isAdmin(await this.vault.getUser(actorId)));
+    // The agent mail domain marks service accounts: core lets those skip the project-membership check,
+    // so a human account must never be created on it.
+    if (email.trim().toLowerCase().endsWith(AGENT_EMAIL_DOMAIN)) throw new DomainError('INVALID_INPUT');
     if (await this.vault.getUserByEmail(email)) throw new DomainError('DUPLICATE_EMAIL');
     const inviteToken = newToken();
     const invite: InviteRecord = {

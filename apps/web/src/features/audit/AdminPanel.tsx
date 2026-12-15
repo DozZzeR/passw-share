@@ -1,7 +1,6 @@
 import { useState } from 'react';
 import type { PublicUser } from '../../shared/model/types';
 import { canAccount } from '../../shared/permissions/can';
-import { Button } from '../../shared/ui/Button';
 import { AgentsSection } from './AgentsSection';
 import { AuditLog } from './AuditLog';
 import { GroupsSection } from './GroupsSection';
@@ -11,7 +10,7 @@ import { useAdminUsers } from './useAdminUsers';
 import { UserStatusForm } from './UserStatusForm';
 import { WorkspacesSection } from './WorkspacesSection';
 
-type AdminSection = 'all' | 'users' | 'vaults' | 'groups' | 'agents' | 'audit';
+type AdminSection = 'all' | 'users' | 'projects' | 'groups' | 'agents' | 'audit';
 
 /**
  * Admin-only components. `App` mounts this only for accounts with server-admin capabilities;
@@ -28,7 +27,7 @@ function AdminSections({ user }: { user: PublicUser }) {
   const sections: { id: AdminSection; label: string; allowed: boolean }[] = [
     { id: 'all', label: 'Overview', allowed: true },
     { id: 'users', label: 'Users', allowed: canAccount(user, 'serverUsersManage') },
-    { id: 'vaults', label: 'Vaults', allowed: canAccount(user, 'serverVaultsManage') },
+    { id: 'projects', label: 'Projects', allowed: canAccount(user, 'serverVaultsManage') },
     { id: 'groups', label: 'Groups', allowed: canAccount(user, 'serverGroupsManage') },
     { id: 'agents', label: 'Agents', allowed: canAccount(user, 'serverAgentsManage') },
     { id: 'audit', label: 'Audit log', allowed: canAccount(user, 'serverAuditRead') },
@@ -37,23 +36,26 @@ function AdminSections({ user }: { user: PublicUser }) {
 
   return (
     <section aria-label="Administration" className="pws-admin">
-      <div className="pws-actions" role="group" aria-label="Admin sections">
+      {/* Same segmented switch as the backup panel: a section filter, not a second row of actions. */}
+      <div className="pws-segmented" role="tablist" aria-label="Admin sections">
         {sections.filter((s) => s.allowed).map((item) => (
-          <Button
+          <button
             key={item.id}
-            variant={section === item.id ? 'primary' : undefined}
+            type="button"
+            role="tab"
+            aria-selected={section === item.id}
             onClick={() => setSection(item.id)}
           >
             {item.label}
-          </Button>
+          </button>
         ))}
       </div>
       {show('users') ? <UserStatusForm currentUser={user} directory={directory} /> : null}
-      {show('users') || show('vaults') || show('groups') ? (
+      {show('users') || show('projects') || show('groups') ? (
         <div className="pws-admin__cards">
           {show('users') ? <InviteForm /> : null}
-          {show('vaults') ? <SharedProjectsSection currentUser={user} users={directory.users} /> : null}
-          {show('vaults') ? <WorkspacesSection /> : null}
+          {show('projects') ? <SharedProjectsSection currentUser={user} users={directory.users} /> : null}
+          {show('projects') ? <WorkspacesSection /> : null}
           {show('groups') ? <GroupsSection /> : null}
         </div>
       ) : null}
