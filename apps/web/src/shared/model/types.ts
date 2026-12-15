@@ -6,14 +6,49 @@ export type Id = string;
 export type SystemRole = 'super_admin' | 'admin' | 'user';
 export type UserStatus = 'invited' | 'active' | 'disabled';
 export type WorkspaceKind = 'personal' | 'company' | 'client';
-export const projectRoles = ['project_admin', 'lead', 'dev', 'qa', 'viewer', 'custom'] as const;
+export const projectRoles = ['project_admin', 'member_manager', 'lead', 'dev', 'qa', 'viewer', 'custom'] as const;
 export type ProjectRole = (typeof projectRoles)[number];
 export const grantLevels = ['see', 'read', 'write', 'share'] as const;
 export type GrantLevel = (typeof grantLevels)[number];
+export type AccessLevel = 'none' | GrantLevel;
 export const targetTypes = ['project', 'category', 'secret'] as const;
 export type TargetType = (typeof targetTypes)[number];
 export const principalTypes = ['user', 'group', 'project_role'] as const;
 export type PrincipalType = (typeof principalTypes)[number];
+
+export interface AccountCapabilities {
+  personalVaultUse: boolean;
+  personalVaultWrite: boolean;
+  vaultCreate: boolean;
+  serverUsersManage: boolean;
+  serverVaultsManage: boolean;
+  serverGroupsManage: boolean;
+  serverAgentsManage: boolean;
+  serverAuditRead: boolean;
+  serverRolesManage: boolean;
+  serverMaintenance: boolean;
+}
+
+export interface ProjectCapabilities {
+  view: boolean;
+  secretsBrowse: boolean;
+  secretsCreate: boolean;
+  update: boolean;
+  membersRead: boolean;
+  membersManage: boolean;
+  categoriesManage: boolean;
+  accessManage: boolean;
+}
+
+export interface SecretCapabilities {
+  see: boolean;
+  reveal: boolean;
+  update: boolean;
+  delete: boolean;
+  move: boolean;
+  copy: boolean;
+  manageAccess: boolean;
+}
 
 export interface PublicUser {
   id: Id;
@@ -23,6 +58,7 @@ export interface PublicUser {
   status: UserStatus;
   /** Server-level right to create shared projects (always true for admins). */
   canCreateProjects?: boolean;
+  capabilities?: AccountCapabilities;
 }
 
 export interface ConnectCode {
@@ -74,6 +110,8 @@ export interface Project {
   name: string;
   createdBy: Id;
   isPersonal: boolean;
+  membershipRole?: ProjectRole;
+  capabilities?: ProjectCapabilities;
   /** Short free text under the project name (optional). */
   description?: string;
 }
@@ -89,6 +127,39 @@ export interface ProjectMember {
   projectId: Id;
   userId: Id;
   role: ProjectRole;
+  name?: string;
+  email?: string;
+}
+
+export interface EligiblePrincipals {
+  members: { id: Id; name: string; email: string; role: ProjectRole }[];
+  groups: { id: Id; name: string }[];
+  roles: { id: Id; role: ProjectRole; label: string }[];
+  agents: { id: Id; agentId: Id; name: string }[];
+}
+
+export interface AccessSource {
+  kind: 'project_admin' | 'direct' | 'group' | 'project_role';
+  grantId?: Id;
+  label: string;
+  scope: TargetType;
+  targetId: Id;
+  targetName?: string;
+  level: AccessLevel;
+}
+
+export interface MemberAccessExplanation {
+  userId: Id;
+  name: string;
+  email: string;
+  role: ProjectRole;
+  effectiveLevel: AccessLevel;
+  sources: AccessSource[];
+}
+
+export interface ProjectAccessReport {
+  projectId: Id;
+  members: MemberAccessExplanation[];
 }
 
 /** A shared project as server admins see it: metadata and members, never secrets. */
@@ -105,6 +176,8 @@ export interface SecretSummary {
   username?: string;
   version: number;
   knownBy?: readonly { id: Id; name: string }[];
+  effectiveAccess?: AccessLevel;
+  capabilities?: SecretCapabilities;
 }
 
 export interface SecretPayload {

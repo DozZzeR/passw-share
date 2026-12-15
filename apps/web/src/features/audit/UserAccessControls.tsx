@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { adminApi } from '../../shared/api/endpoints';
 import type { PublicUser } from '../../shared/model/types';
+import { canAccount } from '../../shared/permissions/can';
 import { Button } from '../../shared/ui/Button';
 import { CheckboxField } from '../../shared/ui/Field';
 
@@ -19,16 +20,23 @@ interface UserAccessControlsProps {
 }
 
 /**
- * Per-user server rights inside a directory row: who may create shared projects, and deleting a user
- * (their personal vault goes with them). Deletion asks for a second click instead of a browser dialog.
+ * Per-user server rights inside a directory row: who may create shared projects, server-admin
+ * promotion/demotion (super_admin only), and deleting a user (their personal vault goes with them).
  */
 export function UserAccessControls({ currentUser, target, pending, run, onSaved, onDeleted }: UserAccessControlsProps) {
   const [confirming, setConfirming] = useState(false);
   const allowed = canManageUser(currentUser, target);
   const alwaysAllowed = target.systemRole !== 'user';
+  const canToggleRole = canAccount(currentUser, 'serverRolesManage') &&
+    currentUser.id !== target.id && target.systemRole !== 'super_admin';
 
   const toggle = (canCreateProjects: boolean) => {
     run(async () => onSaved(await adminApi.setUserPermissions(target.id, canCreateProjects)));
+  };
+
+  const toggleRole = () => {
+    const nextRole = target.systemRole === 'admin' ? 'user' : 'admin';
+    run(async () => onSaved(await adminApi.setUserRole(target.id, nextRole)));
   };
 
   const remove = () => {
@@ -47,6 +55,11 @@ export function UserAccessControls({ currentUser, target, pending, run, onSaved,
         disabled={pending || alwaysAllowed || !allowed}
         onChange={toggle}
       />
+      {canToggleRole ? (
+        <Button disabled={pending} onClick={toggleRole}>
+          {target.systemRole === 'admin' ? 'Demote to user' : 'Make admin'}
+        </Button>
+      ) : null}
       {confirming ? (
         <>
           <Button variant="danger" disabled={pending} onClick={remove}>Confirm delete {target.email}</Button>

@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { Id, SecretPayload, SecretSummary, UpdateSecretInput } from '../../shared/model/types';
 import { openableUrl } from '../../shared/model/login-url';
+import { Can, canSecret } from '../../shared/permissions/can';
 import { Badge } from '../../shared/ui/Badge';
 import { Button } from '../../shared/ui/Button';
 import { ErrorBanner } from '../../shared/ui/ErrorBanner';
@@ -107,6 +108,11 @@ function SecretRow({ secret, reveal, copy, onMove, onCopy, onDelete, onUpdate, o
   };
 
   const customFields = open ? Object.entries(open.payload.fields ?? {}).filter(([, value]) => value) : [];
+  const allowReveal = canSecret(secret, 'reveal');
+  const allowUpdate = canSecret(secret, 'update');
+  const allowMove = canSecret(secret, 'move');
+  const allowCopy = canSecret(secret, 'copy');
+  const allowDelete = canSecret(secret, 'delete');
 
   return (
     <li data-testid={`secret-${secret.id}`} className="pws-secret" data-view={open?.view ?? 'closed'}>
@@ -114,6 +120,7 @@ function SecretRow({ secret, reveal, copy, onMove, onCopy, onDelete, onUpdate, o
         <span className="pws-fav" aria-hidden="true">{(secret.title.trim()[0] ?? '?').toUpperCase()}</span>
         <strong>{secret.title}</strong>
         {secret.domain ? <span className="pws-secret__domain">{secret.domain}</span> : null}
+        {secret.effectiveAccess === 'see' ? <Badge>see only</Badge> : null}
         {secret.knownBy?.length ? (
           <span className="pws-secret__known-by" data-testid={`known-by-${secret.id}`}>
             <Badge>Has access ({secret.knownBy.length}): {secret.knownBy.map((u) => u.name).join(', ')}</Badge>
@@ -132,7 +139,7 @@ function SecretRow({ secret, reveal, copy, onMove, onCopy, onDelete, onUpdate, o
             <InfoIcon />
           </Button>
         ) : null}
-        {open?.view === 'details' ? (
+        {open?.view === 'details' && allowUpdate ? (
           <Button className="pws-btn--icon" aria-label="Edit" title="Edit" onClick={() => reveal.setView(secret.id, 'edit')}>
             <PencilIcon />
           </Button>
@@ -142,10 +149,12 @@ function SecretRow({ secret, reveal, copy, onMove, onCopy, onDelete, onUpdate, o
             <EyeIcon crossed />
           </Button>
         ) : (
-          <Button className="pws-btn--icon" aria-label="Reveal" title="Reveal"
-            disabled={reveal.pendingId === secret.id} onClick={() => void reveal.reveal(secret.id)}>
-            <EyeIcon />
-          </Button>
+          <Can allowed={allowReveal}>
+            <Button className="pws-btn--icon" aria-label="Reveal" title="Reveal"
+              disabled={reveal.pendingId === secret.id} onClick={() => void reveal.reveal(secret.id)}>
+              <EyeIcon />
+            </Button>
+          </Can>
         )}
       </div>
 
@@ -168,22 +177,30 @@ function SecretRow({ secret, reveal, copy, onMove, onCopy, onDelete, onUpdate, o
             ))}
             <div><dt>Version</dt><dd>v{secret.version}</dd></div>
           </dl>
-          <div className="pws-actions">
-            <Button onClick={() => onMove(secret)}>Move</Button>
-            <Button onClick={() => onCopy(secret)}>Copy to…</Button>
-            {confirmDelete ? (
-              <>
-                <Button variant="danger" onClick={() => onDelete(secret)}>Confirm delete</Button>
-                <Button onClick={() => setConfirmDelete(false)}>Cancel</Button>
-              </>
-            ) : (
-              <Button variant="danger" onClick={() => setConfirmDelete(true)}>Delete</Button>
-            )}
-          </div>
+          {(allowMove || allowCopy || allowDelete) ? (
+            <div className="pws-actions">
+              <Can allowed={allowMove}>
+                <Button onClick={() => onMove(secret)}>Move</Button>
+              </Can>
+              <Can allowed={allowCopy}>
+                <Button onClick={() => onCopy(secret)}>Copy to…</Button>
+              </Can>
+              <Can allowed={allowDelete}>
+                {confirmDelete ? (
+                  <>
+                    <Button variant="danger" onClick={() => onDelete(secret)}>Confirm delete</Button>
+                    <Button onClick={() => setConfirmDelete(false)}>Cancel</Button>
+                  </>
+                ) : (
+                  <Button variant="danger" onClick={() => setConfirmDelete(true)}>Delete</Button>
+                )}
+              </Can>
+            </div>
+          ) : null}
         </div>
       ) : null}
 
-      {open?.view === 'edit' ? (
+      {open?.view === 'edit' && allowUpdate ? (
         <div className="pws-secret__body" onInput={reveal.extend}>
           <SecretForm
             projectId={secret.projectId} secret={secret} revealedPayload={open.payload}

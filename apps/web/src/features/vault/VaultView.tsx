@@ -4,7 +4,8 @@ import { SharedIcon } from '../../../../shared/icons.jsx';
 import { apiRequest } from '../../shared/api/client';
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
-import type { PublicUser, SecretSummary } from '../../shared/model/types';
+import type { Id, PublicUser, SecretSummary } from '../../shared/model/types';
+import { canProject } from '../../shared/permissions/can';
 import { Button } from '../../shared/ui/Button';
 import { ErrorBanner } from '../../shared/ui/ErrorBanner';
 import { Field } from '../../shared/ui/Field';
@@ -26,7 +27,12 @@ type Dialog =
   | { kind: 'backup' }
   | null;
 
-export function VaultView({ user }: { user?: PublicUser } = {}) {
+interface VaultViewProps {
+  user?: PublicUser;
+  onManageProject?: (projectId: Id) => void;
+}
+
+export function VaultView({ user, onManageProject }: VaultViewProps = {}) {
   const vault = useVault();
   const reveal = useReveal(vault.projectId);
   const [dialog, setDialog] = useState<Dialog>(null);
@@ -40,11 +46,22 @@ export function VaultView({ user }: { user?: PublicUser } = {}) {
       .then(rights => { if (active) setBackup({ id, ...rights }); }).catch(() => { if (active) setBackup(null); });
     return () => { active = false; };
   }, [vault.projectId]);
-  const ownPersonal = Boolean(user && vault.projects.some((p) => p.id === vault.projectId && p.isPersonal && p.createdBy === user.id));
+  const selectedProject = vault.projects.find((p) => p.id === vault.projectId) ?? null;
+  const ownPersonal = Boolean(user && selectedProject?.isPersonal && selectedProject.createdBy === user.id);
   const personal = usePersonalLayout(ownPersonal);
   const [editingGroups, setEditingGroups] = useState(false);
   const [collapsed, setCollapsed] = useState<string[]>([]);
   const backupRights = backup && backup.id === vault.projectId && (backup.export || backup.import) ? backup : null;
+  const canCreateSecret = Boolean(
+    vault.projectId && vault.projectId !== SHARED_PROJECT_ID && canProject(selectedProject, 'secretsCreate'),
+  );
+  const canManageSelectedProject = Boolean(
+    selectedProject && !selectedProject.isPersonal && onManageProject && (
+      canProject(selectedProject, 'membersManage')
+      || canProject(selectedProject, 'accessManage')
+      || canProject(selectedProject, 'categoriesManage')
+    ),
+  );
   const close = () => setDialog(null);
   const reload = () => {
     close();
@@ -81,12 +98,15 @@ export function VaultView({ user }: { user?: PublicUser } = {}) {
       />
       <section aria-label="Vault" className="pws-vault__main">
         <ProjectHeader user={user} shared={vault.projectId === SHARED_PROJECT_ID}
-          project={vault.projects.find((p) => p.id === vault.projectId) ?? null}
+          project={selectedProject}
           onSave={vault.updateProject}>
+          {canManageSelectedProject && selectedProject ? (
+            <Button onClick={() => onManageProject?.(selectedProject.id)}>Access &amp; Members</Button>
+          ) : null}
           {backupRights ? (
             <Button onClick={() => setDialog({ kind: 'backup' })}><SharedIcon name="lock" />Backup</Button>
           ) : null}
-          {vault.projectId && vault.projectId !== SHARED_PROJECT_ID ? (
+          {canCreateSecret ? (
             <Button variant="primary" onClick={() => setDialog({ kind: 'create' })}><SharedIcon name="plus" />New secret</Button>
           ) : null}
         </ProjectHeader>

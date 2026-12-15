@@ -1,7 +1,8 @@
 import type { SavedLayout } from '../../../../shared/layout.js';
 import type {
-  AccessGrant, AuditEvent, Category, ConnectCode, CopySecretInput, CreateSecretInput, GrantRequest, Group, Id, Invitation,
-  IssuedAgentKey, ManagedProject, MoveSecretInput, Project, ProjectMember, ProjectRole, PublicAgent, PublicAgentKey, PublicUser,
+  AccessGrant, AuditEvent, Category, ConnectCode, CopySecretInput, CreateSecretInput, EligiblePrincipals,
+  GrantRequest, Group, Id, Invitation, IssuedAgentKey, ManagedProject, MoveSecretInput, Project,
+  ProjectAccessReport, ProjectMember, ProjectRole, PublicAgent, PublicAgentKey, PublicUser,
   SecretPayload, SecretSummary, TargetType, UpdateSecretInput, UserStatus, Workspace, WorkspaceKind,
 } from '../model/types';
 import { apiRequest } from './client';
@@ -26,6 +27,8 @@ export const adminApi = {
     apiRequest<PublicUser>(`/admin/users/${seg(userId)}/status`, { method: 'PATCH', body: { status } }),
   setUserPermissions: (userId: Id, canCreateProjects: boolean) =>
     apiRequest<PublicUser>(`/admin/users/${seg(userId)}/permissions`, { method: 'PATCH', body: { canCreateProjects } }),
+  setUserRole: (userId: Id, systemRole: 'admin' | 'user') =>
+    apiRequest<PublicUser>(`/admin/users/${seg(userId)}/role`, { method: 'PATCH', body: { systemRole } }),
   deleteUser: (userId: Id) => apiRequest<void>(`/admin/users/${seg(userId)}`, { method: 'DELETE' }),
   listProjects: (signal?: AbortSignal) => apiRequest<ManagedProject[]>('/admin/projects', { signal }),
   transferProject: (projectId: Id, userId: Id) =>
@@ -72,10 +75,17 @@ export const projectApi = {
     apiRequest<Category>(`/projects/${seg(projectId)}/categories`, { method: 'POST', body: { name, slug } }),
   listMembers: (projectId: Id, signal?: AbortSignal) =>
     apiRequest<ProjectMember[]>(`/projects/${seg(projectId)}/members`, { signal }),
-  addMember: (projectId: Id, userId: Id, role: ProjectRole) =>
-    apiRequest<ProjectMember>(`/projects/${seg(projectId)}/members`, { method: 'POST', body: { userId, role } }),
+  addMember: (projectId: Id, userIdOrEmail: Id, role: ProjectRole) => {
+    const trimmed = userIdOrEmail.trim();
+    const body = trimmed.includes('@') ? { email: trimmed, role } : { userId: trimmed, role };
+    return apiRequest<ProjectMember>(`/projects/${seg(projectId)}/members`, { method: 'POST', body });
+  },
   removeMember: (projectId: Id, userId: Id) =>
     apiRequest<void>(`/projects/${seg(projectId)}/members/${seg(userId)}`, { method: 'DELETE' }),
+  eligiblePrincipals: (projectId: Id, signal?: AbortSignal) =>
+    apiRequest<EligiblePrincipals>(`/projects/${seg(projectId)}/eligible-principals`, { signal }),
+  accessReport: (projectId: Id, signal?: AbortSignal) =>
+    apiRequest<ProjectAccessReport>(`/projects/${seg(projectId)}/access`, { signal }),
 };
 
 export const groupApi = {

@@ -138,4 +138,72 @@ describe('RBAC / admin isolation', () => {
     await waitFor(() => expect(within(devops).queryByText('u1')).not.toBeInTheDocument());
     expect(api.callsTo('DELETE', '/groups/grp1/members/u1')).toHaveLength(1);
   });
+
+  it('lets super_admin promote and demote user roles via PATCH /admin/users/:id/role', async () => {
+    const api = mockApi({
+      ...sessionRoutes(otherAdmin),
+      'GET /admin/users': reply([otherAdmin, regularUser]),
+      'GET /admin/projects': reply([]),
+      'GET /audit-logs': reply([]),
+      'PATCH /admin/users/:id/role': (call) => reply({
+        ...regularUser,
+        systemRole: (call.body as { systemRole: 'admin' | 'user' }).systemRole,
+      }),
+    });
+    const user = userEvent.setup();
+    render(<App />);
+    await user.click(await screen.findByRole('tab', { name: 'Admin' }));
+
+    const row = await screen.findByTestId('admin-user-u1');
+    await user.click(within(row).getByRole('button', { name: 'Make admin' }));
+    await waitFor(() => expect(within(screen.getByTestId('admin-user-u1')).getByRole('button', { name: 'Demote to user' })).toBeInTheDocument());
+    expect(within(screen.getByTestId('admin-user-u1')).getByText('admin')).toBeInTheDocument();
+    expect(api.callsTo('PATCH', '/admin/users/u1/role')[0]?.body).toEqual({ systemRole: 'admin' });
+
+    await user.click(within(screen.getByTestId('admin-user-u1')).getByRole('button', { name: 'Demote to user' }));
+    await waitFor(() => expect(within(screen.getByTestId('admin-user-u1')).getByRole('button', { name: 'Make admin' })).toBeInTheDocument());
+    expect(api.callsTo('PATCH', '/admin/users/u1/role')[1]?.body).toEqual({ systemRole: 'user' });
+  });
+
+  it('hides secret actions and New secret button according to server-computed capabilities', async () => {
+    mockApi({
+      ...sessionRoutes(regularUser),
+      'GET /projects': reply([
+        {
+          id: 'p2', workspaceId: 'w2', name: 'Team Apollo', createdBy: 'a1', isPersonal: false,
+          capabilities: {
+            view: true, settingsEdit: false, delete: false, membersRead: false, membersManage: false,
+            accessManage: false, categoriesManage: false, secretsBrowse: true, secretsCreate: false,
+          },
+        },
+      ]),
+      'GET /secrets': reply([
+        {
+          id: 's-see', projectId: 'p2', title: 'Prod Cert', domain: 'prod.internal', username: 'ops', version: 1,
+          effectiveAccess: 'see',
+          capabilities: { see: true, reveal: false, update: false, delete: false, move: false, copy: false, manageAccess: false },
+        },
+        {
+          id: 's-read', projectId: 'p2', title: 'Staging API', domain: 'stg.internal', username: 'app', version: 2,
+          effectiveAccess: 'read',
+          capabilities: { see: true, reveal: true, update: false, delete: false, move: false, copy: true, manageAccess: false },
+        },
+      ]),
+    });
+    const user = userEvent.setup();
+    render(<App />);
+
+    const seeCard = within(await screen.findByTestId('secret-s-see'));
+    expect(seeCard.getByText('see only')).toBeInTheDocument();
+    expect(seeCard.queryByRole('button', { name: 'Reveal' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'New secret' })).not.toBeInTheDocument();
+
+    const readCard = within(screen.getByTestId('secret-s-read'));
+    await user.click(readCard.getByRole('button', { name: 'Reveal' }));
+    await user.click(await readCard.findByRole('button', { name: 'Details' }));
+    expect(readCard.queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument();
+    expect(readCard.queryByRole('button', { name: 'Move' })).not.toBeInTheDocument();
+    expect(readCard.queryByRole('button', { name: 'Delete' })).not.toBeInTheDocument();
+    expect(readCard.getByRole('button', { name: 'Copy to…' })).toBeInTheDocument();
+  });
 });

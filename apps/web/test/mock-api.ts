@@ -137,6 +137,8 @@ export function sessionRoutes(user: PublicUser): Record<string, Route> {
     'GET /projects': reply(projects),
     'GET /projects/:id/categories': reply([]),
     'GET /projects/:id/members': reply([]),
+    'GET /projects/:id/eligible-principals': reply({ members: [], groups: [], roles: [], agents: [] }),
+    'GET /projects/:id/access': reply({ projectId: 'p2', members: [] }),
     'GET /grants': reply([]),
     'GET /secrets': (call) => reply(secretsByProject[new URLSearchParams(call.search).get('projectId') ?? ''] ?? []),
     'POST /secrets/:id/reveal': (call) => reply({ password: `pw-for-${call.path.split('/')[2]}`, notes: 'n' }),
