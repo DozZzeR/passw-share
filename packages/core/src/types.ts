@@ -3,7 +3,7 @@ export type SystemRole = 'super_admin' | 'admin' | 'user';
 /** `deleted` is terminal: the account is a tombstone kept only so audit and history stay readable. */
 export type UserStatus = 'invited' | 'active' | 'disabled' | 'deleted';
 export type WorkspaceKind = 'personal' | 'company' | 'client';
-export const projectRoles = Object.freeze(['project_admin', 'lead', 'dev', 'qa', 'viewer', 'custom'] as const);
+export const projectRoles = Object.freeze(['project_admin', 'member_manager', 'lead', 'dev', 'qa', 'viewer', 'custom'] as const);
 export type ProjectRole = (typeof projectRoles)[number];
 export const accessLevels = Object.freeze(['none', 'see', 'read', 'write', 'share'] as const);
 export type AccessLevel = (typeof accessLevels)[number];
@@ -156,7 +156,7 @@ export interface VaultSnapshot {
 }
 
 export type SecretDirectory = Omit<VaultSnapshot, 'users' | 'secrets'> & {
-  users: ReadonlyMap<Id, Pick<User, 'id' | 'status' | 'systemRole'> & { name?: string }>;
+  users: ReadonlyMap<Id, Pick<User, 'id' | 'status' | 'systemRole'> & { name?: string; email?: string }>;
   secrets: ReadonlyMap<Id, SecretSummary>;
 };
 
@@ -229,6 +229,7 @@ export interface AuditMeta {
   'auth.refresh_replayed': Record<string, never>;
   'user.invited': { email: string };
   'user.permissions_changed': { canCreateProjects: boolean };
+  'user.role_changed': { previous: SystemRole; current: SystemRole };
   'user.deleted': { personalProjectId: Id | null; secretsDestroyed: number };
   'project.transferred': { toUserId: Id; demotedUserIds: Id[] };
   'project.updated': { fields: string[] };

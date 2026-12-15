@@ -73,6 +73,7 @@ describe('project ownership and user deletion', () => {
     const { store, vault } = setup();
     const { project, secret } = await sharedProject(vault);
     const category = await vault.createCategory('owner', project.id, { name: 'Prod' });
+    await vault.addProjectMember('owner', project.id, { userId: 'other', role: 'viewer' });
     await vault.grantAccess('owner', { targetType: 'secret', targetId: secret.id, principalType: 'user', principalId: 'other', level: 'read' });
     await vault.grantAccess('owner', { targetType: 'category', targetId: category.id, principalType: 'user', principalId: 'other', level: 'read' });
     await expect(vault.deleteProject('owner', project.id)).rejects.toMatchObject(forbidden);
@@ -94,7 +95,7 @@ describe('project ownership and user deletion', () => {
     const { project, secret } = await sharedProject(vault);
     const reg = await vault.registerUser({ email: 'gone@example.test', name: 'Gone', passwordHash: 'h' });
     const vaultSecret = await vault.createSecret(reg.userId, { projectId: reg.projectId, title: 'Mine', payload: { password: 'x' } });
-    await vault.grantAccess(reg.userId, { targetType: 'secret', targetId: vaultSecret.id, principalType: 'user', principalId: 'dev', level: 'read' });
+
     await vault.addProjectMember('owner', project.id, { userId: reg.userId, role: 'project_admin' });
     await vault.grantAccess('owner', { targetType: 'secret', targetId: secret.id, principalType: 'user', principalId: reg.userId, level: 'read' });
     const group = await vault.createGroup('admin', { name: 'Ops' });

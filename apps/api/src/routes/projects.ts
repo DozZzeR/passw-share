@@ -9,7 +9,7 @@ import {
 export function projectRoutes(app: FastifyInstance, { vault, agents }: Services): void {
   app.get('/projects', async (request) => {
     const auth = requireAuth(request);
-    return vault.listProjects(auth.user.id, auth.via === 'agent_key');
+    return vault.listProjectsWithCapabilities(auth.user.id, auth.via === 'agent_key');
   });
 
   app.post('/projects', async (request, reply) => {
@@ -40,15 +40,29 @@ export function projectRoutes(app: FastifyInstance, { vault, agents }: Services)
   app.get('/projects/:id/members', async (request) => {
     const { user } = requireAuth(request);
     const { id } = idParams.parse(request.params);
-    return vault.listProjectMembers(user.id, id);
+    return vault.listProjectMemberDetails(user.id, id);
   });
 
   app.post('/projects/:id/members', async (request, reply) => {
     const { user } = requireAuth(request);
     const { id } = idParams.parse(request.params);
     const body = addMemberBody.parse(request.body);
-    if (await agents.isAgentUser(body.userId)) throw new DomainError('FORBIDDEN');
+    if (body.userId && await agents.isAgentUser(body.userId)) throw new DomainError('FORBIDDEN');
     return reply.status(201).send(await vault.addProjectMember(user.id, id, body));
+  });
+
+  app.get('/projects/:id/eligible-principals', async (request) => {
+    const { user } = requireHumanAuth(request);
+    const { id } = idParams.parse(request.params);
+    const principals = await vault.listEligiblePrincipals(user.id, id);
+    const activeAgents = await agents.listActiveAgentsForPicker();
+    return { ...principals, agents: activeAgents };
+  });
+
+  app.get('/projects/:id/access', async (request) => {
+    const { user } = requireHumanAuth(request);
+    const { id } = idParams.parse(request.params);
+    return vault.explainProjectAccess(user.id, id);
   });
 
   // Server administration: shared projects and their members, never their secrets.

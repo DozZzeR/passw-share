@@ -1,5 +1,5 @@
 import {
-  canRevokeAccess, evaluateCategoryAccess, evaluateProjectAccess, hasAccess, resolveTargetProject,
+  canManageCategories, canRevokeAccess, evaluateCategoryAccess, evaluateProjectAccess, hasAccess, resolveTargetProject,
 } from './access.js';
 import { DomainError } from './types.js';
 import type {
@@ -37,6 +37,7 @@ export function queryWorkspaces(snapshot: VaultSnapshot, actorId: Id): Workspace
 export function queryCategories(snapshot: VaultSnapshot, actorId: Id, projectId: Id): Category[] {
   if (!snapshot.projects.has(projectId)) throw new DomainError('NOT_FOUND');
   const categories = [...snapshot.categories.values()].filter((category) => category.projectId === projectId);
+  if (canManageCategories(snapshot, actorId, projectId)) return categories;
   const visible = categories.filter((category) =>
     hasAccess(evaluateCategoryAccess(snapshot, actorId, category.id), 'see'));
   if (!canSeeProject(snapshot, actorId, projectId) && visible.length === 0) {

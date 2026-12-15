@@ -110,6 +110,19 @@ export class AgentService {
     return out;
   }
 
+  /** Minimal active agent list for project-scoped grant pickers (caller must already hold project access authority). */
+  async listActiveAgentsForPicker(): Promise<{ id: Id; agentId: Id; name: string }[]> {
+    const records = await this.store.listAgents();
+    const out: { id: Id; agentId: Id; name: string }[] = [];
+    for (const record of records) {
+      const user = await this.vault.getUser(record.userId);
+      if (user?.status === 'active') {
+        out.push({ id: record.userId, agentId: record.id, name: record.name });
+      }
+    }
+    return out.sort((a, b) => a.name.localeCompare(b.name));
+  }
+
   async setAgentStatus(
     actorId: Id,
     agentId: Id,

@@ -244,4 +244,12 @@ export const migrations: readonly Migration[] = Object.freeze([
     version: '009_project_description',
     sql: `ALTER TABLE projects ADD COLUMN IF NOT EXISTS description TEXT NOT NULL DEFAULT ''`,
   },
+  {
+    version: '010_member_manager_role',
+    sql: `
+      ALTER TABLE project_members DROP CONSTRAINT IF EXISTS project_members_role_check;
+      ALTER TABLE project_members ADD CONSTRAINT project_members_role_check
+        CHECK (role IN ('project_admin', 'member_manager', 'lead', 'dev', 'qa', 'viewer', 'custom'));
+    `,
+  },
 ]);

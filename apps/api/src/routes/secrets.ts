@@ -10,7 +10,7 @@ export function secretRoutes(app: FastifyInstance, { vault, limiter, config }: S
   app.get('/secrets', async (request) => {
     const auth = requireAuth(request);
     const { projectId, domain } = listSecretsQuery.parse(request.query);
-    return vault.listSecrets(auth.user.id, projectId, domain, auth.via === 'agent_key');
+    return vault.listSecretsWithCapabilities(auth.user.id, projectId, domain, auth.via === 'agent_key');
   });
 
   app.post('/secrets', async (request, reply) => {

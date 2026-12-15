@@ -1,8 +1,17 @@
 import {
-  canCreateProject, canCreateSecret, canGrantAccess, canManageAgentCredentials, canManageProjectMembers,
-  canMoveSecret, canPreserveSecretGrant, canRevokeAccess, canRotateDeksForUser, evaluateProjectAccess,
-  evaluateSecretAccess, hasAccess, resolveTargetProject, isPrivateProject,
+  canCreateProject, canCreateSecret, canGrantAccess, canManageAgentCredentials, canManageCategories,
+  canManageProjectMembers, canManageProjectRole, canMoveSecret, canPreserveSecretGrant, canRevokeAccess,
+  canRotateDeksForUser, evaluateProjectAccess, evaluateSecretAccess, hasAccess, isAgentEmail,
+  isPrivateProject, resolveTargetProject,
 } from './access.js';
+import {
+  attachProjectCapabilities, evaluateAccountCapabilities, evaluateSecretCapabilities, explainProjectAccess,
+  queryEligiblePrincipals, queryProjectMemberDetails,
+} from './capabilities.js';
+import type {
+  AccountCapabilities, EligiblePrincipals, ProjectAccessReport, ProjectCapabilities, ProjectMemberDetail,
+  SecretCapabilities,
+} from './capabilities.js';
 import type { MoveDestination } from './access.js';
 import { makeAuditEvent } from './audit.js';
 import type { SnapshotScope, VaultChange, VaultCrypto, VaultLock, VaultStore } from './ports.js';
@@ -89,7 +98,8 @@ export interface CreateCategory {
 }
 
 export interface AddProjectMember {
-  userId: Id;
+  userId?: Id;
+  email?: string;
   role: ProjectRole;
 }
 
@@ -673,7 +683,7 @@ export class VaultService {
     return this.store.withLocks([`project:${projectId}`], async () => {
       const snapshot = await this.store.read({ projects: [projectId] });
       if (!snapshot.projects.has(projectId)) throw new DomainError('NOT_FOUND');
-      approve(hasAccess(evaluateProjectAccess(snapshot, actorId, projectId), 'share'));
+      approve(canManageCategories(snapshot, actorId, projectId));
       approve(this.allowPersonalWrite(snapshot, projectId));
       if ([...snapshot.categories.values()].some((existing) =>
         existing.projectId === projectId && existing.slug === slug)) throw new DomainError('CONFLICT');
@@ -686,13 +696,23 @@ export class VaultService {
   }
 
   async addProjectMember(actorId: Id, projectId: Id, input: AddProjectMember): Promise<ProjectMember> {
-    const member: ProjectMember = { projectId, userId: required(input.userId), role: input.role };
     return this.store.withLocks([`project:${projectId}`], async () => {
       const snapshot = await this.store.read({ projects: [projectId] });
       const project = snapshot.projects.get(projectId);
       if (!project) throw new DomainError('NOT_FOUND');
-      approve(canManageProjectMembers(snapshot, actorId, projectId));
-      if (snapshot.users.get(member.userId)?.status !== 'active') throw new DomainError('INVALID_INPUT');
+      approve(canManageProjectRole(snapshot, actorId, projectId, input.role));
+      let targetUser: User | undefined;
+      if (input.userId) {
+        targetUser = snapshot.users.get(required(input.userId));
+      } else if (input.email) {
+        const wanted = normalizeEmail(required(input.email));
+        targetUser = [...snapshot.users.values()].find((u) => normalizeEmail(u.email) === wanted);
+      } else {
+        throw new DomainError('INVALID_INPUT');
+      }
+      if (!targetUser || targetUser.status !== 'active') throw new DomainError('INVALID_INPUT');
+      if (isAgentEmail(targetUser.email)) throw new DomainError('FORBIDDEN');
+      const member: ProjectMember = { projectId, userId: targetUser.id, role: input.role };
       if (snapshot.projectMembers.some((existing) =>
         existing.projectId === projectId && existing.userId === member.userId)) throw new DomainError('CONFLICT');
       await this.commit({
@@ -707,21 +727,93 @@ export class VaultService {
   async removeProjectMember(actorId: Id, projectId: Id, userId: Id): Promise<void> {
     const targetUserId = required(userId);
     return this.store.withLocks([`project:${projectId}`], async () => {
-      const snapshot = await this.store.read({ projects: [projectId] });
+      const snapshot = await this.store.read({ projects: [projectId], secrets: {}, envelopes: false });
       const project = snapshot.projects.get(projectId);
       if (!project) throw new DomainError('NOT_FOUND');
-      approve(canManageProjectMembers(snapshot, actorId, projectId));
       const members = snapshot.projectMembers.filter((member) => member.projectId === projectId);
       const target = members.find((member) => member.userId === targetUserId);
       if (!target) throw new DomainError('NOT_FOUND');
+      approve(canManageProjectRole(snapshot, actorId, projectId, target.role));
       if (target.role === 'project_admin' && !members.some((m) => m.role === 'project_admin' && m.userId !== targetUserId && snapshot.users.get(m.userId)?.status === 'active')) {
         throw new DomainError('CONFLICT');
       }
+      const directGrants = [...snapshot.grants.values()].filter((grant) =>
+        grant.revokedAt == null && grant.principalType === 'user' && grant.principalId === targetUserId &&
+        resolveTargetProject(snapshot, grant)?.id === projectId);
+      const revoked = this.revoke(directGrants, actorId, 'manual');
       await this.commit({
         removedProjectMembers: [{ projectId, userId: targetUserId }],
-        audit: [this.event(actorId, 'project.member_removed', projectId, { userId: targetUserId })],
+        ...(revoked.grants.length ? { grants: revoked.grants } : {}),
+        audit: [...revoked.audit, this.event(actorId, 'project.member_removed', projectId, { userId: targetUserId })],
       });
     });
+  }
+
+  /** Super admins promote or demote server admins; nobody changes their own role or another super_admin. */
+  async setUserRole(actorId: Id, userId: Id, systemRole: 'admin' | 'user'): Promise<User> {
+    if (systemRole !== 'admin' && systemRole !== 'user') throw new DomainError('INVALID_INPUT');
+    const target = await this.getUser(userId);
+    if (!target || target.status === 'deleted') throw new DomainError('NOT_FOUND');
+    return this.store.withLocks([`email:${normalizeEmail(target.email)}`], async () => {
+      const snapshot = await this.store.read({ projects: [] });
+      const actor = snapshot.users.get(actorId);
+      const current = snapshot.users.get(userId);
+      approve(actor?.status === 'active' && actor.systemRole === 'super_admin' && actorId !== userId);
+      if (!current || current.status === 'deleted') throw new DomainError('NOT_FOUND');
+      approve(current.systemRole !== 'super_admin');
+      if (isAgentEmail(current.email)) throw new DomainError('FORBIDDEN');
+      const updated: User = { ...current, systemRole };
+      await this.commit({
+        users: [updated],
+        audit: [this.event(actorId, 'user.role_changed', userId, { previous: current.systemRole, current: systemRole })],
+      });
+      return updated;
+    });
+  }
+
+  async getAccountCapabilities(actorId: Id): Promise<AccountCapabilities> {
+    return evaluateAccountCapabilities(await this.store.read({ projects: 'all' }), actorId, this.options);
+  }
+
+  async listProjectsWithCapabilities(actorId: Id, teamOnly = false): Promise<(Project & { membershipRole?: ProjectRole; capabilities: ProjectCapabilities })[]> {
+    const snapshot = await this.store.read({ projects: 'all', secrets: {}, envelopes: false });
+    const active = snapshot.users.get(actorId)?.status === 'active';
+    return [...snapshot.projects.values()]
+      .filter((project) =>
+        (!teamOnly || isTeamProject(snapshot, project.id)) &&
+        (hasAccess(evaluateProjectAccess(snapshot, actorId, project.id), 'see') ||
+          (active && snapshot.projectMembers.some((member) => member.projectId === project.id && member.userId === actorId))))
+      .map((project) => attachProjectCapabilities(snapshot, actorId, project, this.options));
+  }
+
+  async listSecretsWithCapabilities(
+    actorId: Id, projectId?: Id, domain?: string, teamOnly = false,
+  ): Promise<(SecretSummary & { effectiveAccess: ReturnType<typeof evaluateSecretAccess>; capabilities: SecretCapabilities })[]> {
+    const wanted = domain?.trim().toLowerCase();
+    const snapshot = this.store.readSecretDirectory
+      ? await this.store.readSecretDirectory(actorId, projectId, wanted)
+      : await this.store.read();
+    return [...snapshot.secrets.values()]
+      .filter((secret) => (projectId === undefined || secret.projectId === projectId) &&
+        (!teamOnly || isTeamProject(snapshot, secret.projectId)) &&
+        (wanted === undefined || secret.domain?.trim().toLowerCase() === wanted) &&
+        hasAccess(evaluateSecretAccess(snapshot, actorId, secret.id), 'see'))
+      .map((secret) => ({
+        ...withKnownBy(snapshot, actorId, secret),
+        ...evaluateSecretCapabilities(snapshot, actorId, secret.id, this.options),
+      }));
+  }
+
+  async listProjectMemberDetails(actorId: Id, projectId: Id): Promise<ProjectMemberDetail[]> {
+    return queryProjectMemberDetails(await this.store.read({ projects: [projectId] }), actorId, projectId);
+  }
+
+  async listEligiblePrincipals(actorId: Id, projectId: Id): Promise<EligiblePrincipals> {
+    return queryEligiblePrincipals(await this.store.read({ projects: [projectId] }), actorId, projectId);
+  }
+
+  async explainProjectAccess(actorId: Id, projectId: Id): Promise<ProjectAccessReport> {
+    return explainProjectAccess(await this.store.read({ projects: [projectId], secrets: {}, envelopes: false }), actorId, projectId);
   }
 
   async createGroup(actorId: Id, input: CreateGroup): Promise<Group> {

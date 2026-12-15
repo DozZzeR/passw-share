@@ -268,6 +268,11 @@ describe('AI Agent accounts, scoped API keys & read-only route ceiling', () => {
       payload: { label: 'escalate' },
     })).statusCode).toBe(403);
 
+    // Add secadmin as a project member first (active membership is required for shared project grants).
+    await t.call({
+      method: 'POST', url: `/projects/${closedProj.id}/members`, cookie: root.cookie,
+      payload: { userId: regularAdmin.userId, role: 'viewer' },
+    });
     // Granting secadmin only `see` is still insufficient (agent has `read`).
     await t.call({
       method: 'POST', url: '/grants', cookie: root.cookie,

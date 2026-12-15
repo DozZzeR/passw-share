@@ -35,11 +35,22 @@ describe('permission matrix', () => {
     const admin = await root();
     const alice = await onboard(admin, 'alice');
     const bob = await onboard(admin, 'bob');
-    const secret = await createSecret(alice, await personalProject(alice), 'alice-top-secret');
+    const personalSecret = await createSecret(alice, await personalProject(alice), 'alice-personal-only');
+    // Personal secrets cannot be shared directly.
+    expect((await call({
+      method: 'POST', url: '/grants', bearer: alice.bearer,
+      payload: { targetType: 'secret', targetId: personalSecret.id, principalType: 'user', principalId: bob.userId, level: 'see' },
+    })).statusCode).toBe(403);
+    expect((await call({ method: 'POST', url: `/secrets/${personalSecret.id}/reveal`, bearer: admin.bearer })).statusCode).toBe(403);
+
+    await call({ method: 'PATCH', url: `/admin/users/${alice.userId}/permissions`, bearer: admin.bearer, payload: { canCreateProjects: true } });
+    const sharedProj = (await call({ method: 'POST', url: '/projects', bearer: alice.bearer, payload: { name: 'TeamVault' } })).json<{ id: string }>();
+    await call({ method: 'POST', url: `/projects/${sharedProj.id}/members`, bearer: alice.bearer, payload: { email: 'bob@example.test', role: 'viewer' } });
+    const secret = await createSecret(alice, sharedProj.id, 'alice-top-secret');
 
     const grant = await call({
       method: 'POST', url: '/grants', bearer: alice.bearer,
-      payload: { targetType: 'secret', targetId: secret.id, principalType: 'user', principalId: bob.userId, level: 'see' },
+      payload: { targetType: 'secret', targetId: secret.id, projectId: sharedProj.id, principalType: 'user', principalId: bob.userId, level: 'see' },
     });
     expect(grant.statusCode).toBe(201);
 

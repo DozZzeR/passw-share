@@ -523,8 +523,8 @@ export class PostgresVaultStore implements VaultStore, AuditReader {
         ...(row.domain !== null ? { domain: row.domain } : {}),
       }]));
       const granteeIds = [...new Set([...relations.grants.values()].filter((g) => g.revokedAt == null && g.targetType === 'secret' && g.principalType === 'user' && secrets.has(g.targetId)).map((g) => g.principalId))];
-      const actors = await client.query<Pick<User, 'id' | 'name' | 'status' | 'systemRole'>>(
-        'SELECT id, name, status, system_role AS "systemRole" FROM users WHERE id = $1 OR id = ANY($2)', [actorId, granteeIds],
+      const actors = await client.query<Pick<User, 'id' | 'name' | 'email' | 'status' | 'systemRole'>>(
+        'SELECT id, name, email, status, system_role AS "systemRole" FROM users WHERE id = $1 OR id = ANY($2)', [actorId, granteeIds],
       );
       return { ...relations, users: new Map(actors.rows.map((user) => [user.id, user])), secrets };
     });

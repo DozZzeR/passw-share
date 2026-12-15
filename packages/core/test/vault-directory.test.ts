@@ -94,16 +94,17 @@ describe('VaultService directory, groups, workspaces & bootstrap', () => {
     const root = await vault.bootstrapSuperAdmin({ email: 'root@example.test', name: 'Root', passwordHash: 'h1' });
     const qa = await vault.registerUser({ email: 'qa@example.test', name: 'QA', passwordHash: 'h2' });
     const project = await vault.createProject(root.userId, { name: 'Portal' });
+    await vault.addProjectMember(root.userId, project.id, { userId: qa.userId, role: 'qa' });
     const secret = await vault.createSecret(root.userId, {
       projectId: project.id, title: 'Staging', payload: { password: 'qa-password' },
     });
     const personalSecret = await vault.createSecret(qa.userId, {
       projectId: qa.projectId, title: 'Private', payload: { password: 'my-private-password' },
     });
-    await vault.grantAccess(qa.userId, {
+    await expect(vault.grantAccess(qa.userId, {
       targetType: 'secret', targetId: personalSecret.id,
       principalType: 'user', principalId: root.userId, level: 'read',
-    });
+    })).rejects.toMatchObject({ code: 'FORBIDDEN' });
 
     const group = await vault.createGroup(root.userId, { name: 'QA Team' });
     const grant = await vault.grantAccess(root.userId, {

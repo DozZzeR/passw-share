@@ -16,7 +16,7 @@ describe('auth lifecycle', () => {
     const me = await call({ method: 'GET', url: '/me', cookie: cookieFrom(webLogin) });
     expect(me.statusCode).toBe(200);
     expect(me.headers['cache-control']).toBe('no-store');
-    expect(me.json()).toStrictEqual({
+    expect(me.json()).toMatchObject({
       id: ROOT.id, email: ROOT.email, name: 'Root', systemRole: 'super_admin', status: 'active',
       canCreateProjects: true,
     });

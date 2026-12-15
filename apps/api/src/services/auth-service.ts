@@ -250,6 +250,10 @@ export class AuthService {
     return toPublicUser(await this.vault.setUserPermissions(actorId, userId, input));
   }
 
+  async setUserRole(actorId: Id, userId: Id, systemRole: 'admin' | 'user'): Promise<PublicUser> {
+    return toPublicUser(await this.vault.setUserRole(actorId, userId, systemRole));
+  }
+
   /** Destroys the personal vault and memberships, then cuts every credential the user still holds. */
   async deleteUser(actorId: Id, userId: Id): Promise<void> {
     await this.vault.deleteUser(actorId, userId);

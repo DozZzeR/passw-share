@@ -24,6 +24,7 @@ export const refreshBody = z.object({ refreshToken: z.string().min(16).max(256) 
 export const connectCodeExchangeBody = z.object({ code: z.string().min(16).max(256) }).strict();
 export const statusBody = z.object({ status: z.enum(['active', 'disabled']) }).strict();
 export const permissionsBody = z.object({ canCreateProjects: z.boolean() }).strict();
+export const roleBody = z.object({ systemRole: z.enum(['admin', 'user']) }).strict();
 export const transferBody = z.object({ userId: id }).strict();
 
 export const createWorkspaceBody = z.object({ name: text, kind: z.enum(['company', 'client']) }).strict();
@@ -32,7 +33,8 @@ export const createProjectBody = z.object({ name: text, workspaceId: id.optional
 export const updateProjectBody = z.object({ name: text.optional(), description: projectDescription.optional() }).strict()
   .refine((body) => body.name !== undefined || body.description !== undefined, 'Nothing to update');
 export const createCategoryBody = z.object({ name: text, slug: z.string().max(64).optional() }).strict();
-export const addMemberBody = z.object({ userId: id, role: projectRole }).strict();
+export const addMemberBody = z.object({ userId: id.optional(), email: email.optional(), role: projectRole }).strict()
+  .refine((body) => Boolean(body.userId) !== Boolean(body.email), { path: ['email'], message: 'Provide either userId or email' });
 export const createGroupBody = z.object({ name: text }).strict();
 export const addGroupMemberBody = z.object({ userId: id }).strict();
 

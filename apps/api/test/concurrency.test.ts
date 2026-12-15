@@ -37,34 +37,30 @@ describe('parallel HTTP races', () => {
     expect(codes.filter((code) => code !== 201).every((code) => code === 400)).toBe(true);
   }, 30_000);
 
-  it('an edit made against a stale access list is a 409, and PATCH keeps reporting current access', async () => {
+  it('blocks direct grants on personal vaults under project-only sharing', async () => {
     const { call, root, onboard, personalProject, createSecret } = await setup();
     const admin = await root();
     const owner = await onboard(admin, 'oleg');
     const reader = await onboard(admin, 'raya');
     const secret = await createSecret(owner, await personalProject(owner));
-    const edit = (body: object) => call({ method: 'PATCH', url: `/secrets/${secret.id}`, bearer: owner.bearer,
-      payload: { title: 'Rotated', expectedVersion: 1, payload: { password: 'new-value' }, ...body } });
-    // A second client shares after the edit form opened with nobody listed.
     expect((await call({
       method: 'POST', url: '/grants', bearer: owner.bearer,
       payload: { targetType: 'secret', targetId: secret.id, principalType: 'user', principalId: reader.userId, level: 'read' },
-    })).statusCode).toBe(201);
-    expect((await edit({ sharesSeen: [] })).statusCode).toBe(409);
-    const saved = await edit({ sharesSeen: [reader.userId] });
-    expect(saved.statusCode).toBe(200);
-    expect(saved.json<{ knownBy?: { id: string }[] }>().knownBy?.map((u) => u.id)).toEqual([reader.userId]);
+    })).statusCode).toBe(403);
   }, 30_000);
 
   it('revoking a grant while reveals are in flight never leaves access behind', async () => {
-    const { call, root, onboard, personalProject, createSecret } = await setup();
+    const { call, root, onboard, createSecret } = await setup();
     const admin = await root();
     const owner = await onboard(admin, 'olga');
     const reader = await onboard(admin, 'rita');
-    const secret = await createSecret(owner, await personalProject(owner));
+    await call({ method: 'PATCH', url: `/admin/users/${owner.userId}/permissions`, bearer: admin.bearer, payload: { canCreateProjects: true } });
+    const proj = (await call({ method: 'POST', url: '/projects', bearer: owner.bearer, payload: { name: 'Race' } })).json<{ id: string }>();
+    await call({ method: 'POST', url: `/projects/${proj.id}/members`, bearer: owner.bearer, payload: { userId: reader.userId, role: 'viewer' } });
+    const secret = await createSecret(owner, proj.id);
     const grant = await call({
       method: 'POST', url: '/grants', bearer: owner.bearer,
-      payload: { targetType: 'secret', targetId: secret.id, principalType: 'user', principalId: reader.userId, level: 'read' },
+      payload: { targetType: 'secret', targetId: secret.id, projectId: proj.id, principalType: 'user', principalId: reader.userId, level: 'read' },
     });
     const grantId = grant.json<{ id: string }>().id;
 

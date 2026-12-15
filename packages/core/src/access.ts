@@ -1,14 +1,21 @@
 import { accessLevels, projectRoles } from './types.js';
 import type {
-  AccessGrant, AccessLevel, GrantRequest, GrantTarget, Id, Project, Secret, SecretDirectory, User, VaultSnapshot, Workspace,
+  AccessGrant, AccessLevel, GrantRequest, GrantTarget, Id, Project, ProjectRole, Secret, SecretDirectory, User,
+  VaultSnapshot, Workspace,
 } from './types.js';
+
+const AGENT_EMAIL_SUFFIX = '@agents.passwshare.local';
+
+export function isAgentEmail(email: string | undefined): boolean {
+  return typeof email === 'string' && email.toLowerCase().endsWith(AGENT_EMAIL_SUFFIX);
+}
 
 export function hasAccess(actual: AccessLevel, required: AccessLevel): boolean {
   const requiredRank = accessLevels.indexOf(required);
   return requiredRank >= 0 && accessLevels.indexOf(actual) >= requiredRank;
 }
 
-/** Personal vault scope: never visible to AI agent keys, never shared beyond explicit secret grants. */
+/** Personal vault scope: strictly private to its owner; never visible to AI agent keys or shared directly. */
 export function isPrivateProject(snapshot: SecretDirectory, project: Project): boolean {
   return privateScope(snapshot, project);
 }
@@ -20,6 +27,19 @@ function privateScope(snapshot: SecretDirectory, project: Project): boolean {
 function personalOwner(snapshot: SecretDirectory, project: Project): Id | undefined {
   const workspace = snapshot.workspaces.get(project.workspaceId);
   return project.isPersonal && workspace?.kind === 'personal' ? workspace.ownerUserId : undefined;
+}
+
+export function isProjectMember(snapshot: SecretDirectory, userId: Id, projectId: Id): boolean {
+  return snapshot.projectMembers.some((member) => member.projectId === projectId && member.userId === userId);
+}
+
+/**
+ * Project-only sharing invariant: human users must hold an active membership in a shared project to
+ * access its secrets via any grant (direct, group, or role). AI agent service accounts are blocked
+ * from human project membership and are scoped strictly by explicit read-only grants.
+ */
+export function isActiveMemberOrAgent(snapshot: SecretDirectory, userId: Id, projectId: Id): boolean {
+  return isProjectMember(snapshot, userId, projectId) || isAgentEmail(snapshot.users.get(userId)?.email);
 }
 
 export function resolveTargetProject(snapshot: VaultSnapshot, target: GrantTarget): Project | undefined {
@@ -47,7 +67,7 @@ function matchesRole(projectId: Id, roleId: Id): boolean {
   return projectRoles.some((role) => roleId === projectId + ':' + role);
 }
 
-function matchesPrincipal(
+export function matchesPrincipal(
   snapshot: SecretDirectory, userId: Id, projectId: Id, grant: AccessGrant,
 ): boolean {
   switch (grant.principalType) {
@@ -71,9 +91,14 @@ function evaluateScope(
   const personal = privateScope(snapshot, project);
   const owner = personalOwner(snapshot, project);
   if (personal) {
-    if (owner === userId) return 'share';
-    if (owner === undefined || secretId === undefined) return 'none';
-  } else if (snapshot.projectMembers.some((member) =>
+    // Project-only sharing: personal vault secrets belong exclusively to their owner.
+    return owner === userId ? 'share' : 'none';
+  }
+
+  // No active membership (or agent service account) in this shared project => no access from any source.
+  if (!isActiveMemberOrAgent(snapshot, userId, project.id)) return 'none';
+
+  if (snapshot.projectMembers.some((member) =>
     member.projectId === project.id && member.userId === userId && member.role === 'project_admin')) {
     // Server admins (super_admin included) manage projects but read secrets only as members or grantees.
     return 'share';
@@ -82,16 +107,11 @@ function evaluateScope(
   let access: AccessLevel = 'none';
   for (const grant of snapshot.grants.values()) {
     if (grant.revokedAt != null || !accessLevels.includes(grant.level)) continue;
-    if (personal) {
-      if (grant.targetType !== 'secret' || grant.targetId !== secretId ||
-          grant.principalType !== 'user' || grant.grantedBy !== owner) continue;
-    } else {
-      const coversScope =
-        (grant.targetType === 'project' && grant.targetId === project.id) ||
-        (categoryId !== undefined && grant.targetType === 'category' && grant.targetId === categoryId) ||
-        (secretId !== undefined && grant.targetType === 'secret' && grant.targetId === secretId);
-      if (!coversScope) continue;
-    }
+    const coversScope =
+      (grant.targetType === 'project' && grant.targetId === project.id) ||
+      (categoryId !== undefined && grant.targetType === 'category' && grant.targetId === categoryId) ||
+      (secretId !== undefined && grant.targetType === 'secret' && grant.targetId === secretId);
+    if (!coversScope) continue;
     if (matchesPrincipal(snapshot, userId, project.id, grant) && hasAccess(grant.level, access)) {
       access = grant.level;
     }
@@ -99,12 +119,12 @@ function evaluateScope(
   return access;
 }
 
-export function evaluateProjectAccess(snapshot: VaultSnapshot, userId: Id, projectId: Id): AccessLevel {
+export function evaluateProjectAccess(snapshot: SecretDirectory, userId: Id, projectId: Id): AccessLevel {
   const project = snapshot.projects.get(projectId);
   return project ? evaluateScope(snapshot, userId, project) : 'none';
 }
 
-export function evaluateCategoryAccess(snapshot: VaultSnapshot, userId: Id, categoryId: Id): AccessLevel {
+export function evaluateCategoryAccess(snapshot: SecretDirectory, userId: Id, categoryId: Id): AccessLevel {
   const category = snapshot.categories.get(categoryId);
   const project = category && snapshot.projects.get(category.projectId);
   return project ? evaluateScope(snapshot, userId, project, category.id) : 'none';
@@ -129,7 +149,9 @@ function evaluateTargetAccess(snapshot: VaultSnapshot, userId: Id, target: Grant
 
 function validPrincipal(snapshot: VaultSnapshot, project: Project, request: GrantRequest): boolean {
   switch (request.principalType) {
-    case 'user': return snapshot.users.get(request.principalId)?.status === 'active';
+    case 'user':
+      return snapshot.users.get(request.principalId)?.status === 'active' &&
+        isActiveMemberOrAgent(snapshot, request.principalId, project.id);
     case 'group': return snapshot.groups.has(request.principalId);
     case 'project_role': return matchesRole(project.id, request.principalId);
     default: return false;
@@ -144,14 +166,15 @@ function mayManageGrant(snapshot: VaultSnapshot, actorId: Id, project: Project, 
 
 export function canGrantAccess(snapshot: VaultSnapshot, actorId: Id, request: GrantRequest): boolean {
   const project = resolveTargetProject(snapshot, request);
-  return !!project && mayManageGrant(snapshot, actorId, project, request) &&
-    (!privateScope(snapshot, project) || (request.targetType === 'secret' && request.principalType === 'user')) &&
+  // Strict project-only sharing: personal vaults never accept grants.
+  if (!project || privateScope(snapshot, project)) return false;
+  return mayManageGrant(snapshot, actorId, project, request) &&
     validPrincipal(snapshot, project, request);
 }
 
 export function canRevokeAccess(snapshot: VaultSnapshot, actorId: Id, grant: GrantRequest): boolean {
   const project = resolveTargetProject(snapshot, grant);
-  // Cleanup remains possible if the principal has been disabled, removed or moved.
+  // Cleanup remains possible if the principal has been disabled, removed or moved (or for legacy personal grants).
   return !!project && mayManageGrant(snapshot, actorId, project, grant);
 }
 
@@ -169,7 +192,7 @@ export function canCreateProject(snapshot: VaultSnapshot, actorId: Id, workspace
 }
 
 export function canCreateSecret(
-  snapshot: VaultSnapshot, actorId: Id, scope: MoveDestination,
+  snapshot: SecretDirectory, actorId: Id, scope: MoveDestination,
 ): boolean {
   if (scope.categoryId === undefined) {
     return hasAccess(evaluateProjectAccess(snapshot, actorId, scope.projectId), 'write');
@@ -179,7 +202,7 @@ export function canCreateSecret(
 }
 
 export function canMoveSecret(
-  snapshot: VaultSnapshot, actorId: Id, secretId: Id, destination: MoveDestination,
+  snapshot: SecretDirectory, actorId: Id, secretId: Id, destination: MoveDestination,
 ): boolean {
   const secret = snapshot.secrets.get(secretId);
   if (!secret || !hasAccess(evaluateSecretAccess(snapshot, actorId, secret.id), 'write') ||
@@ -206,24 +229,52 @@ export function canPreserveSecretGrant(
 ): boolean {
   const source = resolveTargetProject(snapshot, grant);
   const project = snapshot.projects.get(moved.projectId);
-  if (!source || !project || grant.targetType !== 'secret' || grant.targetId !== moved.id ||
+  if (!source || !project || privateScope(snapshot, source) || privateScope(snapshot, project) ||
+      grant.targetType !== 'secret' || grant.targetId !== moved.id ||
       !validPrincipal(snapshot, source, grant)) return false;
   const access = evaluateProjectAccess(snapshot, actorId, project.id);
   if (!hasAccess(access, 'share') || !hasAccess(access, grant.level) ||
       !hasAccess(grant.level, 'see')) return false;
-  for (const scope of [source, project]) {
-    if (privateScope(snapshot, scope) &&
-        (grant.principalType !== 'user' || personalOwner(snapshot, scope) !== grant.grantedBy)) return false;
-  }
   return validPrincipal(snapshot, project, grant);
 }
 
-export function canManageProjectMembers(snapshot: VaultSnapshot, actorId: Id, projectId: Id): boolean {
+const PRIVILEGED_PROJECT_ROLES = new Set<ProjectRole>(['project_admin', 'member_manager']);
+
+export function isProjectAdmin(snapshot: SecretDirectory, actorId: Id, projectId: Id): boolean {
+  return snapshot.projectMembers.some((member) =>
+    member.projectId === projectId && member.userId === actorId && member.role === 'project_admin');
+}
+
+export function isMemberManager(snapshot: SecretDirectory, actorId: Id, projectId: Id): boolean {
+  return snapshot.projectMembers.some((member) =>
+    member.projectId === projectId && member.userId === actorId && member.role === 'member_manager');
+}
+
+export function canManageProjectMembers(snapshot: SecretDirectory, actorId: Id, projectId: Id): boolean {
   const actor = snapshot.users.get(actorId);
   const project = snapshot.projects.get(projectId);
   if (actor?.status !== 'active' || !project || privateScope(snapshot, project)) return false;
-  return actor.systemRole === 'super_admin' || snapshot.projectMembers.some((member) =>
-    member.projectId === project.id && member.userId === actorId && member.role === 'project_admin');
+  return actor.systemRole === 'super_admin' ||
+    isProjectAdmin(snapshot, actorId, project.id) ||
+    isMemberManager(snapshot, actorId, project.id);
+}
+
+/** Only project_admin or super_admin may assign/remove privileged roles (project_admin, member_manager). */
+export function canManageProjectRole(
+  snapshot: SecretDirectory, actorId: Id, projectId: Id, role: ProjectRole,
+): boolean {
+  if (!canManageProjectMembers(snapshot, actorId, projectId)) return false;
+  if (!PRIVILEGED_PROJECT_ROLES.has(role)) return true;
+  const actor = snapshot.users.get(actorId);
+  return actor?.systemRole === 'super_admin' || isProjectAdmin(snapshot, actorId, projectId);
+}
+
+export function canManageCategories(snapshot: SecretDirectory, actorId: Id, projectId: Id): boolean {
+  const actor = snapshot.users.get(actorId);
+  const project = snapshot.projects.get(projectId);
+  if (actor?.status !== 'active' || !project) return false;
+  return hasAccess(evaluateProjectAccess(snapshot, actorId, projectId), 'share') ||
+    (!privateScope(snapshot, project) && isMemberManager(snapshot, actorId, projectId));
 }
 
 /**

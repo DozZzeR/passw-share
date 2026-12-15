@@ -15,6 +15,7 @@ const scope: Validator = (value) => value === 'project' || value === 'category' 
 const reason: Validator = (value) => value === 'manual' || value === 'moved' || value === 'deleted';
 const teamWorkspaceKind: Validator = (value) => value === 'company' || value === 'client';
 const role: Validator = (value) => projectRoles.some((candidate) => candidate === value);
+const systemRole: Validator = (value) => value === 'super_admin' || value === 'admin' || value === 'user';
 const userStatus: Validator = (value) => value === 'active' || value === 'disabled' || value === 'invited';
 const secretMeta = { projectId: id, categoryId: nullableId, version };
 const secretRevealMeta = { ...secretMeta, keyId: optionalId };
@@ -79,6 +80,7 @@ const schemas: {
   'auth.refresh_replayed': { target: 'user', fields: {} },
   'user.invited': { target: 'user', fields: { email } },
   'user.permissions_changed': { target: 'user', fields: { canCreateProjects: bool } },
+  'user.role_changed': { target: 'user', fields: { previous: systemRole, current: systemRole } },
   'user.deleted': { target: 'user', fields: { personalProjectId: nullableId, secretsDestroyed: epoch } },
   'project.transferred': { target: 'project', fields: { toUserId: id, demotedUserIds: ids } },
   'project.updated': { target: 'project', fields: { fields: (value) => Array.isArray(value) && value.length <= 2 && value.every((f) => f === 'name' || f === 'description') } },

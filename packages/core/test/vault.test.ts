@@ -51,6 +51,10 @@ function world() {
       { userId: 'owner', projectId: 'beta', role: 'project_admin' },
       { userId: 'reader', projectId: 'alpha', role: 'dev' },
       { userId: 'reader', projectId: 'beta', role: 'qa' },
+      { userId: 'writer', projectId: 'alpha', role: 'dev' },
+      { userId: 'writer', projectId: 'beta', role: 'dev' },
+      { userId: 'delegate', projectId: 'alpha', role: 'viewer' },
+      { userId: 'delegate', projectId: 'beta', role: 'viewer' },
       { userId: 'delegate', projectId: 'private', role: 'project_admin' },
     ] as const,
   };
@@ -89,7 +93,7 @@ describe('vault access and lifecycle', () => {
     expect(await vault.listSecrets('reader', undefined, undefined, true)).toEqual([]);
     await expect(vault.revealSecret('reader', secret.id, { keyId: 'test-agent-key' })).rejects.toMatchObject(forbidden);
     expect(decryptSecret).not.toHaveBeenCalled();
-    expect(await vault.revealSecret('reader', secret.id)).toEqual(revealedWithUrl);
+    await expect(vault.revealSecret('reader', secret.id)).rejects.toMatchObject(forbidden);
   });
 
   it('can preserve, replace and explicitly clear an existing URL without revealing it in summaries', async () => {
@@ -205,16 +209,15 @@ describe('vault access and lifecycle', () => {
     await expect(vault.revealSecret('root', shared.id)).rejects.toMatchObject(forbidden);
     expect(decryptSecret).not.toHaveBeenCalled();
 
-    const direct = await shareSecret(shared.id, 'root', 'share');
+    // Strict project-only sharing: personal vaults never accept direct grants, even from their owner.
+    await expect(shareSecret(shared.id, 'root', 'share')).rejects.toMatchObject(forbidden);
+    await expect(shareSecret(shared.id, 'reader', 'read')).rejects.toMatchObject(forbidden);
     expect(evaluateProjectAccess(await store.read(), 'root', 'private')).toBe('none');
-    expect(await vault.listSecrets('root', 'private')).toEqual([shared]);
-    expect(await vault.revealSecret('root', shared.id)).toEqual(revealedWithUrl);
-    await expect(shareSecret(shared.id, 'reader', 'see', 'root')).rejects.toMatchObject(forbidden);
-    await expect(vault.revokeAccess('root', direct.id)).rejects.toMatchObject(forbidden);
-    await expect(shareSecret(shared.id, 'disabled')).rejects.toMatchObject(forbidden);
-    expect(await vault.revokeAccess('owner', direct.id)).toBe(true);
-    await expect(vault.revealSecret('root', shared.id)).rejects.toMatchObject(forbidden);
-    expect(decryptSecret).toHaveBeenCalledTimes(1);
+    expect(await vault.listSecrets('root', 'private')).toEqual([]);
+    // Owner can still revoke legacy seeded personal grants for cleanup.
+    expect(await vault.revokeAccess('owner', 'legacy-project')).toBe(true);
+    await expect(vault.revokeAccess('root', 'legacy-group')).rejects.toMatchObject(forbidden);
+    expect(decryptSecret).not.toHaveBeenCalled();
     expect(await vault.listSecrets('owner', 'private')).toHaveLength(2);
   });
 
@@ -347,7 +350,7 @@ describe('vault access and lifecycle', () => {
     await vault.grantAccess('owner', {
       targetType: 'project', targetId: 'beta', principalType: 'user', principalId: 'writer', level: 'write',
     });
-    await shareSecret(personalSecret.id, 'writer', 'write');
+    await expect(shareSecret(personalSecret.id, 'writer', 'write')).rejects.toMatchObject(forbidden);
     await shareSecret(teamSecret.id, 'writer', 'write');
     await expect(vault.moveSecret('writer', personalSecret.id, {
       expectedVersion: 1, projectId: 'beta',
@@ -359,7 +362,7 @@ describe('vault access and lifecycle', () => {
 
   it('copies a readable secret independently into a writable project without linking future updates', async () => {
     const { store, vault, create, shareSecret } = setup();
-    const secret = await create('private');
+    const secret = await create('alpha');
     await vault.grantAccess('owner', {
       targetType: 'project', targetId: 'beta', principalType: 'user', principalId: 'writer', level: 'write',
     });
@@ -379,72 +382,56 @@ describe('vault access and lifecycle', () => {
     expect(store.readAudit().some((e) => e.action === 'secret.created' && e.targetId === copied.id && e.actorId === 'writer')).toBe(true);
   });
 
-  it('reports knownBy names and count only to the personal vault owner for active read+ grants', async () => {
+  it('enforces active membership invariant and atomically revokes direct grants on member removal', async () => {
     const { vault, create, shareSecret } = setup();
-    const secret = await create('private');
-    expect((await vault.listSecrets('owner', 'private'))[0]?.knownBy).toBeUndefined();
-    await shareSecret(secret.id, 'reader', 'see');
-    expect((await vault.listSecrets('owner', 'private'))[0]?.knownBy).toBeUndefined();
-    const readGrant = await shareSecret(secret.id, 'reader', 'read');
-    await shareSecret(secret.id, 'writer', 'write');
-    const ownerView = (await vault.listSecrets('owner', 'private'))[0];
-    expect(ownerView?.knownBy).toHaveLength(2);
-    expect(ownerView?.knownBy?.map((u) => u.id).sort()).toEqual(['reader', 'writer']);
-    // Recipients never see who else has access.
-    const recipientView = (await vault.listSecrets('reader'))[0];
-    expect(recipientView?.knownBy).toBeUndefined();
-    await vault.revokeAccess('owner', readGrant.id);
-    expect((await vault.listSecrets('owner', 'private'))[0]?.knownBy?.map((u) => u.id)).toEqual(['writer']);
-    // A grantee with share on a personal secret cannot use revokeShares to revoke the owner's grants.
-    await shareSecret(secret.id, 'writer', 'share');
-    await expect(vault.updateSecret('writer', secret.id, {
-      expectedVersion: 1, title: secret.title, revokeShares: true, payload,
-    })).rejects.toMatchObject(forbidden);
-    // Updating with revokeShares: true revokes remaining active shares atomically.
-    await vault.updateSecret('owner', secret.id, {
-      expectedVersion: 1, title: secret.title, revokeShares: true, payload: { password: 'rotated-private-password' },
-    });
-    expect((await vault.listSecrets('owner', 'private'))[0]?.knownBy).toBeUndefined();
-    await expect(vault.revealSecret('writer', secret.id)).rejects.toMatchObject(forbidden);
-  });
-
-  it('keeps knownBy in the update result so a second edit still offers the revoke', async () => {
-    const { vault, create, shareSecret } = setup();
-    const secret = await create('private');
+    const secret = await create('alpha');
     await shareSecret(secret.id, 'reader', 'read');
-    const first = await vault.updateSecret('owner', secret.id, {
-      expectedVersion: 1, title: 'Notes only', payload, sharesSeen: ['reader'],
+    await vault.grantAccess('owner', {
+      targetType: 'project', targetId: 'alpha', principalType: 'group', principalId: 'staff', level: 'read',
     });
-    expect(first.knownBy?.map((u) => u.id)).toEqual(['reader']);
-    const second = await vault.updateSecret('owner', secret.id, {
-      expectedVersion: first.version, title: 'Notes only', revokeShares: true, sharesSeen: ['reader'],
-      payload: { password: 'rotated-after-second-edit' },
-    });
-    expect(second.knownBy).toBeUndefined();
-    await expect(vault.revealSecret('reader', secret.id)).rejects.toMatchObject(forbidden);
-  });
-
-  it('rejects an update whose shown access list is stale, in both directions', async () => {
-    const { vault, create, shareSecret } = setup();
-    const secret = await create('private');
-    // Client A opened the form with nobody shown; client B shares meanwhile.
-    await shareSecret(secret.id, 'reader', 'read');
-    await expect(vault.updateSecret('owner', secret.id, {
-      expectedVersion: 1, title: secret.title, sharesSeen: [], payload: { password: 'rotated' },
-    })).rejects.toMatchObject({ code: 'VERSION_CONFLICT' });
-    // Client A saw only 'reader' and chose to revoke; 'writer' was added meanwhile and must not be revoked blindly.
-    await shareSecret(secret.id, 'writer', 'write');
-    await expect(vault.updateSecret('owner', secret.id, {
-      expectedVersion: 1, title: secret.title, revokeShares: true, sharesSeen: ['reader'], payload: { password: 'rotated' },
-    })).rejects.toMatchObject({ code: 'VERSION_CONFLICT' });
     expect(await vault.revealSecret('reader', secret.id)).toEqual(revealedWithUrl);
-    // With the current list the same request goes through.
-    await vault.updateSecret('owner', secret.id, {
-      expectedVersion: 1, title: secret.title, revokeShares: true, sharesSeen: ['writer', 'reader'], payload: { password: 'rotated' },
-    });
-    await expect(vault.revealSecret('writer', secret.id)).rejects.toMatchObject(forbidden);
+    // Removing reader cuts both direct and group access immediately.
+    await vault.removeProjectMember('owner', 'alpha', 'reader');
+    await expect(vault.revealSecret('reader', secret.id)).rejects.toMatchObject(forbidden);
+    // Direct grants cannot be issued to a non-member human user.
+    await expect(shareSecret(secret.id, 'reader', 'read')).rejects.toMatchObject(forbidden);
   });
 
+  it('supports member_manager without secret access, exact-email add, capabilities, and explainProjectAccess', async () => {
+    const { vault, create } = setup();
+    const secret = await create('alpha');
+    await vault.removeProjectMember('owner', 'alpha', 'delegate');
+    await vault.addProjectMember('owner', 'alpha', { email: 'delegate@example.test', role: 'member_manager' });
+    // member_manager can manage categories and regular members, but has ZERO secret access and cannot grant or touch privileged roles.
+    await expect(vault.revealSecret('delegate', secret.id)).rejects.toMatchObject(forbidden);
+    await expect(vault.grantAccess('delegate', {
+      targetType: 'project', targetId: 'alpha', principalType: 'user', principalId: 'delegate', level: 'read',
+    })).rejects.toMatchObject(forbidden);
+    await expect(vault.addProjectMember('delegate', 'alpha', { userId: 'root', role: 'project_admin' })).rejects.toMatchObject(forbidden);
+    await expect(vault.removeProjectMember('delegate', 'alpha', 'owner')).rejects.toMatchObject(forbidden);
+    const cat = await vault.createCategory('delegate', 'alpha', { name: 'Ops' });
+    expect(cat.slug).toBe('ops');
+    await vault.removeProjectMember('delegate', 'alpha', 'reader');
+    await vault.addProjectMember('delegate', 'alpha', { email: 'reader@example.test', role: 'viewer' });
+
+    const [alphaForDelegate] = (await vault.listProjectsWithCapabilities('delegate')).filter((p) => p.id === 'alpha');
+    expect(alphaForDelegate?.capabilities).toMatchObject({
+      view: true, secretsBrowse: false, membersManage: true, categoriesManage: true, accessManage: false,
+    });
+
+    await vault.grantAccess('owner', {
+      targetType: 'project', targetId: 'alpha', principalType: 'group', principalId: 'staff', level: 'read',
+    });
+    const report = await vault.explainProjectAccess('owner', 'alpha');
+    const readerEntry = report.members.find((m) => m.userId === 'reader');
+    expect(readerEntry?.effectiveLevel).toBe('read');
+    expect(readerEntry?.sources.some((s) => s.kind === 'group')).toBe(true);
+
+    // Super admin role promotion/demotion.
+    await expect(vault.setUserRole('owner', 'reader', 'admin')).rejects.toMatchObject(forbidden);
+    expect((await vault.setUserRole('root', 'reader', 'admin')).systemRole).toBe('admin');
+    expect((await vault.setUserRole('root', 'reader', 'user')).systemRole).toBe('user');
+  });
   it('keeps existing personal vaults read/export-only when allowPersonalVaults is false', async () => {
     const store = new InMemoryVaultStore(world());
 

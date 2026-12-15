@@ -2,6 +2,7 @@ export * from './types.js';
 export type { PersonalLayout, PersonalFolder, SavedLayout } from './personal-layout.js';
 export * from './ports.js';
 export * from './access.js';
+export * from './capabilities.js';
 export * from './audit.js';
 export { KeyRing, createVaultCrypto, encryptSecret, decryptSecret, rewrapDek } from './crypto.js';
 export * from './vault.js';

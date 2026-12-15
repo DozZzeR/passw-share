@@ -75,6 +75,7 @@ describe('VaultService management additions', () => {
   it('blocks users with only a share grant from managing project members or self-promoting to project_admin', async () => {
     const { vault } = setup();
     const project = await vault.createProject('owner', { name: 'Closed' });
+    await vault.addProjectMember('owner', project.id, { userId: 'member', role: 'dev' });
     await vault.grantAccess('owner', {
       targetType: 'project', targetId: project.id, principalType: 'user', principalId: 'member', level: 'share',
     });

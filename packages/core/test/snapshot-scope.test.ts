@@ -12,6 +12,8 @@ describe('narrowSnapshot via scoped store reads', () => {
     const vault = new VaultService(store, crypto);
     const a = await vault.createProject('owner', { name: 'A' });
     const b = await vault.createProject('owner', { name: 'B' });
+    await vault.addProjectMember('owner', a.id, { userId: 'friend', role: 'viewer' });
+    await vault.addProjectMember('owner', b.id, { userId: 'friend', role: 'viewer' });
     const cat = await vault.createCategory('owner', a.id, { name: 'Prod' });
     const s1 = await vault.createSecret('owner', { projectId: a.id, categoryId: cat.id, title: 'one', domain: 'Mail.Test', payload: { password: 'x' } });
     const s2 = await vault.createSecret('owner', { projectId: a.id, title: 'two', domain: 'other.test', payload: { password: 'y' } });

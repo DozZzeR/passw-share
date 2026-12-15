@@ -82,6 +82,8 @@ function setup() {
       { projectId: 'alpha', userId: 'owner', role: 'project_admin' },
       { projectId: 'beta', userId: 'owner', role: 'project_admin' },
       { projectId: 'alpha', userId: 'alpha-admin', role: 'project_admin' },
+      { projectId: 'alpha', userId: 'reader', role: 'viewer' },
+      { projectId: 'beta', userId: 'reader', role: 'viewer' },
     ],
   });
   const old = new VaultService(store, createVaultCrypto(new KeyRing({ 1: keys[1] }, 1)));
