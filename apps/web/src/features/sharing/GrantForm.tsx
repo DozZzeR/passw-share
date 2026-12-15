@@ -44,7 +44,7 @@ export function GrantForm({
     return (
       <section aria-label="Grant access">
         <h3>Grant access</h3>
-        <p className="pws-hint">Personal vault secrets cannot be shared directly. Move or copy a secret into a shared project to grant access.</p>
+        <p className="pws-hint">Personal vault secrets cannot be shared directly. Move or copy a secret into a shared vault to grant access.</p>
       </section>
     );
   }
@@ -80,7 +80,7 @@ export function GrantForm({
       <ErrorBanner error={error} />
       <SelectField label="Target type" value={targetType} onValueChange={setTargetType} options={options(targetTypes)} />
       <Field
-        label={targetType === 'project' ? 'Target ID (defaults to selected project)' : `Target ${targetType} ID`}
+        label={targetType === 'project' ? 'Target ID (defaults to this vault)' : `Target ${targetType} ID`}
         value={targetInput} onValueChange={setTargetInput} error={fields.targetId}
         list={targetType === 'category' ? 'pws-project-categories' : undefined}
       />

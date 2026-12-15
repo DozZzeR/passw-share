@@ -19,7 +19,7 @@ interface UserStatusFormProps {
   directory: AdminUsers;
 }
 
-/** One row per user: status, the right to create projects, and deletion, all in one place. */
+/** One row per user: status, the right to create vaults, server role and deletion, all in one place. */
 export function UserStatusForm({ currentUser, directory }: UserStatusFormProps) {
   const { users, loaded, loadError, upsert, remove } = directory;
   const [guardError, setGuardError] = useState<string | null>(null);
@@ -67,36 +67,39 @@ export function UserStatusForm({ currentUser, directory }: UserStatusFormProps) 
       {guardError ? <p role="alert">{guardError}</p> : null}
       {soleOwner ? (
         <p role="alert">
-          This user is the only project admin of a shared project. Transfer it in “Shared projects” first.
+          This user is the only vault admin of a shared vault. Transfer it under Vaults first.
         </p>
       ) : null}
       {notice ? <p role="status">{notice}</p> : null}
       {users.length > 0 ? (
-        <ul aria-label="Directory users" className="pws-user-list">
+        <ul aria-label="Directory users" className="pws-user-list pws-people">
           {users.map((item) => {
             const allowed = canManageUser(currentUser, item);
             return (
               <li key={item.id} data-testid={`admin-user-${item.id}`}>
-                <span className="pws-user-list__who">
-                  {item.email} <code>{item.id}</code>
+                <span className="pws-people__who" title={item.id}>
+                  <strong>{item.name || item.email}</strong>
+                  <small>{item.email}</small>
+                  <span className="pws-people__tags">
+                    <Badge tone="info">{item.systemRole}</Badge>
+                    <Badge tone={item.status === 'disabled' ? 'warn' : 'neutral'}>{item.status}</Badge>
+                  </span>
                 </span>
-                <Badge tone="info">{item.systemRole}</Badge>
-                <Badge tone={item.status === 'disabled' ? 'warn' : 'neutral'}>{item.status}</Badge>
                 {item.status === 'invited' ? (
                   <>
-                    <Button disabled={pending || !allowed} onClick={() => applyStatus(item.id, 'active')}>
+                    <Button className="pws-btn--sm" disabled={pending || !allowed} onClick={() => applyStatus(item.id, 'active')}>
                       Activate
                     </Button>
-                    <Button variant="danger" disabled={pending || !allowed} onClick={() => applyStatus(item.id, 'disabled')}>
+                    <Button variant="danger" className="pws-btn--sm" disabled={pending || !allowed} onClick={() => applyStatus(item.id, 'disabled')}>
                       Disable
                     </Button>
                   </>
                 ) : item.status === 'active' ? (
-                  <Button variant="danger" disabled={pending || !allowed} onClick={() => applyStatus(item.id, 'disabled')}>
+                  <Button variant="danger" className="pws-btn--sm" disabled={pending || !allowed} onClick={() => applyStatus(item.id, 'disabled')}>
                     Disable
                   </Button>
                 ) : (
-                  <Button disabled={pending || !allowed} onClick={() => applyStatus(item.id, 'active')}>
+                  <Button className="pws-btn--sm" disabled={pending || !allowed} onClick={() => applyStatus(item.id, 'active')}>
                     Activate
                   </Button>
                 )}

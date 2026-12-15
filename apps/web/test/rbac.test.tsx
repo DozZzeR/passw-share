@@ -7,6 +7,7 @@ import { AdminPanel } from '../src/features/audit';
 import type { PublicUser } from '../src/shared/model/types';
 import { adminUser, auditEvents, mockApi, regularUser, reply, sessionRoutes } from './mock-api';
 import type { MockCall } from './mock-api';
+import { navLink, openSecret, vaultTab } from './nav';
 
 const adminPaths = ['/audit-logs', '/auth/invitations', '/admin/'];
 const isAdminCall = (call: MockCall) => adminPaths.some((path) => call.path.startsWith(path));
@@ -19,18 +20,25 @@ const otherAdmin: PublicUser = {
 };
 
 describe('RBAC / admin isolation', () => {
-  it('hides the admin tab from a regular user and sends no admin requests', async () => {
+  it('hides server administration from a regular user and sends no admin requests', async () => {
     const api = mockApi(sessionRoutes(regularUser));
     const user = userEvent.setup();
     render(<App />);
     await screen.findByTestId('secret-s1');
 
-    const tabs = within(screen.getByRole('tablist'));
-    expect(tabs.queryByRole('tab', { name: 'Admin' })).not.toBeInTheDocument();
-    await user.click(tabs.getByRole('tab', { name: 'Sharing' }));
+    const nav = within(screen.getByRole('navigation', { name: 'Main' }));
+    expect(nav.queryByText('Server administration')).not.toBeInTheDocument();
+    expect(nav.queryByRole('link', { name: 'Audit log' })).not.toBeInTheDocument();
+    await user.click(await waitFor(() => navLink('Team Apollo')));
+    await user.click(await waitFor(() => vaultTab('Access')));
     await screen.findByRole('form', { name: 'Grant access' });
-    await user.click(tabs.getByRole('tab', { name: 'Vault' }));
-    await screen.findByTestId('secret-s1');
+    await user.click(vaultTab('Secrets'));
+    await screen.findByTestId('secret-s9');
+
+    // A typed admin URL does not open the admin pages either.
+    window.history.pushState(null, '', '/admin/audit');
+    window.dispatchEvent(new PopStateEvent('popstate'));
+    await waitFor(() => expect(window.location.pathname).not.toBe('/admin/audit'));
 
     expect(screen.queryByRole('region', { name: 'Audit log' })).not.toBeInTheDocument();
     expect(api.calls.filter(isAdminCall)).toEqual([]);
@@ -59,7 +67,7 @@ describe('RBAC / admin isolation', () => {
     });
     const user = userEvent.setup();
     render(<App />);
-    await user.click(await screen.findByRole('tab', { name: 'Admin' }));
+    await user.click(await waitFor(() => navLink('Audit log')));
 
     const log = await screen.findByRole('region', { name: 'Audit log' });
     expect(await within(log).findByText('secret.revealed')).toBeInTheDocument();
@@ -70,7 +78,8 @@ describe('RBAC / admin isolation', () => {
     expect(within(log).queryByText('secret.revealed')).not.toBeInTheDocument();
     expect(within(log).getByText('group.created')).toBeInTheDocument();
 
-    await user.type(screen.getByLabelText('Invitee email'), 'new@example.test');
+    await user.click(navLink('Users'));
+    await user.type(await screen.findByLabelText('Invitee email'), 'new@example.test');
     await user.click(screen.getByRole('button', { name: 'Create invitation' }));
     expect(await screen.findByTestId('invite-token')).toHaveTextContent('inv_once_abcdef0123456789');
     expect(api.callsTo('POST', '/auth/invitations')[0]?.body).toEqual({ email: 'new@example.test' });
@@ -97,7 +106,7 @@ describe('RBAC / admin isolation', () => {
     });
     const user = userEvent.setup();
     render(<App />);
-    await user.click(await screen.findByRole('tab', { name: 'Admin' }));
+    await user.click(await waitFor(() => navLink('Users')));
 
     // Self (a1) and higher/peer admin (a2) buttons are disabled for regular admin,
     // and manual User ID submission is blocked by the same guard without calling PATCH.
@@ -118,14 +127,16 @@ describe('RBAC / admin isolation', () => {
     await waitFor(() => expect(api.callsTo('PATCH', '/admin/users/u1/status')[0]?.body).toEqual({ status: 'disabled' }));
 
     // Create workspace
-    await user.type(screen.getByLabelText('Workspace name'), 'Globex');
+    await user.click(navLink('Vaults'));
+    await user.type(await screen.findByLabelText('Workspace name'), 'Globex');
     await user.selectOptions(screen.getByLabelText('Workspace kind'), 'client');
     await user.click(screen.getByRole('button', { name: 'Create workspace' }));
     expect(await screen.findByTestId('workspace-w9')).toHaveTextContent('Globex');
     expect(api.callsTo('POST', '/workspaces')[0]?.body).toEqual({ name: 'Globex', kind: 'client' });
 
     // Create group & add/remove member (DELETE returns updated Group)
-    await user.type(screen.getByLabelText('Group name'), 'Security');
+    await user.click(navLink('Groups'));
+    await user.type(await screen.findByLabelText('Group name'), 'Security');
     await user.click(screen.getByRole('button', { name: 'Create group' }));
     expect(await screen.findByTestId('group-grp2')).toHaveTextContent('Security');
 
@@ -152,7 +163,7 @@ describe('RBAC / admin isolation', () => {
     });
     const user = userEvent.setup();
     render(<App />);
-    await user.click(await screen.findByRole('tab', { name: 'Admin' }));
+    await user.click(await waitFor(() => navLink('Users')));
 
     const row = await screen.findByTestId('admin-user-u1');
     await user.click(within(row).getByRole('button', { name: 'Make admin' }));
@@ -193,12 +204,12 @@ describe('RBAC / admin isolation', () => {
     const user = userEvent.setup();
     render(<App />);
 
-    const seeCard = within(await screen.findByTestId('secret-s-see'));
-    expect(seeCard.getByText('see only')).toBeInTheDocument();
+    expect(within(await screen.findByTestId('secret-s-see')).getByText('See only')).toBeInTheDocument();
+    const seeCard = within(await openSecret('s-see'));
     expect(seeCard.queryByRole('button', { name: 'Reveal' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'New secret' })).not.toBeInTheDocument();
 
-    const readCard = within(screen.getByTestId('secret-s-read'));
+    const readCard = within(await openSecret('s-read'));
     await user.click(readCard.getByRole('button', { name: 'Reveal' }));
     await user.click(await readCard.findByRole('button', { name: 'Details' }));
     expect(readCard.queryByRole('button', { name: 'Edit' })).not.toBeInTheDocument();

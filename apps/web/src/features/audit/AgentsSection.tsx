@@ -280,7 +280,7 @@ export function AgentsSection() {
     const project = projectsById[grant.targetId];
     return {
       title: project ? `Project: ${project.name}` : `Project: ${grant.targetId}`,
-      details: 'All secrets in project',
+      details: 'All secrets in vault',
       levelDesc,
     };
   };
@@ -353,11 +353,11 @@ export function AgentsSection() {
             </ul>
           ) : null}
 
-          <h4>Allowed secrets &amp; projects</h4>
+          <h4>Allowed secrets &amp; vaults</h4>
           {projects.length > 0 ? (
             <form aria-label="Grant secret to agent" onSubmit={(e) => void grantToAgent(e)}>
               <SelectField
-                label="Team project"
+                label="Vault"
                 value={grantProjectId}
                 onValueChange={setGrantProjectId}
                 options={projects.map((p) => ({ value: p.id, label: p.name }))}
@@ -367,7 +367,7 @@ export function AgentsSection() {
                 value={grantSecretId}
                 onValueChange={setGrantSecretId}
                 options={[
-                  { value: '', label: 'Entire project' },
+                  { value: '', label: 'Entire vault' },
                   ...projectSecrets.map((s) => ({ value: s.id, label: formatSecretOption(s) })),
                 ]}
               />

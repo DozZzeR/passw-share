@@ -4,17 +4,17 @@ import type {
   CreateSecretInput, CopySecretInput, Id, MoveSecretInput, Project, SecretSummary, UpdateSecretInput, Workspace,
 } from '../../shared/model/types';
 
-/** Virtual project scope backed by unfiltered `GET /secrets` for direct secret-level grants. */
-export const SHARED_PROJECT_ID = '__shared__';
+/** Virtual scope backed by unfiltered `GET /secrets`: every secret the user may see, in any vault. */
+export const ALL_SECRETS_ID = '__all__';
 
 /**
- * Project + secret list state. Every list request carries a generation number; a response that
- * arrives after a project switch (or unmount) is dropped, so a stale list never replaces the current one.
+ * Project + secret list state for the vault (or the all-secrets scope) the route names. Every list
+ * request carries a generation number; a response that arrives after a switch (or unmount) is dropped,
+ * so a stale list never replaces the current one.
  */
-export function useVault() {
+export function useVault(projectId: Id | null) {
   const [workspaces, setWorkspaces] = useState<Workspace[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
-  const [projectId, setProjectId] = useState<Id | null>(null);
   const [rawSecrets, setRawSecrets] = useState<SecretSummary[]>([]);
   const [loading, setLoading] = useState(false);
   const [domain, setDomain] = useState('');
@@ -25,7 +25,6 @@ export function useVault() {
     const [projRes, wsRes] = await Promise.allSettled([projectApi.list(), workspaceApi.list()]);
     if (projRes.status === 'fulfilled') {
       setProjects(projRes.value);
-      setProjectId((current) => current ?? projRes.value[0]?.id ?? SHARED_PROJECT_ID);
     } else {
       setError(projRes.reason);
     }
@@ -38,7 +37,7 @@ export function useVault() {
     if (!id) return;
     setLoading(true);
     try {
-      const list = id === SHARED_PROJECT_ID
+      const list = id === ALL_SECRETS_ID
         ? await secretApi.list({ domain: domainFilter.trim() })
         : await secretApi.list({ projectId: id, domain: domainFilter.trim() });
       if (ticket === generation.current) setRawSecrets(list);
@@ -53,6 +52,8 @@ export function useVault() {
     void loadProjects();
   }, [loadProjects]);
 
+  useEffect(() => setError(null), [projectId]);
+
   useEffect(() => {
     void loadSecrets(projectId, domain);
     return () => {
@@ -60,18 +61,10 @@ export function useVault() {
     };
   }, [projectId, domain, loadSecrets]);
 
-  const knownProjectIds = useMemo(() => new Set(projects.map((p) => p.id)), [projects]);
   const secrets = useMemo(
-    () => (projectId === SHARED_PROJECT_ID
-      ? rawSecrets.filter((item) => !knownProjectIds.has(item.projectId))
-      : rawSecrets.filter((item) => item.projectId === projectId)),
-    [projectId, rawSecrets, knownProjectIds],
+    () => (projectId === ALL_SECRETS_ID ? rawSecrets : rawSecrets.filter((item) => item.projectId === projectId)),
+    [projectId, rawSecrets],
   );
-
-  const selectProject = useCallback((id: Id) => {
-    setError(null);
-    setProjectId(id);
-  }, []);
 
   /** Explicit refetch after a conflict: never retries the failed write. */
   const reload = useCallback(async () => {
@@ -83,12 +76,6 @@ export function useVault() {
     setRawSecrets((list) => list.map((item) => (item.id === updated.id ? updated : item)));
   }, []);
 
-  const createProject = useCallback(async (name: string, workspaceId?: Id, description?: string) => {
-    const project = await projectApi.create(name, workspaceId, description);
-    setProjects((list) => [...list, project]);
-    setProjectId(project.id);
-  }, []);
-
   const updateProject = useCallback(async (id: Id, changes: { name?: string; description?: string }) => {
     const updated = await projectApi.update(id, changes);
     setProjects((list) => list.map((project) => (project.id === updated.id ? updated : project)));
@@ -98,7 +85,7 @@ export function useVault() {
     const ticket = generation.current;
     const created = await secretApi.create(input);
     const wantedDomain = domain.trim().toLowerCase();
-    if (ticket === generation.current && created.projectId === projectId &&
+    if (ticket === generation.current && (created.projectId === projectId || projectId === ALL_SECRETS_ID) &&
         (!wantedDomain || created.domain?.trim().toLowerCase() === wantedDomain)) {
       setRawSecrets((list) => [...list.filter((item) => item.id !== created.id), created]);
     }
@@ -115,7 +102,7 @@ export function useVault() {
 
   const moveSecret = useCallback(async (id: Id, input: MoveSecretInput) => {
     const moved = await secretApi.move(id, input);
-    if (moved.projectId === projectId) replace(moved);
+    if (moved.projectId === projectId || projectId === ALL_SECRETS_ID) replace(moved);
     else setRawSecrets((list) => list.filter((item) => item.id !== id));
   }, [projectId, replace]);
 
@@ -123,7 +110,7 @@ export function useVault() {
     const ticket = generation.current;
     const copied = await secretApi.copy(id, input);
     const wantedDomain = domain.trim().toLowerCase();
-    if (ticket === generation.current && copied.projectId === projectId &&
+    if (ticket === generation.current && (copied.projectId === projectId || projectId === ALL_SECRETS_ID) &&
         (!wantedDomain || copied.domain?.trim().toLowerCase() === wantedDomain)) {
       setRawSecrets((list) => [...list.filter((item) => item.id !== copied.id), copied]);
     }
@@ -131,8 +118,8 @@ export function useVault() {
 
   return {
     workspaces, projects, projectId, secrets, loading, error, domain,
-    selectProject, setDomain, reload, setError,
-    createProject, updateProject, createSecret, updateSecret, deleteSecret, moveSecret, copySecret,
+    setDomain, reload, setError,
+    updateProject, createSecret, updateSecret, deleteSecret, moveSecret, copySecret,
   };
 }
 

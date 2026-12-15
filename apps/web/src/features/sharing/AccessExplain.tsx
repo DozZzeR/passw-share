@@ -1,4 +1,5 @@
 import type { ProjectAccessReport } from '../../shared/model/types';
+import { roleLabel } from '../../shared/model/roles';
 import { Badge } from '../../shared/ui/Badge';
 
 interface AccessExplainProps {
@@ -12,7 +13,7 @@ export function AccessExplain({ report }: AccessExplainProps) {
     <section aria-label="Effective access">
       <h3>Effective access</h3>
       {report.members.length === 0 ? (
-        <p className="pws-hint">No members in this project yet.</p>
+        <p className="pws-hint">No members in this vault yet.</p>
       ) : (
         <ul aria-label="Effective member access" className="pws-people">
           {report.members.map((member) => (
@@ -21,7 +22,7 @@ export function AccessExplain({ report }: AccessExplainProps) {
                 <strong>{member.name}</strong>
                 {member.email ? <small>{member.email}</small> : null}
                 <span className="pws-people__tags">
-                  <Badge>{member.role}</Badge>
+                  <Badge>{roleLabel(member.role)}</Badge>
                   <Badge tone={member.effectiveLevel === 'none' ? 'neutral' : 'info'}>
                     effective: {member.effectiveLevel}
                   </Badge>

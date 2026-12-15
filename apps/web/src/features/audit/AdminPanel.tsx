@@ -1,4 +1,3 @@
-import { useState } from 'react';
 import type { PublicUser } from '../../shared/model/types';
 import { canAccount } from '../../shared/permissions/can';
 import { AgentsSection } from './AgentsSection';
@@ -10,57 +9,61 @@ import { useAdminUsers } from './useAdminUsers';
 import { UserStatusForm } from './UserStatusForm';
 import { WorkspacesSection } from './WorkspacesSection';
 
-type AdminSection = 'all' | 'users' | 'projects' | 'groups' | 'agents' | 'audit';
+export type AdminSection = 'users' | 'vaults' | 'groups' | 'agents' | 'audit';
+
+const pages: Record<AdminSection, { title: string; summary: string }> = {
+  users: { title: 'Users', summary: 'Accounts, invitations and server roles.' },
+  vaults: { title: 'Vaults', summary: 'Shared vaults and workspaces on this server.' },
+  groups: { title: 'Groups', summary: 'Server groups used in vault access grants.' },
+  agents: { title: 'Agents', summary: 'AI agent accounts and their read-only API keys.' },
+  audit: { title: 'Audit log', summary: 'Who did what on this server.' },
+};
 
 /**
- * Admin-only components. `App` mounts this only for accounts with server-admin capabilities;
- * the guard here is defence in depth so a non-admin never even issues admin requests.
+ * One server-administration page. `App` routes here only for accounts with server-admin capabilities;
+ * the guard is defence in depth so a non-admin never even issues admin requests.
  */
-export function AdminPanel({ user }: { user: PublicUser }) {
+export function AdminPanel({ user, section = 'users' }: { user: PublicUser; section?: AdminSection }) {
   if (!canAccount(user, 'serverUsersManage')) return null;
-  return <AdminSections user={user} />;
+  return <AdminPage user={user} section={section} />;
 }
 
-function AdminSections({ user }: { user: PublicUser }) {
-  const directory = useAdminUsers();
-  const [section, setSection] = useState<AdminSection>('all');
-  const sections: { id: AdminSection; label: string; allowed: boolean }[] = [
-    { id: 'all', label: 'Overview', allowed: true },
-    { id: 'users', label: 'Users', allowed: canAccount(user, 'serverUsersManage') },
-    { id: 'projects', label: 'Projects', allowed: canAccount(user, 'serverVaultsManage') },
-    { id: 'groups', label: 'Groups', allowed: canAccount(user, 'serverGroupsManage') },
-    { id: 'agents', label: 'Agents', allowed: canAccount(user, 'serverAgentsManage') },
-    { id: 'audit', label: 'Audit log', allowed: canAccount(user, 'serverAuditRead') },
-  ];
-  const show = (id: Exclude<AdminSection, 'all'>) => section === 'all' || section === id;
-
+function AdminPage({ user, section }: { user: PublicUser; section: AdminSection }) {
+  const page = pages[section];
   return (
-    <section aria-label="Administration" className="pws-admin">
-      {/* Same segmented switch as the backup panel: a section filter, not a second row of actions. */}
-      <div className="pws-segmented" role="tablist" aria-label="Admin sections">
-        {sections.filter((s) => s.allowed).map((item) => (
-          <button
-            key={item.id}
-            type="button"
-            role="tab"
-            aria-selected={section === item.id}
-            onClick={() => setSection(item.id)}
-          >
-            {item.label}
-          </button>
-        ))}
-      </div>
-      {show('users') ? <UserStatusForm currentUser={user} directory={directory} /> : null}
-      {show('users') || show('projects') || show('groups') ? (
-        <div className="pws-admin__cards">
-          {show('users') ? <InviteForm /> : null}
-          {show('projects') ? <SharedProjectsSection currentUser={user} users={directory.users} /> : null}
-          {show('projects') ? <WorkspacesSection /> : null}
-          {show('groups') ? <GroupsSection /> : null}
+    <section aria-label="Administration" className="pws-page pws-admin">
+      <header className="pws-project-head">
+        <div className="pws-project-head__text">
+          <h2>{page.title}</h2>
+          <p className="pws-project-head__desc">{page.summary}</p>
         </div>
-      ) : null}
-      {show('agents') ? <AgentsSection /> : null}
-      {show('audit') ? <AuditLog /> : null}
+      </header>
+      <p className="pws-note">Server admins manage people and vault metadata. They do not gain access to vault secrets.</p>
+      {section === 'users' ? <UsersPage user={user} /> : null}
+      {section === 'vaults' ? <VaultsPage user={user} /> : null}
+      {section === 'groups' ? <GroupsSection /> : null}
+      {section === 'agents' ? <AgentsSection /> : null}
+      {section === 'audit' ? <AuditLog /> : null}
     </section>
+  );
+}
+
+function UsersPage({ user }: { user: PublicUser }) {
+  const directory = useAdminUsers();
+  return (
+    <>
+      <UserStatusForm currentUser={user} directory={directory} />
+      <div className="pws-admin__cards"><InviteForm /></div>
+    </>
+  );
+}
+
+function VaultsPage({ user }: { user: PublicUser }) {
+  const directory = useAdminUsers();
+  return (
+    <div className="pws-admin__cards">
+      <SharedProjectsSection currentUser={user} users={directory.users} />
+      <WorkspacesSection />
+    </div>
   );
 }

@@ -286,7 +286,7 @@ export function explainProjectAccess(
           effectiveLevel = 'share';
           sources.push({
             kind: 'project_admin',
-            label: 'Project admin',
+            label: 'Vault admin',
             scope: 'project',
             targetId: projectId,
             targetName: project.name,

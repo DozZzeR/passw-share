@@ -43,7 +43,7 @@ export function CopySecretForm({ secret, projects, onCopy, onDone, onReload }: C
         Creates an independent copy with its own permissions. Future changes to the original will not sync.
       </p>
       <SelectField
-        label="Target project" value={targetProjectId} onValueChange={setTargetProjectId}
+        label="Target vault" value={targetProjectId} onValueChange={setTargetProjectId}
         options={projects.map((project) => ({ value: project.id, label: projectLabel(project) }))}
       />
       <Field

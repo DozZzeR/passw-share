@@ -36,11 +36,11 @@ export function CategoryForm({ categories, forbidden = false, onCreate }: Catego
       <Field label="Slug (optional)" value={slug} onValueChange={setSlug} error={fields.slug} />
       <Button type="submit" disabled={pending}>Create category</Button>
       {forbidden ? (
-        <p className="pws-hint">You do not have permission to view categories in this project.</p>
+        <p className="pws-hint">You do not have permission to view categories in this vault.</p>
       ) : categories.length > 0 ? (
         <ul aria-label="Created categories">
           {categories.map((category) => (
-            <li key={category.id}>{category.name} <code>{category.id}</code></li>
+            <li key={category.id}>{category.name} <code title={category.id}>{category.slug}</code></li>
           ))}
         </ul>
       ) : null}

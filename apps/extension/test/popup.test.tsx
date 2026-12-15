@@ -150,7 +150,7 @@ describe('Extension Popup UI', () => {
     render(<PopupApp transport={transport} />);
     const vault = await screen.findByRole('region', { name: 'Current project' });
     expect(await within(vault).findByRole('heading', { name: 'Team' })).toBeInTheDocument();
-    expect(await within(vault).findByText('Shared project.')).toBeInTheDocument();
+    expect(await within(vault).findByText('Shared vault.')).toBeInTheDocument();
     const search = screen.getByLabelText('Search');
     expect(search).toHaveValue('');
     expect(await screen.findByText('Jira')).toBeInTheDocument();

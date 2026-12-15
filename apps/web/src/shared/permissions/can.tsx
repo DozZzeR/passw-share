@@ -21,7 +21,8 @@ export function canAccount(
     case 'personalVaultWrite':
       return true;
     case 'vaultCreate':
-      return admin || user.canCreateProjects === true;
+      // Old servers send no right at all: absent means allowed, as before.
+      return admin || user.canCreateProjects !== false;
     case 'serverUsersManage':
     case 'serverVaultsManage':
     case 'serverGroupsManage':

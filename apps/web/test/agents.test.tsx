@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { App } from '../src/app/App';
 import { adminUser, mockApi, reply, sessionRoutes } from './mock-api';
+import { navLink } from './nav';
 
 describe('Admin AI Agents section', () => {
   it('creates an agent, issues a one-time pws_ag_ key with MCP snippet, grants a secret, and revokes key', async () => {
@@ -41,7 +42,7 @@ describe('Admin AI Agents section', () => {
 
     const user = userEvent.setup();
     render(<App />);
-    await user.click(await screen.findByRole('tab', { name: 'Admin' }));
+    await user.click(await waitFor(() => navLink('Agents')));
 
     const section = await screen.findByRole('region', { name: 'AI Agents' });
     await user.type(within(section).getByLabelText('Agent name'), 'e2e-tester');

@@ -32,46 +32,82 @@ export interface SecretGroups {
   onToggle(groupId: string): void;
 }
 
-interface SecretListProps extends SecretActions {
+interface SecretListProps {
   secrets: readonly SecretSummary[];
   loading: boolean;
-  reveal: RevealModel;
+  selectedId: Id | null;
+  onSelect: (secret: SecretSummary) => void;
+  /** Vault names, shown per row only in the all-secrets view. */
+  vaultName?: (projectId: Id) => string | undefined;
+  /** Entries of a personal vault read "Owner" rather than an access level. */
+  isPersonal?: (projectId: Id) => boolean;
   groups?: SecretGroups | null;
   filtering?: boolean;
+  emptyText?: string;
 }
 
-/** Metadata only. Login, password and login page appear solely after an explicit Reveal on one card. */
-export function SecretList({ secrets, loading, reveal, groups, filtering = false, ...actions }: SecretListProps) {
-  const { copy, autoClear, setAutoClear } = useClipboard();
-  const row = (secret: SecretSummary) => <SecretRow key={secret.id} secret={secret} reveal={reveal} copy={copy} {...actions} />;
+const accessLabels: Record<string, string> = { see: 'See only', read: 'Read', write: 'Write', share: 'Full' };
+
+export function accessLabel(secret: SecretSummary, personal: boolean): string | undefined {
+  if (personal) return 'Owner';
+  return secret.effectiveAccess ? accessLabels[secret.effectiveAccess] : undefined;
+}
+
+/** Metadata only: one compact row per secret. Opening a row shows it in the detail panel. */
+export function SecretList({
+  secrets, loading, selectedId, onSelect, vaultName, isPersonal, groups, filtering = false, emptyText = 'No secrets here yet.',
+}: SecretListProps) {
+  const row = (secret: SecretSummary) => {
+    const vault = vaultName?.(secret.projectId);
+    const access = accessLabel(secret, isPersonal?.(secret.projectId) ?? false);
+    return (
+      <li key={secret.id} data-testid={`secret-${secret.id}`} className="pws-row" aria-current={secret.id === selectedId ? 'true' : undefined}>
+        <button type="button" className="pws-row__open" aria-label={`Open ${secret.title}`} onClick={() => onSelect(secret)}>
+          <span className="pws-fav" aria-hidden="true">{(secret.title.trim()[0] ?? '?').toUpperCase()}</span>
+          <span className="pws-row__text">
+            <strong>{secret.title}</strong>
+            {secret.domain ? <small>{secret.domain}</small> : null}
+          </span>
+          {vault ? <span className="pws-row__vault">{vault}</span> : null}
+          {access ? <Badge tone={secret.effectiveAccess === 'see' ? 'neutral' : 'info'}>{access}</Badge> : null}
+        </button>
+      </li>
+    );
+  };
+  if (loading) return <p role="status">Loading secrets…</p>;
+  if (groups && (secrets.length || groups.layout.folders.length || groups.editing)) {
+    return <GroupTree items={secrets} {...groups} filtering={filtering} newId={() => crypto.randomUUID()} renderEntry={row} />;
+  }
+  if (secrets.length === 0) return <p className="pws-hint">{emptyText}</p>;
+  return <ul className="pws-rows" aria-label="Secrets">{secrets.map(row)}</ul>;
+}
+
+/** The clipboard preference, shared by every card on the page. */
+export function ClipboardSetting({ clipboard }: { clipboard: ReturnType<typeof useClipboard> }) {
   return (
-    <>
-      <label className="pws-clipboard-setting">
-        <input type="checkbox" checked={autoClear} onChange={e => setAutoClear(e.target.checked)} />
-        Clear copied passwords after 45 seconds
-      </label>
-      {loading ? <p role="status">Loading secrets…</p> : groups && (secrets.length || groups.layout.folders.length || groups.editing) ? (
-        <GroupTree items={secrets} {...groups} filtering={filtering} newId={() => crypto.randomUUID()} renderEntry={row} />
-      ) : secrets.length === 0 ? <p className="pws-hint">No secrets in this project yet.</p> : (
-        <ul className="pws-secrets" aria-label="Secrets">
-          {secrets.map((secret) => (
-            <SecretRow key={secret.id} secret={secret} reveal={reveal} copy={copy} {...actions} />
-          ))}
-        </ul>
-      )}
-    </>
+    <label className="pws-clipboard-setting">
+      <input type="checkbox" checked={clipboard.autoClear} onChange={(e) => clipboard.setAutoClear(e.target.checked)} />
+      Clear copied passwords after 45 seconds
+    </label>
   );
 }
 
-interface SecretRowProps extends SecretActions {
+interface SecretCardProps extends SecretActions {
   secret: SecretSummary;
   reveal: RevealModel;
   copy: (value: string) => Promise<void>;
+  vault?: string;
+  personal?: boolean;
+  /** Narrow screens show the card instead of the list; this returns to it. */
+  onClose: () => void;
 }
 
 type CopyField = 'url' | 'username' | 'password';
 
-function SecretRow({ secret, reveal, copy, onMove, onCopy, onDelete, onUpdate, onReload }: SecretRowProps) {
+/** The selected secret: metadata, then explicit reveal / details / edit, like the extension card. */
+export function SecretCard({
+  secret, reveal, copy, vault, personal = false, onClose, onMove, onCopy, onDelete, onUpdate, onReload,
+}: SecretCardProps) {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [copyState, setCopyState] = useState<{ field: CopyField; ok: boolean } | null>(null);
   const open = reveal.revealed?.secretId === secret.id ? reveal.revealed : null;
@@ -115,11 +151,13 @@ function SecretRow({ secret, reveal, copy, onMove, onCopy, onDelete, onUpdate, o
   const allowDelete = canSecret(secret, 'delete');
 
   return (
-    <li data-testid={`secret-${secret.id}`} className="pws-secret" data-view={open?.view ?? 'closed'}>
+    <section aria-label="Secret details" data-testid={`secret-card-${secret.id}`} className="pws-secret pws-detail" data-view={open?.view ?? 'closed'}>
       <div className="pws-secret__head">
+        <button type="button" className="pws-btn pws-btn--ghost pws-btn--sm pws-detail__back" aria-label="Back to list" onClick={onClose}>← Back</button>
         <span className="pws-fav" aria-hidden="true">{(secret.title.trim()[0] ?? '?').toUpperCase()}</span>
         <strong>{secret.title}</strong>
         {secret.domain ? <span className="pws-secret__domain">{secret.domain}</span> : null}
+
         {secret.effectiveAccess === 'see' ? <Badge>see only</Badge> : null}
         {secret.knownBy?.length ? (
           <span className="pws-secret__known-by" data-testid={`known-by-${secret.id}`}>
@@ -214,7 +252,19 @@ function SecretRow({ secret, reveal, copy, onMove, onCopy, onDelete, onUpdate, o
           />
         </div>
       ) : null}
+      {!open ? (
+        <div className="pws-secret__body">
+          <dl className="pws-facts" aria-label="Overview">
+            {vault ? <div><dt>Vault</dt><dd>{vault}</dd></div> : null}
+            {accessLabel(secret, personal) ? <div><dt>Access</dt><dd><Badge tone="info">{accessLabel(secret, personal)}</Badge></dd></div> : null}
+            <div><dt>Version</dt><dd>v{secret.version}</dd></div>
+          </dl>
+          <p className="pws-hint">
+            {allowReveal ? 'Login and password stay hidden until you reveal them.' : 'You can see that this entry exists, but not open it.'}
+          </p>
+        </div>
+      ) : null}
       <ErrorBanner error={failure} />
-    </li>
+    </section>
   );
 }

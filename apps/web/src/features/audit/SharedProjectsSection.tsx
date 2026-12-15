@@ -53,12 +53,12 @@ export function SharedProjectsSection({ currentUser, users }: { currentUser: Pub
   };
 
   return (
-    <section aria-label="Shared projects">
-      <h3>Shared projects</h3>
-      <p className="pws-hint">You manage ownership here; secrets stay visible only to project members.</p>
+    <section aria-label="Shared vaults">
+      <h3>Shared vaults</h3>
+      <p className="pws-hint">You manage ownership here; secrets stay visible only to vault members.</p>
       <ErrorBanner error={loadError ?? error} />
-      {projects.length === 0 ? <p className="pws-hint">No shared projects yet.</p> : null}
-      <ul aria-label="Shared project list">
+      {projects.length === 0 ? <p className="pws-hint">No shared vaults yet.</p> : null}
+      <ul aria-label="Shared vault list">
         {projects.map((project) => {
           const owners = project.members.filter((member) => member.role === 'project_admin');
           return (
@@ -89,7 +89,7 @@ export function SharedProjectsSection({ currentUser, users }: { currentUser: Pub
                   </>
                 ) : (
                   <Button variant="danger" disabled={pending} onClick={() => setConfirming(project.id)}>
-                    Delete project
+                    Delete vault
                   </Button>
                 )}
               </div>

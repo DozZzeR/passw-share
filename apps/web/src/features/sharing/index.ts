@@ -1,1 +1,2 @@
-export { SharingView } from './SharingView';
+export { VaultAccessPanel } from './VaultAccessPanel';
+export type { SharingSection } from './VaultAccessPanel';

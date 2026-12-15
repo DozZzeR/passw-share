@@ -3,6 +3,7 @@ import type { FormEvent } from 'react';
 import { describeError } from '../../shared/model/errors';
 import { projectRoles } from '../../shared/model/types';
 import type { Id, ProjectMember, ProjectRole } from '../../shared/model/types';
+import { roleLabel } from '../../shared/model/roles';
 import { useAsyncAction } from '../../shared/model/useAsyncAction';
 import { Badge } from '../../shared/ui/Badge';
 import { Button } from '../../shared/ui/Button';
@@ -37,7 +38,7 @@ export function MemberForm({
     return (
       <section aria-label="Members">
         <h3>Members</h3>
-        <p className="pws-hint">Personal vaults are private to their owner. Move or copy a secret into a shared project to work on it together.</p>
+        <p className="pws-hint">Personal vaults are private to their owner. Move or copy a secret into a shared vault to work on it together.</p>
       </section>
     );
   }
@@ -62,14 +63,14 @@ export function MemberForm({
             onValueChange={setUserIdOrEmail} error={fields.email ?? fields.userId}
           />
           <SelectField
-            label="Project role" value={role} onValueChange={setRole}
-            options={assignable.map((value) => ({ value, label: value }))}
+            label="Vault role" value={role} onValueChange={setRole}
+            options={assignable.map((value) => ({ value, label: roleLabel(value) }))}
           />
           <Button type="submit" disabled={pending}>Add member</Button>
         </>
       ) : null}
       {forbidden ? (
-        <p className="pws-hint">You do not have permission to view project members.</p>
+        <p className="pws-hint">You do not have permission to view vault members.</p>
       ) : members.length > 0 ? (
         <ul aria-label="Added members" className="pws-people">
           {members.map((member) => (
@@ -77,7 +78,7 @@ export function MemberForm({
               <span className="pws-people__who">
                 <strong>{member.name ?? member.userId}</strong>
                 {member.email ? <small>{member.email}</small> : null}
-                <span className="pws-people__tags"><Badge>{member.role}</Badge></span>
+                <span className="pws-people__tags"><Badge>{roleLabel(member.role)}</Badge></span>
               </span>
               {mayRemove(member) ? (
                 <Button

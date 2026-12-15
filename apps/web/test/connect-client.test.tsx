@@ -1,9 +1,10 @@
 // @vitest-environment jsdom
-import { act, render, screen } from '@testing-library/react';
+import { act, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
 import { App } from '../src/app/App';
 import { mockApi, regularUser, reply, sessionRoutes } from './mock-api';
+import { navLink } from './nav';
 
 describe('Connect client panel', () => {
   it('shows the active server API URL, generates a 60s connect string, and auto-hides at expiresAt', async () => {
@@ -19,7 +20,7 @@ describe('Connect client panel', () => {
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
 
     render(<App />);
-    await user.click(await screen.findByRole('tab', { name: 'Connect client' }));
+    await user.click(await waitFor(() => navLink('Connected clients')));
 
     const expectedApi = `${window.location.origin}/api`;
     expect(screen.getByTestId('connect-api-url')).toHaveTextContent(expectedApi);

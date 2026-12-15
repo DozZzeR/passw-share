@@ -54,7 +54,7 @@ export function GrantList({
     <section aria-label="Issued grants">
       <h3>Grants</h3>
       <ErrorBanner error={error} />
-      {grants.length === 0 ? <p className="pws-hint">No grants for this project.</p> : (
+      {grants.length === 0 ? <p className="pws-hint">No grants in this vault.</p> : (
         <ul className="pws-people">
           {grants.map((grant) => (
             <li key={grant.id} data-testid={`grant-${grant.id}`}>

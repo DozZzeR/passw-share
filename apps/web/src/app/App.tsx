@@ -1,96 +1,115 @@
 import { useEffect, useState } from 'react';
+import { SharedIcon } from '../../../shared/icons.jsx';
 import { AdminPanel } from '../features/audit';
 import { AuthProvider, AuthScreen, ConnectClientPanel, useAuth } from '../features/auth';
-import { SharingView } from '../features/sharing';
-import { VaultView } from '../features/vault';
-import type { Id, PublicUser } from '../shared/model/types';
-import { canAccount } from '../shared/permissions/can';
-import { Badge } from '../shared/ui/Badge';
-import { Button } from '../shared/ui/Button';
+import { VaultAccessPanel } from '../features/sharing';
+import { ALL_SECRETS_ID, NewVaultDialog, VaultView } from '../features/vault';
+import type { Project, PublicUser } from '../shared/model/types';
+import { Link, navigate, usePath } from '../shared/navigation/router';
+import { canAccount, canProject } from '../shared/permissions/can';
 import { ErrorBoundary } from '../shared/ui/ErrorBoundary';
+import { useNavVaults } from './useNavVaults';
+import { paths, parseRoute } from './routes';
+import type { Route, VaultTab } from './routes';
+import { Sidebar } from './Sidebar';
 
-type Tab = 'vault' | 'sharing' | 'connect' | 'admin';
-
-const pathToTab: Record<string, Tab> = {
-  '/vault': 'vault',
-  '/sharing': 'sharing',
-  '/account': 'connect',
-  '/admin': 'admin',
+const tabLabels: Record<VaultTab, string> = {
+  secrets: 'Secrets', members: 'Members', access: 'Access', settings: 'Settings',
 };
 
-const tabToPath: Record<Tab, string> = {
-  vault: '/vault',
-  sharing: '/sharing',
-  connect: '/account',
-  admin: '/admin',
-};
+/** Tabs a shared vault shows to this viewer: each one only with the capability behind it. */
+function vaultTabs(project: Project): VaultTab[] {
+  const tabs: VaultTab[] = ['secrets'];
+  if (canProject(project, 'membersRead') || canProject(project, 'membersManage')) tabs.push('members');
+  if (canProject(project, 'accessManage')) tabs.push('access');
+  if (canProject(project, 'categoriesManage')) tabs.push('settings');
+  return tabs;
+}
 
-function initialTab(admin: boolean): Tab {
-  if (typeof window === 'undefined') return 'vault';
-  const matched = pathToTab[window.location.pathname];
-  if (!matched) return 'vault';
-  return matched === 'admin' && !admin ? 'vault' : matched;
+function VaultTabs({ project, active }: { project: Project; active: VaultTab }) {
+  const tabs = vaultTabs(project);
+  if (tabs.length < 2) return null;
+  return (
+    <nav aria-label="Vault sections" className="pws-tabs">
+      {tabs.map((tab) => (
+        <Link key={tab} to={paths.vault(project.id, tab)} className="pws-tabs__tab" aria-current={tab === active ? 'page' : undefined}>
+          {tabLabels[tab]}
+        </Link>
+      ))}
+    </nav>
+  );
 }
 
 function Workspace({ user, onLogout }: { user: PublicUser; onLogout: () => void }) {
+  const path = usePath();
+  const route = parseRoute(path);
+  const nav = useNavVaults();
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [creating, setCreating] = useState(false);
   const admin = canAccount(user, 'serverUsersManage');
-  const [tab, setTabState] = useState<Tab>(() => initialTab(admin));
-  const [managedProjectId, setManagedProjectId] = useState<Id | undefined>(undefined);
+  const personal = nav.projects.find((p) => p.isPersonal && p.createdBy === user.id);
+  const shared = nav.projects.filter((p) => !p.isPersonal);
+  const canCreateVault = canAccount(user, 'vaultCreate');
 
-  const navigate = (next: Tab) => {
-    const resolved = next === 'admin' && !admin ? 'vault' : next;
-    setTabState(resolved);
-    if (typeof window !== 'undefined' && window.location.pathname !== tabToPath[resolved]) {
-      window.history.pushState(null, '', tabToPath[resolved]);
+  // `/` and unknown paths (and an admin route without the right) land on My Vault, else on all secrets.
+  const redirect = route.page === 'home' || (route.page === 'admin' && !admin);
+  const landing = personal ? paths.myVault : paths.all;
+  useEffect(() => {
+    if (redirect && nav.loaded) navigate(landing, { replace: true });
+  }, [redirect, nav.loaded, landing]);
+
+  const page = (current: Route) => {
+    switch (current.page) {
+      case 'all':
+        return <VaultView key="all" user={user} projectId={ALL_SECRETS_ID} onProjectsChanged={() => void nav.reload()} />;
+      case 'my-vault':
+        if (!personal) return nav.loaded ? <p className="pws-hint">You have no personal vault on this server.</p> : <p role="status">Loading…</p>;
+        return <VaultView key={personal.id} user={user} projectId={personal.id} onProjectsChanged={() => void nav.reload()} />;
+      case 'vault': {
+        const project = nav.projects.find((p) => p.id === current.id);
+        if (!project) return nav.loaded ? <p className="pws-hint">This vault does not exist, or you are not a member.</p> : <p role="status">Loading…</p>;
+        const tab = vaultTabs(project).includes(current.tab) ? current.tab : 'secrets';
+        return (
+          <VaultView key={project.id} user={user} projectId={project.id}
+            tabs={<VaultTabs project={project} active={tab} />}
+            onProjectsChanged={() => void nav.reload()}>
+            {tab === 'secrets' ? undefined : <VaultAccessPanel key={`${project.id}:${tab}`} projectId={project.id} section={tab} />}
+          </VaultView>
+        );
+      }
+      case 'clients':
+        return <ConnectClientPanel />;
+      case 'admin':
+        return admin ? <AdminPanel user={user} section={current.section} /> : null;
+      default:
+        return null;
     }
   };
 
-  useEffect(() => {
-    const onPopState = () => setTabState(initialTab(admin));
-    window.addEventListener('popstate', onPopState);
-    return () => window.removeEventListener('popstate', onPopState);
-  }, [admin]);
-
-  const tabs: { id: Tab; label: string }[] = [
-    { id: 'vault', label: 'Vault' },
-    { id: 'sharing', label: 'Sharing' },
-    { id: 'connect', label: 'Connect client' },
-    ...(admin ? [{ id: 'admin' as const, label: 'Admin' }] : []),
-  ];
-  const active = tab === 'admin' && !admin ? 'vault' : tab;
-
   return (
-    <div className="pws-app">
-      <header className="pws-app__header">
-        <h1>PasswShare</h1>
-        <span className="pws-app__user">{user.name}</span>
-        <Badge tone="info">{user.systemRole}</Badge>
-        <Button onClick={onLogout}>Sign out</Button>
+    <div className="pws-shell" data-menu={menuOpen ? 'open' : 'closed'}>
+      <header className="pws-shell__brand">
+        <h1><SharedIcon name="lock" /> PasswShare</h1>
+        <button type="button" className="pws-btn pws-btn--icon pws-btn--ghost pws-shell__menu" aria-label="Menu"
+          aria-expanded={menuOpen} onClick={() => setMenuOpen((open) => !open)}>
+          <SharedIcon name="menu" />
+        </button>
       </header>
-      <nav aria-label="Sections" role="tablist">
-        {tabs.map((item) => (
-          <Button key={item.id} role="tab" aria-selected={active === item.id} onClick={() => navigate(item.id)}>
-            {item.label}
-          </Button>
-        ))}
-      </nav>
-      <main>
-        {/* Keyed by tab: switching tabs also clears a crashed section. */}
-        <ErrorBoundary key={active}>
-          {active === 'vault' ? (
-            <VaultView
-              user={user}
-              onManageProject={(projectId) => {
-                setManagedProjectId(projectId);
-                navigate('sharing');
-              }}
-            />
-          ) : null}
-          {active === 'sharing' ? <SharingView initialProjectId={managedProjectId} /> : null}
-          {active === 'connect' ? <ConnectClientPanel /> : null}
-          {active === 'admin' && admin ? <AdminPanel user={user} /> : null}
-        </ErrorBoundary>
+      <Sidebar
+        user={user} route={route} personal={personal} shared={shared}
+        onNewVault={canCreateVault ? () => setCreating(true) : undefined}
+        onNavigate={() => setMenuOpen(false)}
+        onLogout={onLogout}
+      />
+      <main className="pws-shell__main">
+        {/* Keyed by path: moving elsewhere also clears a crashed page. */}
+        <ErrorBoundary key={route.page === 'vault' ? `vault:${route.id}` : path}>{page(route)}</ErrorBoundary>
       </main>
+      {creating ? (
+        <NewVaultDialog user={user} workspaces={nav.workspaces} projects={nav.projects}
+          onClose={() => setCreating(false)}
+          onCreate={async (...args) => { const project = await nav.create(...args); navigate(paths.vault(project.id)); }} />
+      ) : null}
     </div>
   );
 }
