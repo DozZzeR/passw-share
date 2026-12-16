@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { App } from '../src/app/App';
 import { AdminPanel } from '../src/features/audit';
 import type { PublicUser } from '../src/shared/model/types';
-import { adminUser, auditEvents, mockApi, regularUser, reply, sessionRoutes } from './mock-api';
+import { adminUser, auditEvents, mockApi, projects, regularUser, reply, sessionRoutes } from './mock-api';
 import type { MockCall } from './mock-api';
 import { navLink, openSecret, vaultTab } from './nav';
 
@@ -62,7 +62,12 @@ describe('RBAC / admin isolation', () => {
           id: 'e2', occurredAt: '2026-11-22T09:05:00.000Z', actorId: 'a1', action: 'group.created',
           targetType: 'group', targetId: 'grp1', meta: {},
         },
+        {
+          id: 'e3', occurredAt: '2026-11-22T09:10:00.000Z', actorId: 'a1', action: 'project.member_added',
+          targetType: 'project', targetId: 'p2', meta: { userId: 'u1', role: 'dev' },
+        },
       ]),
+      'GET /admin/projects': reply([{ ...projects[1], members: [] }]),
       'POST /auth/invitations': reply({ inviteToken: 'inv_once_abcdef0123456789', expiresAt: '2026-11-25T00:00:00.000Z' }, 201),
     });
     const user = userEvent.setup();
@@ -73,6 +78,12 @@ describe('RBAC / admin isolation', () => {
     expect(await within(log).findByText('secret.revealed')).toBeInTheDocument();
     expect(within(log).getByText(/Filtering latest 200 loaded events/i)).toBeInTheDocument();
     expect(api.callsTo('GET', '/audit-logs')[0]?.search).toBe('?limit=200');
+
+    // People and projects read by name, not by ID.
+    const added = within(log).getByText('project.member_added').closest('tr') as HTMLElement;
+    await waitFor(() => expect(added).toHaveTextContent('Ada Admin (admin@example.test)'));
+    expect(added).toHaveTextContent('project: Team Apollo');
+    expect(added).toHaveTextContent(`userId=${regularUser.name} (${regularUser.email})`);
 
     await user.type(within(log).getByLabelText('Filter by action'), 'group');
     expect(within(log).queryByText('secret.revealed')).not.toBeInTheDocument();

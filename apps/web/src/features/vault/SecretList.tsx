@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { Id, SecretPayload, SecretSummary, UpdateSecretInput } from '../../shared/model/types';
 import { openableUrl } from '../../shared/model/login-url';
+import { Link } from '../../shared/navigation/router';
 import { Can, canSecret } from '../../shared/permissions/can';
 import { Badge } from '../../shared/ui/Badge';
 import { Button } from '../../shared/ui/Button';
@@ -98,6 +99,8 @@ interface SecretCardProps extends SecretActions {
   copy: (value: string) => Promise<void>;
   vault?: string;
   personal?: boolean;
+  /** The secret's vault lets this viewer manage grants (its Access tab is open to them). */
+  shareable?: boolean;
   /** Narrow screens show the card instead of the list; this returns to it. */
   onClose: () => void;
 }
@@ -106,7 +109,7 @@ type CopyField = 'url' | 'username' | 'password';
 
 /** The selected secret: metadata, then explicit reveal / details / edit, like the extension card. */
 export function SecretCard({
-  secret, reveal, copy, vault, personal = false, onClose, onMove, onCopy, onDelete, onUpdate, onReload,
+  secret, reveal, copy, vault, personal = false, shareable = false, onClose, onMove, onCopy, onDelete, onUpdate, onReload,
 }: SecretCardProps) {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [copyState, setCopyState] = useState<{ field: CopyField; ok: boolean } | null>(null);
@@ -149,6 +152,13 @@ export function SecretCard({
   const allowMove = canSecret(secret, 'move');
   const allowCopy = canSecret(secret, 'copy');
   const allowDelete = canSecret(secret, 'delete');
+  // Grants live on the vault's Access tab; this opens it with the secret preselected.
+  const allowShare = shareable && !personal && canSecret(secret, 'manageAccess');
+  const shareLink = allowShare ? (
+    <Link className="pws-btn" to={`/projects/${encodeURIComponent(secret.projectId)}/access?secret=${encodeURIComponent(secret.id)}`}>
+      Share…
+    </Link>
+  ) : null;
 
   return (
     <section aria-label="Secret details" data-testid={`secret-card-${secret.id}`} className="pws-secret pws-detail" data-view={open?.view ?? 'closed'}>
@@ -215,8 +225,9 @@ export function SecretCard({
             ))}
             <div><dt>Version</dt><dd>v{secret.version}</dd></div>
           </dl>
-          {(allowMove || allowCopy || allowDelete) ? (
+          {(allowMove || allowCopy || allowDelete || allowShare) ? (
             <div className="pws-actions">
+              {shareLink}
               <Can allowed={allowMove}>
                 <Button onClick={() => onMove(secret)}>Move</Button>
               </Can>
@@ -262,6 +273,7 @@ export function SecretCard({
           <p className="pws-hint">
             {allowReveal ? 'Login and password stay hidden until you reveal them.' : 'You can see that this entry exists, but not open it.'}
           </p>
+          {shareLink ? <div className="pws-actions">{shareLink}</div> : null}
         </div>
       ) : null}
       <ErrorBanner error={failure} />

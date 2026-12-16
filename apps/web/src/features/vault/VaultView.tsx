@@ -147,6 +147,7 @@ export function VaultView({ user, projectId, tabs, children, onProjectsChanged }
                   secret={selected} reveal={reveal} copy={clipboard.copy}
                   vault={vaultNames.get(selected.projectId)}
                   personal={personalIds.has(selected.projectId)}
+                  shareable={canProject(vault.projects.find((p) => p.id === selected.projectId) ?? null, 'accessManage')}
                   onClose={() => { reveal.hide(); setSelectedId(null); }}
                   onUpdate={vault.updateSecret} onReload={reload}
                   onMove={(secret) => setDialog({ kind: 'move', secret })}

@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ApiError } from '../../shared/api/client';
-import { grantApi, groupApi, projectApi } from '../../shared/api/endpoints';
+import { grantApi, groupApi, projectApi, secretApi } from '../../shared/api/endpoints';
 import type {
   AccessGrant, Category, EligiblePrincipals, GrantRequest, Group, Id, Project, ProjectAccessReport,
-  ProjectMember, ProjectRole,
+  ProjectMember, ProjectRole, SecretSummary,
 } from '../../shared/model/types';
 
 function isAbort(error: unknown): boolean {
@@ -27,6 +27,7 @@ export function useSharing(initialProjectId?: Id) {
   const [members, setMembers] = useState<ProjectMember[]>([]);
   const [membersForbidden, setMembersForbidden] = useState(false);
   const [grants, setGrants] = useState<AccessGrant[]>([]);
+  const [secrets, setSecrets] = useState<SecretSummary[]>([]);
   const [eligiblePrincipals, setEligiblePrincipals] = useState<EligiblePrincipals | null>(null);
   const [accessReport, setAccessReport] = useState<ProjectAccessReport | null>(null);
   const [loading, setLoading] = useState(false);
@@ -77,10 +78,13 @@ export function useSharing(initialProjectId?: Id) {
     Promise.allSettled([
       projectApi.eligiblePrincipals(targetProject, signal),
       projectApi.accessReport(targetProject, signal),
-    ]).then(([eligRes, reportRes]) => {
+      secretApi.list({ projectId: targetProject }, signal),
+    ]).then(([eligRes, reportRes, secretRes]) => {
       if (selectedRef.current !== targetProject || signal?.aborted) return;
       setEligiblePrincipals(eligRes.status === 'fulfilled' ? eligRes.value : null);
       setAccessReport(reportRes.status === 'fulfilled' ? reportRes.value : null);
+      // Secret targets for the grant picker; only entries in this project.
+      setSecrets(secretRes.status === 'fulfilled' ? secretRes.value.filter((item) => item.projectId === targetProject) : []);
     }, () => undefined);
   }, []);
 
@@ -96,6 +100,7 @@ export function useSharing(initialProjectId?: Id) {
     setGrants([]);
     setEligiblePrincipals(null);
     setAccessReport(null);
+    setSecrets([]);
     if (!projectId) {
       setLoading(false);
       return;
@@ -157,6 +162,13 @@ export function useSharing(initialProjectId?: Id) {
     setMembersForbidden(false);
     setMembers((list) => [...list.filter((item) => item.userId !== member.userId), member]);
     refreshAccessAux(targetProject);
+    // The add response may carry only the user ID; reload the list so the row shows name and email.
+    if (!member.name || !member.email) {
+      const ticket = memGen.current;
+      projectApi.listMembers(targetProject).then((list) => {
+        if (selectedRef.current === targetProject && ticket === memGen.current) setMembers(list);
+      }, () => undefined);
+    }
   }, [projectId, refreshAccessAux]);
 
   const removeMember = useCallback(async (userId: Id) => {
@@ -192,7 +204,7 @@ export function useSharing(initialProjectId?: Id) {
   return {
     projects, selectedProject, groups, projectId, setProjectId,
     categories, categoriesForbidden, members, membersForbidden, grants,
-    eligiblePrincipals, accessReport, loading, error, setError,
+    secrets, eligiblePrincipals, accessReport, loading, error, setError,
     createCategory, addMember, removeMember, createGrant, revokeGrant,
   };
 }
