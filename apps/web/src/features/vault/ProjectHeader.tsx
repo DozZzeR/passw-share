@@ -30,7 +30,7 @@ export function ProjectHeader({ user, project, onSave, children }: ProjectHeader
   useEffect(() => setEditing(false), [projectId]);
   const canEdit = Boolean(project && user && (project.isPersonal ? project.createdBy === user.id : canProject(project, 'update')));
   const title = project ? projectLabel(project) : 'All secrets';
-  const summary = project ? projectSummary(project) : 'Everything you can open, across all your vaults.';
+  const summary = project ? projectSummary(project) : 'Everything you can open, across all your projects.';
   const role = project?.membershipRole;
   return (
     <header className="pws-project-head">
@@ -43,7 +43,7 @@ export function ProjectHeader({ user, project, onSave, children }: ProjectHeader
         {!editing && summary ? <p className="pws-project-head__desc">{summary}</p> : null}
       </div>
       {project && canEdit && !editing ? (
-        <Button className="pws-btn--icon pws-btn--ghost" aria-label="Edit vault" title="Edit vault" onClick={() => setEditing(true)}>
+        <Button className="pws-btn--icon pws-btn--ghost" aria-label="Edit project" title="Edit project" onClick={() => setEditing(true)}>
           <PencilIcon />
         </Button>
       ) : null}
@@ -70,9 +70,9 @@ function EditProject({ project, onSave, onCancel }: {
     }));
   };
   return (
-    <form aria-label="Edit vault" className="pws-project-head__edit pws-form-stack" onSubmit={submit}>
+    <form aria-label="Edit project" className="pws-project-head__edit pws-form-stack" onSubmit={submit}>
       <ErrorBanner error={error} />
-      {!project.isPersonal ? <Field label="Vault name" required maxLength={200} value={name} onValueChange={setName} /> : null}
+      {!project.isPersonal ? <Field label="Project name" required maxLength={200} value={name} onValueChange={setName} /> : null}
       <TextAreaField label="Description" rows={2} autoFocus maxLength={PROJECT_DESCRIPTION_MAX} value={description} onValueChange={setDescription} />
       <div className="pws-actions">
         <Button variant="primary" type="submit" disabled={pending || (!project.isPersonal && !name.trim())}>Save</Button>

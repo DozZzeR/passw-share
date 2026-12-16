@@ -17,4 +17,4 @@ export const navLink = (name: string) =>
 
 /** A vault page tab: Secrets, Members, Access or Settings. */
 export const vaultTab = (name: string) =>
-  within(screen.getByRole('navigation', { name: 'Vault sections' })).getByRole('link', { name });
+  within(screen.getByRole('navigation', { name: 'Project sections' })).getByRole('link', { name });

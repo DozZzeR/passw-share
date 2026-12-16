@@ -12,12 +12,12 @@ import { useSharing } from './useSharing';
 export type SharingSection = 'members' | 'access' | 'settings';
 
 const permissionRows: { key: keyof ProjectCapabilities; label: string; hint: string }[] = [
-  { key: 'secretsBrowse', label: 'Browse secrets', hint: 'See entries in this vault' },
-  { key: 'secretsCreate', label: 'Create secrets', hint: 'Add entries to this vault' },
+  { key: 'secretsBrowse', label: 'Browse secrets', hint: 'See entries in this project' },
+  { key: 'secretsCreate', label: 'Create secrets', hint: 'Add entries to this project' },
   { key: 'membersManage', label: 'Manage members', hint: 'Add and remove people' },
-  { key: 'categoriesManage', label: 'Manage categories', hint: 'Shape the vault structure' },
+  { key: 'categoriesManage', label: 'Manage categories', hint: 'Shape the project structure' },
   { key: 'accessManage', label: 'Manage access', hint: 'Grant and revoke data access' },
-  { key: 'update', label: 'Edit vault', hint: 'Name, description, privileged roles' },
+  { key: 'update', label: 'Edit project', hint: 'Name, description, privileged roles' },
 ];
 
 /** One section of a shared vault's administration; the vault page shows it under its tab. */
@@ -29,7 +29,7 @@ export function VaultAccessPanel({ projectId, section }: { projectId: Id; sectio
   return (
     <div className="pws-panels">
       <ErrorBanner error={sharing.error} onDismiss={() => sharing.setError(null)} />
-      {sharing.loading ? <p role="status">Loading vault access…</p> : null}
+      {sharing.loading ? <p role="status">Loading project access…</p> : null}
       {section === 'members' ? (
         <>
           <MemberForm
@@ -57,7 +57,7 @@ export function VaultAccessPanel({ projectId, section }: { projectId: Id; sectio
                   );
                 })}
               </ul>
-              <p className="pws-hint">Managing a vault never shows its secrets: reading them takes a data grant.</p>
+              <p className="pws-hint">Managing a project never shows its secrets: reading them takes a data grant.</p>
             </section>
           ) : null}
         </>

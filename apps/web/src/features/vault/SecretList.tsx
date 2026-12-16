@@ -37,7 +37,7 @@ interface SecretListProps {
   loading: boolean;
   selectedId: Id | null;
   onSelect: (secret: SecretSummary) => void;
-  /** Vault names, shown per row only in the all-secrets view. */
+  /** Project names, shown per row only in the all-secrets view. */
   vaultName?: (projectId: Id) => string | undefined;
   /** Entries of a personal vault read "Owner" rather than an access level. */
   isPersonal?: (projectId: Id) => boolean;
@@ -255,7 +255,7 @@ export function SecretCard({
       {!open ? (
         <div className="pws-secret__body">
           <dl className="pws-facts" aria-label="Overview">
-            {vault ? <div><dt>Vault</dt><dd>{vault}</dd></div> : null}
+            {vault ? <div><dt>Project</dt><dd>{vault}</dd></div> : null}
             {accessLabel(secret, personal) ? <div><dt>Access</dt><dd><Badge tone="info">{accessLabel(secret, personal)}</Badge></dd></div> : null}
             <div><dt>Version</dt><dd>v{secret.version}</dd></div>
           </dl>

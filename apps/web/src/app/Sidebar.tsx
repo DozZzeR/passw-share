@@ -53,22 +53,22 @@ export function Sidebar({ user, route, personal, shared, onNewVault, onNavigate,
       </div>
       <div className="pws-nav__group">
         <h2 className="pws-nav__title">
-          Shared vaults
+          Projects
           {onNewVault ? (
-            <button type="button" className="pws-btn pws-btn--icon pws-btn--ghost pws-btn--sm" aria-label="New vault" title="New vault" onClick={onNewVault}>
+            <button type="button" className="pws-btn pws-btn--icon pws-btn--ghost pws-btn--sm" aria-label="New project" title="New project" onClick={onNewVault}>
               <SharedIcon name="plus" />
             </button>
           ) : null}
         </h2>
         {shared.length ? (
-          <ul aria-label="Shared vaults">
+          <ul aria-label="Projects">
             {shared.map((project) => (
               <NavLink key={project.id} to={paths.vault(project.id)} icon="folder" current={vaultId === project.id} onNavigate={onNavigate}>
                 {project.name}
               </NavLink>
             ))}
           </ul>
-        ) : <p className="pws-nav__empty">No shared vaults yet.</p>}
+        ) : <p className="pws-nav__empty">No shared projects yet.</p>}
       </div>
       <div className="pws-nav__group">
         <h2 className="pws-nav__title">Account</h2>
@@ -81,7 +81,7 @@ export function Sidebar({ user, route, personal, shared, onNewVault, onNavigate,
           <h2 className="pws-nav__title">Server administration</h2>
           <ul aria-label="Server administration">
             <NavLink to={paths.admin('users')} icon="user" current={adminAt === 'users'} onNavigate={onNavigate}>Users</NavLink>
-            <NavLink to={paths.admin('vaults')} icon="folder" current={adminAt === 'vaults'} onNavigate={onNavigate}>Vaults</NavLink>
+            <NavLink to={paths.admin('projects')} icon="folder" current={adminAt === 'projects'} onNavigate={onNavigate}>Projects</NavLink>
             <NavLink to={paths.admin('groups')} icon="users" current={adminAt === 'groups'} onNavigate={onNavigate}>Groups</NavLink>
             <NavLink to={paths.admin('agents')} icon="bot" current={adminAt === 'agents'} onNavigate={onNavigate}>Agents</NavLink>
             <NavLink to={paths.admin('audit')} icon="list" current={adminAt === 'audit'} onNavigate={onNavigate}>Audit log</NavLink>

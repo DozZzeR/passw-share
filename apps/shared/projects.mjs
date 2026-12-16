@@ -6,5 +6,5 @@ export function projectLabel(project) {
 /** The line under a vault's name: its own description, else what kind of vault it is. */
 export function projectSummary(project) {
   if (project.description) return project.description;
-  return project.isPersonal ? 'Your personal secrets. Only you can see them.' : 'Shared vault.';
+  return project.isPersonal ? 'Your personal secrets. Only you can see them.' : 'Shared project.';
 }

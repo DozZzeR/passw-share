@@ -18,10 +18,10 @@ interface NewVaultDialogProps {
   onClose: () => void;
 }
 
-/** "New vault": a shared vault in one of the user's team workspaces (default: the server's shared one). */
+/** "New project": a shared vault in one of the user's team workspaces (default: the server's shared one). */
 export function NewVaultDialog({ user, workspaces = [], projects, onCreate, onClose }: NewVaultDialogProps) {
   return (
-    <Modal title="New vault" onClose={onClose}>
+    <Modal title="New project" onClose={onClose}>
       <NewProjectForm user={user} workspaces={workspaces} projects={projects}
         onCreate={async (...args) => { await onCreate(...args); onClose(); }} />
     </Modal>
@@ -53,9 +53,9 @@ function NewProjectForm({ user, workspaces, projects, onCreate }: {
   };
 
   return (
-    <form aria-label="New vault" className="pws-form-stack" onSubmit={submit}>
+    <form aria-label="New project" className="pws-form-stack" onSubmit={submit}>
       <ErrorBanner error={error} />
-      <Field label="Vault name" required autoFocus maxLength={200} value={name} onValueChange={setName} />
+      <Field label="Project name" required autoFocus maxLength={200} value={name} onValueChange={setName} />
       <TextAreaField label="Description (optional)" rows={3} maxLength={PROJECT_DESCRIPTION_MAX}
         value={description} onValueChange={setDescription} />
       {teamWorkspaces.length > 0 ? (
@@ -64,13 +64,13 @@ function NewProjectForm({ user, workspaces, projects, onCreate }: {
           value={workspaceId}
           onValueChange={setWorkspaceId}
           options={[
-            { value: '', label: 'Shared vaults (default)' },
+            { value: '', label: 'Projects (default)' },
             ...teamWorkspaces.map((ws) => ({ value: ws.id, label: `${ws.name} (${ws.kind})` })),
           ]}
         />
       ) : null}
       <div className="pws-actions">
-        <Button variant="primary" type="submit" disabled={pending || name.trim() === ''}>Create vault</Button>
+        <Button variant="primary" type="submit" disabled={pending || name.trim() === ''}>Create project</Button>
       </div>
     </form>
   );

@@ -383,14 +383,14 @@ describe('Vault & explicit reveal', () => {
       ]),
       'POST /projects': reply({ id: 'p3', workspaceId: 'w2', name: 'Billing', createdBy: 'u1', isPersonal: false }, 201),
     });
-    await user.click(await screen.findByRole('button', { name: 'New vault' }));
+    await user.click(await screen.findByRole('button', { name: 'New project' }));
     const wsSelect = await screen.findByLabelText('Workspace');
     expect(within(wsSelect).queryByText(/personal/i)).not.toBeInTheDocument();
     expect(within(wsSelect).queryByText(/ReadOnlyClient/)).not.toBeInTheDocument();
 
-    await user.type(screen.getByLabelText('Vault name'), 'Billing');
+    await user.type(screen.getByLabelText('Project name'), 'Billing');
     await user.selectOptions(wsSelect, 'w2');
-    await user.click(screen.getByRole('button', { name: 'Create vault' }));
+    await user.click(screen.getByRole('button', { name: 'Create project' }));
 
     await waitFor(() => expect(api.callsTo('POST', '/projects')[0]?.body).toEqual({ name: 'Billing', workspaceId: 'w2' }));
   });

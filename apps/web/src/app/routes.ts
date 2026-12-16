@@ -1,7 +1,7 @@
 import type { Id } from '../shared/model/types';
 
 export type VaultTab = 'secrets' | 'members' | 'access' | 'settings';
-export type AdminSection = 'users' | 'vaults' | 'groups' | 'agents' | 'audit';
+export type AdminSection = 'users' | 'projects' | 'groups' | 'agents' | 'audit';
 
 export type Route =
   | { page: 'all' }
@@ -12,14 +12,14 @@ export type Route =
   | { page: 'home' };
 
 const vaultTabs: readonly VaultTab[] = ['secrets', 'members', 'access', 'settings'];
-const adminSections: readonly AdminSection[] = ['users', 'vaults', 'groups', 'agents', 'audit'];
+const adminSections: readonly AdminSection[] = ['users', 'projects', 'groups', 'agents', 'audit'];
 
 export function parseRoute(path: string): Route {
   const parts = path.split('/').filter(Boolean).map((part) => decodeURIComponent(part));
   const [first, second, third] = parts;
   if (first === 'secrets' && parts.length === 1) return { page: 'all' };
   if (first === 'vault' && parts.length === 1) return { page: 'my-vault' };
-  if (first === 'vaults' && second) {
+  if (first === 'projects' && second) {
     const tab = (third ?? 'secrets') as VaultTab;
     return vaultTabs.includes(tab) && parts.length <= 3 ? { page: 'vault', id: second, tab } : { page: 'home' };
   }
@@ -35,7 +35,7 @@ export const paths = {
   all: '/secrets',
   myVault: '/vault',
   vault: (id: Id, tab: VaultTab = 'secrets') =>
-    `/vaults/${encodeURIComponent(id)}${tab === 'secrets' ? '' : `/${tab}`}`,
+    `/projects/${encodeURIComponent(id)}${tab === 'secrets' ? '' : `/${tab}`}`,
   clients: '/account/clients',
   admin: (section: AdminSection) => `/admin/${section}`,
 } as const;

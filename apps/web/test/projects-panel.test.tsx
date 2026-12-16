@@ -7,7 +7,7 @@ import { mockApi, projects, regularUser, reply, sessionRoutes } from './mock-api
 import type { MockCall } from './mock-api';
 import { navLink } from './nav';
 
-describe('Sidebar vaults and vault header', () => {
+describe('Sidebar projects and project header', () => {
   it('names the personal vault "My Vault" and edits its description', async () => {
     const api = mockApi({
       ...sessionRoutes(regularUser),
@@ -22,17 +22,17 @@ describe('Sidebar vaults and vault header', () => {
     expect(await screen.findByRole('heading', { name: 'My Vault' })).toBeInTheDocument();
     expect(screen.getByText(/Only you can see them/)).toBeInTheDocument();
 
-    await user.click(screen.getByRole('button', { name: 'Edit vault' }));
-    const form = screen.getByRole('form', { name: 'Edit vault' });
+    await user.click(screen.getByRole('button', { name: 'Edit project' }));
+    const form = screen.getByRole('form', { name: 'Edit project' });
     // A personal vault keeps its name; only the description is editable.
-    expect(within(form).queryByLabelText('Vault name')).not.toBeInTheDocument();
+    expect(within(form).queryByLabelText('Project name')).not.toBeInTheDocument();
     await user.type(within(form).getByLabelText('Description'), 'Home and family');
     await user.click(within(form).getByRole('button', { name: 'Save' }));
     expect(await screen.findByText('Home and family')).toBeInTheDocument();
     expect(api.callsTo('PATCH', '/projects/p1')[0]?.body).toEqual({ description: 'Home and family' });
   });
 
-  it('creates a vault with a description from the New vault dialog', async () => {
+  it('creates a project with a description from the New project dialog', async () => {
     const created: object[] = [];
     const api = mockApi({
       ...sessionRoutes({ ...regularUser, canCreateProjects: true }),
@@ -46,14 +46,14 @@ describe('Sidebar vaults and vault header', () => {
     });
     const user = userEvent.setup();
     render(<App />);
-    await user.click(await screen.findByRole('button', { name: 'New vault' }));
-    await user.type(screen.getByLabelText('Vault name'), 'Shop');
+    await user.click(await screen.findByRole('button', { name: 'New project' }));
+    await user.type(screen.getByLabelText('Project name'), 'Shop');
     await user.type(screen.getByLabelText('Description (optional)'), 'Store logins');
-    await user.click(screen.getByRole('button', { name: 'Create vault' }));
+    await user.click(screen.getByRole('button', { name: 'Create project' }));
     await waitFor(() => expect(api.callsTo('POST', '/projects')[0]?.body).toEqual({ name: 'Shop', description: 'Store logins' }));
     expect(await screen.findByRole('heading', { name: 'Shop' })).toBeInTheDocument();
     expect(screen.getByText('Store logins')).toBeInTheDocument();
-    expect(await screen.findByRole('button', { name: 'Edit vault' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'Edit project' })).toBeInTheDocument();
     expect(navLink('Shop')).toHaveAttribute('aria-current', 'page');
   });
 });

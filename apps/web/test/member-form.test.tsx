@@ -15,8 +15,8 @@ describe('MemberForm for a member manager', () => {
     render(
       <MemberForm members={members} canManage canManagePrivileged={false} onAdd={vi.fn()} onRemove={vi.fn()} />,
     );
-    const roles = within(screen.getByLabelText('Vault role')).getAllByRole('option').map((o) => o.textContent);
-    expect(roles).not.toContain('Vault admin');
+    const roles = within(screen.getByLabelText('Project role')).getAllByRole('option').map((o) => o.textContent);
+    expect(roles).not.toContain('Project admin');
     expect(roles).not.toContain('Member manager');
     expect(roles).toContain('dev');
     expect(within(screen.getByTestId('member-u1')).queryByRole('button', { name: 'Remove' })).toBeNull();
@@ -26,8 +26,8 @@ describe('MemberForm for a member manager', () => {
 
   it('lets a project admin assign and remove every role', () => {
     render(<MemberForm members={members} canManage onAdd={vi.fn()} onRemove={vi.fn()} />);
-    const roles = within(screen.getByLabelText('Vault role')).getAllByRole('option').map((o) => o.textContent);
-    expect(roles).toContain('Vault admin');
+    const roles = within(screen.getByLabelText('Project role')).getAllByRole('option').map((o) => o.textContent);
+    expect(roles).toContain('Project admin');
     expect(screen.getAllByRole('button', { name: 'Remove' })).toHaveLength(3);
   });
 });

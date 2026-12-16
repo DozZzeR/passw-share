@@ -30,7 +30,7 @@ async function openSharing(overrides: Record<string, Route> = {}, tab: Tab = 'Ac
 async function expectPersonalVaultHasNoSharing(user: ReturnType<typeof userEvent.setup>) {
   await user.click(navLink('My Vault'));
   await screen.findByRole('heading', { name: 'My Vault' });
-  expect(screen.queryByRole('navigation', { name: 'Vault sections' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('navigation', { name: 'Project sections' })).not.toBeInTheDocument();
   expect(screen.queryByRole('form', { name: 'Grant access' })).not.toBeInTheDocument();
 }
 
@@ -89,7 +89,7 @@ describe('Sharing & moves', () => {
     await user.click(vaultTab('Settings'));
     expect(await screen.findByRole('list', { name: 'Created categories' })).toHaveTextContent('Infra');
     await user.click(vaultTab('Members'));
-    expect(await screen.findByText(/do not have permission to view vault members/i)).toBeInTheDocument();
+    expect(await screen.findByText(/do not have permission to view project members/i)).toBeInTheDocument();
     await user.click(vaultTab('Settings'));
     await screen.findByRole('list', { name: 'Created categories' });
 
@@ -143,7 +143,7 @@ describe('Sharing & moves', () => {
     await screen.findByTestId('member-u1');
 
     await user.type(screen.getByLabelText('Member email or user ID'), 'qa@example.test');
-    await user.selectOptions(screen.getByLabelText('Vault role'), 'qa');
+    await user.selectOptions(screen.getByLabelText('Project role'), 'qa');
     await user.click(screen.getByRole('button', { name: 'Add member' }));
     const added = await screen.findByTestId('member-u5');
     expect(added).toHaveTextContent('Quinn QA');
@@ -171,7 +171,7 @@ describe('Sharing & moves', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('You do not have permission to do this.');
   });
 
-  it('moves a secret to another vault with preserveSecretGrants', async () => {
+  it('moves a secret to another project with preserveSecretGrants', async () => {
     const api = mockApi({
       ...sessionRoutes(regularUser),
       'POST /secrets/:id/move': reply({ id: 's1', projectId: 'p2', title: 'GitHub', version: 4 }),
@@ -184,7 +184,7 @@ describe('Sharing & moves', () => {
     await user.click(card.getByRole('button', { name: 'Reveal' }));
     await user.click(await card.findByRole('button', { name: 'Details' }));
     await user.click(card.getByRole('button', { name: 'Move' }));
-    await user.selectOptions(screen.getByLabelText('Target vault'), 'p2');
+    await user.selectOptions(screen.getByLabelText('Target project'), 'p2');
     await user.click(screen.getByLabelText(/Keep personal secret grants/));
     await user.click(within(screen.getByRole('form', { name: 'Move secret' })).getByRole('button', { name: 'Move' }));
 
@@ -204,7 +204,7 @@ describe('Sharing & moves', () => {
     await user.click(card.getByRole('button', { name: 'Reveal' }));
     await user.click(await card.findByRole('button', { name: 'Details' }));
     await user.click(card.getByRole('button', { name: 'Move' }));
-    await user.selectOptions(screen.getByLabelText('Target vault'), 'p2');
+    await user.selectOptions(screen.getByLabelText('Target project'), 'p2');
     await user.click(within(screen.getByRole('form', { name: 'Move secret' })).getByRole('button', { name: 'Move' }));
 
     const banner = await screen.findByRole('alert');

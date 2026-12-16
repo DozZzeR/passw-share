@@ -30,7 +30,7 @@ function VaultTabs({ project, active }: { project: Project; active: VaultTab }) 
   const tabs = vaultTabs(project);
   if (tabs.length < 2) return null;
   return (
-    <nav aria-label="Vault sections" className="pws-tabs">
+    <nav aria-label="Project sections" className="pws-tabs">
       {tabs.map((tab) => (
         <Link key={tab} to={paths.vault(project.id, tab)} className="pws-tabs__tab" aria-current={tab === active ? 'page' : undefined}>
           {tabLabels[tab]}
@@ -67,7 +67,7 @@ function Workspace({ user, onLogout }: { user: PublicUser; onLogout: () => void 
         return <VaultView key={personal.id} user={user} projectId={personal.id} onProjectsChanged={() => void nav.reload()} />;
       case 'vault': {
         const project = nav.projects.find((p) => p.id === current.id);
-        if (!project) return nav.loaded ? <p className="pws-hint">This vault does not exist, or you are not a member.</p> : <p role="status">Loading…</p>;
+        if (!project) return nav.loaded ? <p className="pws-hint">This project does not exist, or you are not a member.</p> : <p role="status">Loading…</p>;
         const tab = vaultTabs(project).includes(current.tab) ? current.tab : 'secrets';
         return (
           <VaultView key={project.id} user={user} projectId={project.id}
