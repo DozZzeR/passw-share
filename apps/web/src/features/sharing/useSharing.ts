@@ -3,7 +3,7 @@ import { ApiError } from '../../shared/api/client';
 import { grantApi, groupApi, projectApi, secretApi } from '../../shared/api/endpoints';
 import type {
   AccessGrant, Category, EligiblePrincipals, GrantRequest, Group, Id, Project, ProjectAccessReport,
-  ProjectMember, ProjectRole, SecretSummary,
+  ProjectMember, ProjectRole, RoleRequestList, SecretSummary,
 } from '../../shared/model/types';
 
 function isAbort(error: unknown): boolean {
@@ -27,6 +27,7 @@ export function useSharing(initialProjectId?: Id) {
   const [members, setMembers] = useState<ProjectMember[]>([]);
   const [membersForbidden, setMembersForbidden] = useState(false);
   const [grants, setGrants] = useState<AccessGrant[]>([]);
+  const [roleRequests, setRoleRequests] = useState<RoleRequestList | null>(null);
   const [secrets, setSecrets] = useState<SecretSummary[]>([]);
   const [eligiblePrincipals, setEligiblePrincipals] = useState<EligiblePrincipals | null>(null);
   const [accessReport, setAccessReport] = useState<ProjectAccessReport | null>(null);
@@ -74,6 +75,15 @@ export function useSharing(initialProjectId?: Id) {
     return () => controller.abort();
   }, []);
 
+  /** Pending role requests; only member managers and above may list them, so a refusal just hides the list. */
+  const refreshRoleRequests = useCallback((targetProject: Id, signal?: AbortSignal) => {
+    projectApi.roleRequests(targetProject, signal).then((list) => {
+      if (selectedRef.current === targetProject && !signal?.aborted) setRoleRequests(list);
+    }, () => {
+      if (selectedRef.current === targetProject && !signal?.aborted) setRoleRequests(null);
+    });
+  }, []);
+
   const refreshAccessAux = useCallback((targetProject: Id, signal?: AbortSignal) => {
     Promise.allSettled([
       projectApi.eligiblePrincipals(targetProject, signal),
@@ -100,6 +110,7 @@ export function useSharing(initialProjectId?: Id) {
     setGrants([]);
     setEligiblePrincipals(null);
     setAccessReport(null);
+    setRoleRequests(null);
     setSecrets([]);
     if (!projectId) {
       setLoading(false);
@@ -138,12 +149,13 @@ export function useSharing(initialProjectId?: Id) {
       setLoading(false);
     }, () => undefined);
     refreshAccessAux(projectId, controller.signal);
+    refreshRoleRequests(projectId, controller.signal);
 
     return () => {
       projectGen.current += 1;
       controller.abort();
     };
-  }, [projectId, refreshAccessAux]);
+  }, [projectId, refreshAccessAux, refreshRoleRequests]);
 
   const createCategory = useCallback(async (name: string, slug?: string) => {
     const targetProject = projectId;
@@ -170,6 +182,36 @@ export function useSharing(initialProjectId?: Id) {
       }, () => undefined);
     }
   }, [projectId, refreshAccessAux]);
+
+  const requestRole = useCallback(async (userIdOrEmail: Id, role: ProjectRole) => {
+    const targetProject = projectId;
+    await projectApi.requestRole(targetProject, userIdOrEmail, role);
+    refreshRoleRequests(targetProject);
+  }, [projectId, refreshRoleRequests]);
+
+  /** Approving adds the member: reload members, access and the pending list. */
+  const approveRoleRequest = useCallback(async (requestId: Id) => {
+    const targetProject = projectId;
+    try {
+      await projectApi.approveRoleRequest(targetProject, requestId);
+    } finally {
+      refreshRoleRequests(targetProject);
+    }
+    if (selectedRef.current !== targetProject) return;
+    const ticket = ++memGen.current;
+    const list = await projectApi.listMembers(targetProject);
+    if (selectedRef.current === targetProject && ticket === memGen.current) setMembers(list);
+    refreshAccessAux(targetProject);
+  }, [projectId, refreshAccessAux, refreshRoleRequests]);
+
+  const rejectRoleRequest = useCallback(async (requestId: Id) => {
+    const targetProject = projectId;
+    try {
+      await projectApi.rejectRoleRequest(targetProject, requestId);
+    } finally {
+      refreshRoleRequests(targetProject);
+    }
+  }, [projectId, refreshRoleRequests]);
 
   const removeMember = useCallback(async (userId: Id) => {
     const targetProject = projectId;
@@ -205,6 +247,7 @@ export function useSharing(initialProjectId?: Id) {
     projects, selectedProject, groups, projectId, setProjectId,
     categories, categoriesForbidden, members, membersForbidden, grants,
     secrets, eligiblePrincipals, accessReport, loading, error, setError,
+    roleRequests, requestRole, approveRoleRequest, rejectRoleRequest,
     createCategory, addMember, removeMember, createGrant, revokeGrant,
   };
 }

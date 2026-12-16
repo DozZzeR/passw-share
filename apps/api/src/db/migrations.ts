@@ -252,4 +252,17 @@ export const migrations: readonly Migration[] = Object.freeze([
         CHECK (role IN ('project_admin', 'member_manager', 'lead', 'dev', 'qa', 'viewer', 'custom'));
     `,
   },
+  {
+    // A member manager's pending request for a role that carries data grants; a project admin resolves it.
+    version: '011_project_role_requests',
+    sql: `CREATE TABLE project_role_requests (
+      id TEXT PRIMARY KEY,
+      project_id TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      role TEXT NOT NULL CHECK (role IN ('lead', 'dev', 'qa', 'viewer', 'custom')),
+      requested_by TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      created_at TIMESTAMPTZ NOT NULL,
+      UNIQUE (project_id, user_id)
+    )`,
+  },
 ]);

@@ -193,6 +193,9 @@ export interface AuditMeta {
   'project.created': { workspaceId: Id };
   'project.member_added': { userId: Id; role: ProjectRole };
   'project.member_removed': { userId: Id };
+  'project.role_requested': { requestId: Id; userId: Id; role: ProjectRole };
+  'project.role_request_approved': { requestId: Id; userId: Id; role: ProjectRole };
+  'project.role_request_rejected': { requestId: Id; userId: Id; role: ProjectRole };
   'group.created': Record<string, never>;
   'group.member_added': { userId: Id };
   'group.member_removed': { userId: Id };

@@ -47,6 +47,10 @@ export function VaultAccessPanel({ projectId, section }: { projectId: Id; sectio
             canManagePrivileged={!project || canProject(project, 'update')}
             onAdd={sharing.addMember}
             onRemove={sharing.removeMember}
+            roleRequests={sharing.roleRequests}
+            onRequest={sharing.requestRole}
+            onApprove={sharing.approveRoleRequest}
+            onReject={sharing.rejectRoleRequest}
           />
           {project?.capabilities ? (
             <section aria-label="Your permissions">

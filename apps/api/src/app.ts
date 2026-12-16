@@ -19,6 +19,8 @@ import { secretRoutes } from './routes/secrets.js';
 import { userRoutes } from './routes/users.js';
 import { personalLayoutRoutes } from './routes/personal-layout.js';
 import { MemoryLayoutStore } from './services/personal-layout.js';
+import { MemoryRoleRequestStore, RoleRequestService } from './services/role-requests.js';
+import type { RoleRequestStore } from './services/role-requests.js';
 import type { LayoutStore } from './services/personal-layout.js';
 import { workspaceRoutes } from './routes/workspaces.js';
 import { AgentService } from './services/agent-service.js';
@@ -35,6 +37,7 @@ import { SessionService } from './services/session-service.js';
 
 export interface AppDeps {
   layouts?: LayoutStore;
+  roleRequests?: RoleRequestStore;
   store: VaultStore & AuditReader;
   crypto: VaultCrypto;
   limiter?: RequestLimiter;
@@ -59,6 +62,7 @@ export interface Services {
   agents: AgentService;
   audit: AuditService;
   limiter: RequestLimiter;
+  roleRequests: RoleRequestService;
 }
 
 export type { ApiConfig } from './config.js';
@@ -83,6 +87,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   const services: Services = {
     config, vault, limiter, auth, agents,
     audit: new AuditService(vault, deps.store),
+    roleRequests: new RoleRequestService(vault, deps.roleRequests ?? new MemoryRoleRequestStore(), () => deps.crypto.generateId(), now),
   };
 
   const app = Fastify({
