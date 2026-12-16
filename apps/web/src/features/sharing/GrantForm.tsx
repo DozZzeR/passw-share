@@ -3,42 +3,76 @@ import type { FormEvent } from 'react';
 import { describeError } from '../../shared/model/errors';
 import { grantLevels, principalTypes, targetTypes } from '../../shared/model/types';
 import type {
-  Category, EligiblePrincipals, GrantLevel, GrantRequest, Group, Id, PrincipalType, TargetType,
+  Category, EligiblePrincipals, GrantLevel, GrantRequest, Group, Id, PrincipalType, SecretSummary, TargetType,
 } from '../../shared/model/types';
 import { useAsyncAction } from '../../shared/model/useAsyncAction';
 import { Button } from '../../shared/ui/Button';
 import { ErrorBanner } from '../../shared/ui/ErrorBanner';
 import { Field, SelectField } from '../../shared/ui/Field';
+import { roleLabel } from '../../shared/model/roles';
 
 interface GrantFormProps {
   projectId: Id;
   isPersonal?: boolean;
   categories: readonly Category[];
   groups: readonly Group[];
+  /** Entries of this project, offered as secret targets by title. */
+  secrets?: readonly SecretSummary[];
   eligiblePrincipals?: EligiblePrincipals | null;
+  /** Preselects a secret target, e.g. when opened from a secret card's Share action. */
+  initialSecretId?: Id;
   onGrant: (request: GrantRequest) => Promise<void>;
 }
 
-const principalHints: Record<PrincipalType, string> = {
-  user: 'User ID',
-  group: 'Group ID',
-  project_role: 'Project role (<projectId>:<role>)',
+interface PickOption { value: string; label: string }
+
+const principalLabels: Record<PrincipalType, { pick: string; manual: string }> = {
+  user: { pick: 'User', manual: 'User ID' },
+  group: { pick: 'Group', manual: 'Group ID' },
+  project_role: { pick: 'Project role', manual: 'Project role (<projectId>:<role>)' },
+};
+
+const targetLabels: Record<Exclude<TargetType, 'project'>, { pick: string; manual: string }> = {
+  category: { pick: 'Category', manual: 'Target category ID' },
+  secret: { pick: 'Secret', manual: 'Target secret ID' },
 };
 
 const options = <T extends string>(values: readonly T[]) => values.map((value) => ({ value, label: value }));
 
+/**
+ * A picker by name when the project offers choices; a plain ID field only when the list is empty
+ * (for example while it loads or when the caller may not list principals).
+ */
+function Picker({ labels, value, onChange, choices, error }: {
+  labels: { pick: string; manual: string };
+  value: string;
+  onChange: (value: string) => void;
+  choices: readonly PickOption[];
+  error?: string;
+}) {
+  if (choices.length === 0) {
+    return <Field label={labels.manual} required value={value} onValueChange={onChange} error={error} />;
+  }
+  return (
+    <SelectField
+      label={labels.pick} value={value} onValueChange={onChange}
+      options={[{ value: '', label: 'Choose…' }, ...choices]}
+    />
+  );
+}
+
 export function GrantForm({
-  projectId, isPersonal = false, categories, groups, eligiblePrincipals, onGrant,
+  projectId, isPersonal = false, categories, groups, secrets = [], eligiblePrincipals, initialSecretId, onGrant,
 }: GrantFormProps) {
-  const [targetType, setTargetType] = useState<TargetType>('project');
-  const [targetInput, setTargetInput] = useState('');
+  const [targetType, setTargetType] = useState<TargetType>(initialSecretId ? 'secret' : 'project');
+  const [targetInput, setTargetInput] = useState(initialSecretId ?? '');
   const [principalType, setPrincipalType] = useState<PrincipalType>('user');
   const [principalId, setPrincipalId] = useState('');
   const [level, setLevel] = useState<GrantLevel>('read');
   const { run, pending, error } = useAsyncAction();
   const fields = describeError(error).fieldErrors;
-  // A project grant targets the selected project unless another ID is typed in.
-  const targetId = targetType === 'project' ? targetInput.trim() || projectId : targetInput.trim();
+  // A project grant always targets the project whose Access tab is open.
+  const targetId = targetType === 'project' ? projectId : targetInput.trim();
 
   if (isPersonal) {
     return (
@@ -62,50 +96,54 @@ export function GrantForm({
     });
   };
 
-  const userOptions = [
-    ...(eligiblePrincipals?.members.map((m) => ({ id: m.id, label: `${m.name} (${m.email}) — ${m.role}` })) ?? []),
-    ...(eligiblePrincipals?.agents.map((a) => ({ id: a.id, label: `AI Agent: ${a.name}` })) ?? []),
+  const changeTargetType = (next: TargetType) => {
+    setTargetType(next);
+    setTargetInput('');
+  };
+  const changePrincipalType = (next: PrincipalType) => {
+    setPrincipalType(next);
+    setPrincipalId('');
+  };
+
+  const userChoices: PickOption[] = [
+    ...(eligiblePrincipals?.members.map((m) => ({ value: m.id, label: `${m.name} (${m.email}) — ${roleLabel(m.role)}` })) ?? []),
+    ...(eligiblePrincipals?.agents.map((a) => ({ value: a.id, label: `AI Agent: ${a.name}` })) ?? []),
   ];
-  const groupOptions = eligiblePrincipals?.groups ?? groups;
-  const roleOptions = eligiblePrincipals?.roles ?? [];
-  const principalListId = principalType === 'user'
-    ? 'pws-eligible-users'
-    : principalType === 'group'
-      ? 'pws-groups-list'
-      : 'pws-project-roles';
+  const groupChoices: PickOption[] = (eligiblePrincipals?.groups ?? groups).map((g) => ({ value: g.id, label: g.name }));
+  const roleChoices: PickOption[] = (eligiblePrincipals?.roles ?? []).map((r) => ({ value: r.id, label: roleLabel(r.role) }));
+  const principalChoices = principalType === 'user' ? userChoices : principalType === 'group' ? groupChoices : roleChoices;
+  const targetChoices: PickOption[] = targetType === 'category'
+    ? categories.map((c) => ({ value: c.id, label: c.name }))
+    : targetType === 'secret'
+      ? secrets.map((item) => ({ value: item.id, label: item.domain ? `${item.title} (${item.domain})` : item.title }))
+      : [];
+  // Keep a preselected secret visible even before the project's secret list arrives.
+  if (targetType === 'secret' && targetInput && targetChoices.length > 0 && !targetChoices.some((c) => c.value === targetInput)) {
+    targetChoices.push({ value: targetInput, label: targetInput });
+  }
 
   return (
     <form aria-label="Grant access" onSubmit={submit}>
       <h3>Grant access</h3>
       <ErrorBanner error={error} />
-      <SelectField label="Target type" value={targetType} onValueChange={setTargetType} options={options(targetTypes)} />
-      <Field
-        label={targetType === 'project' ? 'Target ID (defaults to this project)' : `Target ${targetType} ID`}
-        value={targetInput} onValueChange={setTargetInput} error={fields.targetId}
-        list={targetType === 'category' ? 'pws-project-categories' : undefined}
-      />
-      <datalist id="pws-project-categories">
-        {categories.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}
-      </datalist>
+      <SelectField label="Target type" value={targetType} onValueChange={changeTargetType} options={options(targetTypes)} />
+      {targetType === 'project' ? (
+        <p className="pws-hint">Applies to every secret in this project.</p>
+      ) : (
+        <Picker
+          labels={targetLabels[targetType]} value={targetInput} onChange={setTargetInput}
+          choices={targetChoices} error={fields.targetId}
+        />
+      )}
       <SelectField
-        label="Principal type" value={principalType} onValueChange={setPrincipalType} options={options(principalTypes)}
+        label="Principal type" value={principalType} onValueChange={changePrincipalType} options={options(principalTypes)}
       />
-      <Field
-        label={principalHints[principalType]} required value={principalId} onValueChange={setPrincipalId}
-        error={fields.principalId}
-        list={principalListId}
+      <Picker
+        labels={principalLabels[principalType]} value={principalId} onChange={setPrincipalId}
+        choices={principalChoices} error={fields.principalId}
       />
-      <datalist id="pws-eligible-users">
-        {userOptions.map((u) => <option key={u.id} value={u.id}>{u.label}</option>)}
-      </datalist>
-      <datalist id="pws-groups-list">
-        {groupOptions.map((group) => <option key={group.id} value={group.id}>{group.name}</option>)}
-      </datalist>
-      <datalist id="pws-project-roles">
-        {roleOptions.map((r) => <option key={r.id} value={r.id}>{r.label}</option>)}
-      </datalist>
       <SelectField label="Level" value={level} onValueChange={setLevel} options={options(grantLevels)} />
-      <Button type="submit" variant="primary" disabled={pending || targetId === ''}>Grant</Button>
+      <Button type="submit" variant="primary" disabled={pending || targetId === '' || principalId.trim() === ''}>Grant</Button>
     </form>
   );
 }

@@ -20,6 +20,11 @@ const permissionRows: { key: keyof ProjectCapabilities; label: string; hint: str
   { key: 'update', label: 'Edit project', hint: 'Name, description, privileged roles' },
 ];
 
+/** `?secret=<id>` on the Access tab preselects that secret as the grant target (the card's Share action). */
+function secretFromQuery(): Id | undefined {
+  return new URLSearchParams(window.location.search).get('secret') ?? undefined;
+}
+
 /** One section of a shared vault's administration; the vault page shows it under its tab. */
 export function VaultAccessPanel({ projectId, section }: { projectId: Id; section: SharingSection }) {
   const sharing = useSharing(projectId);
@@ -65,12 +70,14 @@ export function VaultAccessPanel({ projectId, section }: { projectId: Id; sectio
       {section === 'access' ? (
         <>
           <GrantForm
-            key={projectId}
+            key={`${projectId}:${secretFromQuery() ?? ''}`}
             projectId={projectId}
             isPersonal={isPersonal}
             categories={sharing.categories}
             groups={sharing.groups}
+            secrets={sharing.secrets}
             eligiblePrincipals={sharing.eligiblePrincipals}
+            initialSecretId={secretFromQuery()}
             onGrant={sharing.createGrant}
           />
           <GrantList
