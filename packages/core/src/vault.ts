@@ -1,4 +1,5 @@
 import {
+  canApproveRoleRequests, canAssignProjectRole, roleCarriesGrants,
   canCreateProject, canCreateSecret, canGrantAccess, canManageAgentCredentials, canManageCategories,
   canManageProjectMembers, canManageProjectRole, canMoveSecret, canPreserveSecretGrant, canRevokeAccess,
   canRotateDeksForUser, evaluateProjectAccess, evaluateSecretAccess, hasAccess, isAgentEmail,
@@ -15,7 +16,7 @@ import type {
 import type { MoveDestination } from './access.js';
 import { makeAuditEvent } from './audit.js';
 import type { SnapshotScope, VaultChange, VaultCrypto, VaultLock, VaultStore } from './ports.js';
-import { DomainError } from './types.js';
+import { DomainError, projectRoles } from './types.js';
 import type {
   AccessGrant, AuditAction, AuditEvent, AuditMeta, Category, DomainErrorCode, GrantFilter, GrantRequest,
   GrantTarget, Group, Id, Project, ProjectMember, ProjectRole, RevealedSecret, Secret, SecretMetadata, SecretPayload,
@@ -107,6 +108,7 @@ export interface AddProjectMember {
 export type ExternalAuditAction =
   | 'auth.login' | 'auth.login_failed' | 'auth.logout' | 'auth.connect_code_issued' | 'auth.refresh_replayed'
   | 'user.invited'
+  | 'project.role_requested' | 'project.role_request_approved' | 'project.role_request_rejected'
   | 'server.backup_requested' | 'server.restore_requested'
   | 'agent.created' | 'agent.status_changed' | 'agent.key_created' | 'agent.key_revoked';
 
@@ -222,6 +224,7 @@ function isAdmin(user: User | undefined): user is User {
 const externalAuditActions: readonly AuditAction[] = [
   'auth.login', 'auth.login_failed', 'auth.logout', 'auth.connect_code_issued', 'auth.refresh_replayed',
   'server.backup_requested', 'server.restore_requested', 'user.invited', 'agent.created', 'agent.status_changed', 'agent.key_created', 'agent.key_revoked',
+  'project.role_requested', 'project.role_request_approved', 'project.role_request_rejected',
 ];
 
 function secretMeta(secret: Secret): AuditMeta['secret.created'] {
@@ -697,30 +700,62 @@ export class VaultService {
 
   async addProjectMember(actorId: Id, projectId: Id, input: AddProjectMember): Promise<ProjectMember> {
     return this.store.withLocks([`project:${projectId}`], async () => {
-      const snapshot = await this.store.read({ projects: [projectId] });
+      // Secret grants too: a role that carries any grant in this project is not a member manager's to give.
+      const snapshot = await this.store.read({ projects: [projectId], secrets: {}, envelopes: false });
       const project = snapshot.projects.get(projectId);
       if (!project) throw new DomainError('NOT_FOUND');
-      approve(canManageProjectRole(snapshot, actorId, projectId, input.role));
-      let targetUser: User | undefined;
-      if (input.userId) {
-        targetUser = snapshot.users.get(required(input.userId));
-      } else if (input.email) {
-        const wanted = normalizeEmail(required(input.email));
-        targetUser = [...snapshot.users.values()].find((u) => normalizeEmail(u.email) === wanted);
-      } else {
-        throw new DomainError('INVALID_INPUT');
-      }
-      if (!targetUser || targetUser.status !== 'active') throw new DomainError('INVALID_INPUT');
-      if (isAgentEmail(targetUser.email)) throw new DomainError('FORBIDDEN');
-      const member: ProjectMember = { projectId, userId: targetUser.id, role: input.role };
-      if (snapshot.projectMembers.some((existing) =>
-        existing.projectId === projectId && existing.userId === member.userId)) throw new DomainError('CONFLICT');
+      approve(canAssignProjectRole(snapshot, actorId, projectId, input.role));
+      const member: ProjectMember = { projectId, userId: this.newMemberUser(snapshot, projectId, input).id, role: input.role };
       await this.commit({
         projectMembers: [member],
         audit: [this.event(actorId, 'project.member_added', projectId, { userId: member.userId, role: member.role })],
       });
       return member;
     });
+  }
+
+  /** The active, non-agent user an add names (by ID or email) who is not yet a member of the project. */
+  private newMemberUser(snapshot: VaultSnapshot, projectId: Id, input: AddProjectMember): User {
+    let targetUser: User | undefined;
+    if (input.userId) {
+      targetUser = snapshot.users.get(required(input.userId));
+    } else if (input.email) {
+      const wanted = normalizeEmail(required(input.email));
+      targetUser = [...snapshot.users.values()].find((u) => normalizeEmail(u.email) === wanted);
+    } else {
+      throw new DomainError('INVALID_INPUT');
+    }
+    if (!targetUser || targetUser.status !== 'active') throw new DomainError('INVALID_INPUT');
+    if (isAgentEmail(targetUser.email)) throw new DomainError('FORBIDDEN');
+    if (snapshot.projectMembers.some((existing) =>
+      existing.projectId === projectId && existing.userId === targetUser.id)) throw new DomainError('CONFLICT');
+    return targetUser;
+  }
+
+  /**
+   * What the actor may do with role requests in a project: roles that carry data grants (a member
+   * manager requests those), and whether the actor approves requests. Member managers and above only.
+   */
+  async roleRequestPolicy(actorId: Id, projectId: Id): Promise<{ canApprove: boolean; grantedRoles: ProjectRole[] }> {
+    const snapshot = await this.store.read({ projects: [projectId], secrets: {}, envelopes: false });
+    if (!snapshot.projects.get(projectId)) throw new DomainError('NOT_FOUND');
+    approve(canManageProjectMembers(snapshot, actorId, projectId));
+    return {
+      canApprove: canApproveRoleRequests(snapshot, actorId, projectId),
+      grantedRoles: projectRoles.filter((role) => roleCarriesGrants(snapshot, projectId, role)),
+    };
+  }
+
+  /**
+   * Checks a member manager's request to put someone into a role that carries data grants and
+   * names the user. Refused when the actor could add them directly or may not manage the role.
+   */
+  async checkRoleRequest(actorId: Id, projectId: Id, input: AddProjectMember): Promise<{ userId: Id; role: ProjectRole }> {
+    const snapshot = await this.store.read({ projects: [projectId], secrets: {}, envelopes: false });
+    if (!snapshot.projects.get(projectId)) throw new DomainError('NOT_FOUND');
+    approve(canManageProjectRole(snapshot, actorId, projectId, input.role));
+    if (canAssignProjectRole(snapshot, actorId, projectId, input.role)) throw new DomainError('INVALID_INPUT');
+    return { userId: this.newMemberUser(snapshot, projectId, input).id, role: input.role };
   }
 
   /** Removes a project member; refuses to remove the last project_admin to avoid orphaned projects. */

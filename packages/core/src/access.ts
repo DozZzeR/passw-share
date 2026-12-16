@@ -259,6 +259,35 @@ export function canManageProjectMembers(snapshot: SecretDirectory, actorId: Id, 
     isMemberManager(snapshot, actorId, project.id);
 }
 
+/**
+ * Whether a project role carries data access: an active grant names `<projectId>:<role>` as its
+ * principal. The snapshot must hold the project's grants, secret grants included.
+ */
+export function roleCarriesGrants(snapshot: SecretDirectory, projectId: Id, role: ProjectRole): boolean {
+  const principal = `${projectId}:${role}`;
+  for (const grant of snapshot.grants.values()) {
+    if (grant.revokedAt == null && grant.principalType === 'project_role' && grant.principalId === principal) return true;
+  }
+  return false;
+}
+
+/** Project admins and super admins: the actors who hand out data access, through roles included. */
+export function canApproveRoleRequests(snapshot: SecretDirectory, actorId: Id, projectId: Id): boolean {
+  if (!canManageProjectMembers(snapshot, actorId, projectId)) return false;
+  return snapshot.users.get(actorId)?.systemRole === 'super_admin' || isProjectAdmin(snapshot, actorId, projectId);
+}
+
+/**
+ * Whether the actor may put someone into a role directly. A member manager manages people, not
+ * data: a role that carries grants takes a project admin, or a request that one approves.
+ */
+export function canAssignProjectRole(
+  snapshot: SecretDirectory, actorId: Id, projectId: Id, role: ProjectRole,
+): boolean {
+  if (!canManageProjectRole(snapshot, actorId, projectId, role)) return false;
+  return canApproveRoleRequests(snapshot, actorId, projectId) || !roleCarriesGrants(snapshot, projectId, role);
+}
+
 /** Only project_admin or super_admin may assign/remove privileged roles (project_admin, member_manager). */
 export function canManageProjectRole(
   snapshot: SecretDirectory, actorId: Id, projectId: Id, role: ProjectRole,

@@ -2,7 +2,7 @@ import type { SavedLayout } from '../../../../shared/layout.js';
 import type {
   AccessGrant, AuditEvent, Category, ConnectCode, CopySecretInput, CreateSecretInput, EligiblePrincipals,
   GrantRequest, Group, Id, Invitation, IssuedAgentKey, ManagedProject, MoveSecretInput, Project,
-  ProjectAccessReport, ProjectMember, ProjectRole, PublicAgent, PublicAgentKey, PublicUser,
+  ProjectAccessReport, ProjectMember, ProjectRole, PublicAgent, RoleRequest, RoleRequestList, PublicAgentKey, PublicUser,
   SecretPayload, SecretSummary, TargetType, UpdateSecretInput, UserStatus, Workspace, WorkspaceKind,
 } from '../model/types';
 import { apiRequest } from './client';
@@ -80,6 +80,17 @@ export const projectApi = {
     const body = trimmed.includes('@') ? { email: trimmed, role } : { userId: trimmed, role };
     return apiRequest<ProjectMember>(`/projects/${seg(projectId)}/members`, { method: 'POST', body });
   },
+  roleRequests: (projectId: Id, signal?: AbortSignal) =>
+    apiRequest<RoleRequestList>(`/projects/${seg(projectId)}/role-requests`, { signal }),
+  requestRole: (projectId: Id, userIdOrEmail: Id, role: ProjectRole) => {
+    const trimmed = userIdOrEmail.trim();
+    const body = trimmed.includes('@') ? { email: trimmed, role } : { userId: trimmed, role };
+    return apiRequest<RoleRequest>(`/projects/${seg(projectId)}/role-requests`, { method: 'POST', body });
+  },
+  approveRoleRequest: (projectId: Id, requestId: Id) =>
+    apiRequest<ProjectMember>(`/projects/${seg(projectId)}/role-requests/${seg(requestId)}/approve`, { method: 'POST' }),
+  rejectRoleRequest: (projectId: Id, requestId: Id) =>
+    apiRequest<void>(`/projects/${seg(projectId)}/role-requests/${seg(requestId)}`, { method: 'DELETE' }),
   removeMember: (projectId: Id, userId: Id) =>
     apiRequest<void>(`/projects/${seg(projectId)}/members/${seg(userId)}`, { method: 'DELETE' }),
   eligiblePrincipals: (projectId: Id, signal?: AbortSignal) =>

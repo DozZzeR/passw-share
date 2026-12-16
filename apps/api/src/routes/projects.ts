@@ -3,10 +3,11 @@ import type { FastifyInstance } from 'fastify';
 import type { Services } from '../app.js';
 import { requireAuth, requireHumanAuth } from '../http/auth-plugin.js';
 import {
-  addMemberBody, createCategoryBody, createProjectBody, idParams, memberParams, transferBody, updateProjectBody,
+  addMemberBody, createCategoryBody, createProjectBody, idParams, memberParams, roleRequestParams, transferBody,
+  updateProjectBody,
 } from './schemas.js';
 
-export function projectRoutes(app: FastifyInstance, { vault, agents }: Services): void {
+export function projectRoutes(app: FastifyInstance, { vault, agents, roleRequests }: Services): void {
   app.get('/projects', async (request) => {
     const auth = requireAuth(request);
     return vault.listProjectsWithCapabilities(auth.user.id, auth.via === 'agent_key');
@@ -49,6 +50,34 @@ export function projectRoutes(app: FastifyInstance, { vault, agents }: Services)
     const body = addMemberBody.parse(request.body);
     if (body.userId && await agents.isAgentUser(body.userId)) throw new DomainError('FORBIDDEN');
     return reply.status(201).send(await vault.addProjectMember(user.id, id, body));
+  });
+
+  // Roles that carry data grants: member managers request them, project admins approve.
+  app.get('/projects/:id/role-requests', async (request) => {
+    const { user } = requireHumanAuth(request);
+    const { id } = idParams.parse(request.params);
+    return roleRequests.list(user.id, id);
+  });
+
+  app.post('/projects/:id/role-requests', async (request, reply) => {
+    const { user } = requireHumanAuth(request);
+    const { id } = idParams.parse(request.params);
+    const body = addMemberBody.parse(request.body);
+    if (body.userId && await agents.isAgentUser(body.userId)) throw new DomainError('FORBIDDEN');
+    return reply.status(201).send(await roleRequests.request(user.id, id, body));
+  });
+
+  app.post('/projects/:id/role-requests/:requestId/approve', async (request, reply) => {
+    const { user } = requireHumanAuth(request);
+    const { id, requestId } = roleRequestParams.parse(request.params);
+    return reply.status(201).send(await roleRequests.approve(user.id, id, requestId));
+  });
+
+  app.delete('/projects/:id/role-requests/:requestId', async (request, reply) => {
+    const { user } = requireHumanAuth(request);
+    const { id, requestId } = roleRequestParams.parse(request.params);
+    await roleRequests.reject(user.id, id, requestId);
+    return reply.status(204).send();
   });
 
   app.get('/projects/:id/eligible-principals', async (request) => {

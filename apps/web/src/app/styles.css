@@ -98,7 +98,7 @@ form {
   min-width: 0;
 }
 /* Everything that is not a field occupies the full row. */
-form > :is(h2, h3, h4, p, ul, pre, .pws-banner, .pws-hint, .pws-actions, .pws-field--checkbox, [role='status'], [role='alert']) {
+form > :is(h2, h3, h4, p, ul, pre, section, .pws-banner, .pws-hint, .pws-actions, .pws-field--checkbox, [role='status'], [role='alert']) {
   grid-column: 1 / -1;
 }
 form > .pws-btn { justify-self: start; }

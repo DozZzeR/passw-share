@@ -5,6 +5,7 @@ import type { FastifyInstance, LightMyRequestResponse } from 'fastify';
 import { expect } from 'vitest';
 import { buildApp } from '../src/app.js';
 import { runMigrations } from '../src/db/migrate.js';
+import { PostgresRoleRequestStore } from '../src/db/postgres-role-request-store.js';
 import { PostgresVaultStore } from '../src/db/postgres-vault-store.js';
 import type { ApiConfig } from '../src/config.js';
 import { hashPassword } from '../src/security/auth-crypto.js';
@@ -38,7 +39,7 @@ const PG_SUITE_URL = process.env.PG_SUITE_URL;
 let schemaSeq = 0;
 
 async function vaultStore(root: User) {
-  if (!PG_SUITE_URL) return new InMemoryVaultStore({ users: [root] });
+  if (!PG_SUITE_URL) return { store: new InMemoryVaultStore({ users: [root] }) };
   const schema = `t_${process.pid}_${Date.now()}_${schemaSeq += 1}`;
   const admin = new Pool({ connectionString: PG_SUITE_URL, max: 1 });
   await admin.query(`CREATE SCHEMA ${schema}`);
@@ -47,17 +48,18 @@ async function vaultStore(root: User) {
   await runMigrations(pool);
   const store = new PostgresVaultStore(pool);
   await store.commit({ users: [root], audit: [] });
-  return store;
+  return { store, roleRequests: new PostgresRoleRequestStore(pool) };
 }
 
 export async function setup(config: Partial<ApiConfig> = {}) {
-  const store = await vaultStore({
+  const { store, roleRequests } = await vaultStore({
     id: ROOT.id, email: ROOT.email, name: 'Root', passwordHash: await hashPassword(ROOT.password),
     systemRole: 'super_admin', status: 'active',
   });
   const crypto = createVaultCrypto(new KeyRing({ 1: Buffer.alloc(32, 7) }, 1));
   const app = buildApp({
-    store, crypto, config: { allowedOrigins: [ORIGIN], secureCookies: false, ...config },
+    store, crypto, ...(roleRequests ? { roleRequests } : {}),
+    config: { allowedOrigins: [ORIGIN], secureCookies: false, ...config },
   });
 
   /** Cookie mutations default to the allowed Origin; pass `origin: null` to omit it. */

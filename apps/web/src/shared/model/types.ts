@@ -131,6 +131,27 @@ export interface ProjectMember {
   email?: string;
 }
 
+/** A member manager's pending request for a role that carries data grants (G06). */
+export interface RoleRequest {
+  id: Id;
+  projectId: Id;
+  userId: Id;
+  role: ProjectRole;
+  requestedBy: Id;
+  createdAt: string;
+  name?: string;
+  email?: string;
+  requestedByName?: string;
+}
+
+export interface RoleRequestList {
+  /** Roles that carry data grants here: a member manager requests them instead of adding directly. */
+  grantedRoles: ProjectRole[];
+  /** The caller approves and rejects requests (project admin or super admin). */
+  canApprove: boolean;
+  requests: RoleRequest[];
+}
+
 export interface EligiblePrincipals {
   members: { id: Id; name: string; email: string; role: ProjectRole }[];
   groups: { id: Id; name: string }[];
