@@ -1,7 +1,7 @@
 import type { ProjectRole } from './types';
 
 const labels: Partial<Record<ProjectRole, string>> = {
-  project_admin: 'Vault admin',
+  project_admin: 'Project admin',
   member_manager: 'Member manager',
 };
 

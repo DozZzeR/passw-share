@@ -67,7 +67,7 @@ export function UserStatusForm({ currentUser, directory }: UserStatusFormProps) 
       {guardError ? <p role="alert">{guardError}</p> : null}
       {soleOwner ? (
         <p role="alert">
-          This user is the only vault admin of a shared vault. Transfer it under Vaults first.
+          This user is the only project admin of a shared project. Transfer it under Projects first.
         </p>
       ) : null}
       {notice ? <p role="status">{notice}</p> : null}

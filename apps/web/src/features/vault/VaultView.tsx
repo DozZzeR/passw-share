@@ -99,7 +99,7 @@ export function VaultView({ user, projectId, tabs, children, onProjectsChanged }
   };
 
   return (
-    <section aria-label="Vault" className="pws-page">
+    <section aria-label="Project" className="pws-page">
       <ProjectHeader user={user} project={selectedProject}
         onSave={async (id, changes) => { await vault.updateProject(id, changes); onProjectsChanged?.(); }}>
         {!children && backupRights ? (
@@ -137,7 +137,7 @@ export function VaultView({ user, projectId, tabs, children, onProjectsChanged }
                 selectedId={selectedId} onSelect={select}
                 isPersonal={(id) => personalIds.has(id)}
                 vaultName={allScope ? (id) => vaultNames.get(id) : undefined}
-                emptyText={query ? 'Nothing matches the search.' : allScope ? 'No secrets you can open yet.' : 'No secrets in this vault yet.'}
+                emptyText={query ? 'Nothing matches the search.' : allScope ? 'No secrets you can open yet.' : 'No secrets in this project yet.'}
               />
             </div>
             <div className="pws-master__detail">

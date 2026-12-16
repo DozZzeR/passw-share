@@ -13,7 +13,7 @@ export function AccessExplain({ report }: AccessExplainProps) {
     <section aria-label="Effective access">
       <h3>Effective access</h3>
       {report.members.length === 0 ? (
-        <p className="pws-hint">No members in this vault yet.</p>
+        <p className="pws-hint">No members in this project yet.</p>
       ) : (
         <ul aria-label="Effective member access" className="pws-people">
           {report.members.map((member) => (

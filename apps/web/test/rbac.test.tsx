@@ -127,7 +127,7 @@ describe('RBAC / admin isolation', () => {
     await waitFor(() => expect(api.callsTo('PATCH', '/admin/users/u1/status')[0]?.body).toEqual({ status: 'disabled' }));
 
     // Create workspace
-    await user.click(navLink('Vaults'));
+    await user.click(navLink('Projects'));
     await user.type(await screen.findByLabelText('Workspace name'), 'Globex');
     await user.selectOptions(screen.getByLabelText('Workspace kind'), 'client');
     await user.click(screen.getByRole('button', { name: 'Create workspace' }));

@@ -9,12 +9,12 @@ import { useAdminUsers } from './useAdminUsers';
 import { UserStatusForm } from './UserStatusForm';
 import { WorkspacesSection } from './WorkspacesSection';
 
-export type AdminSection = 'users' | 'vaults' | 'groups' | 'agents' | 'audit';
+export type AdminSection = 'users' | 'projects' | 'groups' | 'agents' | 'audit';
 
 const pages: Record<AdminSection, { title: string; summary: string }> = {
   users: { title: 'Users', summary: 'Accounts, invitations and server roles.' },
-  vaults: { title: 'Vaults', summary: 'Shared vaults and workspaces on this server.' },
-  groups: { title: 'Groups', summary: 'Server groups used in vault access grants.' },
+  projects: { title: 'Projects', summary: 'Shared projects and workspaces on this server.' },
+  groups: { title: 'Groups', summary: 'Server groups used in project access grants.' },
   agents: { title: 'Agents', summary: 'AI agent accounts and their read-only API keys.' },
   audit: { title: 'Audit log', summary: 'Who did what on this server.' },
 };
@@ -38,9 +38,9 @@ function AdminPage({ user, section }: { user: PublicUser; section: AdminSection 
           <p className="pws-project-head__desc">{page.summary}</p>
         </div>
       </header>
-      <p className="pws-note">Server admins manage people and vault metadata. They do not gain access to vault secrets.</p>
+      <p className="pws-note">Server admins manage people and project metadata. They do not gain access to project secrets.</p>
       {section === 'users' ? <UsersPage user={user} /> : null}
-      {section === 'vaults' ? <VaultsPage user={user} /> : null}
+      {section === 'projects' ? <VaultsPage user={user} /> : null}
       {section === 'groups' ? <GroupsSection /> : null}
       {section === 'agents' ? <AgentsSection /> : null}
       {section === 'audit' ? <AuditLog /> : null}

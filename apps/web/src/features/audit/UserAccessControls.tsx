@@ -50,7 +50,7 @@ export function UserAccessControls({ currentUser, target, pending, run, onSaved,
   return (
     <div className="pws-actions pws-user-list__actions">
       <CheckboxField
-        label="Can create vaults"
+        label="Can create projects"
         checked={alwaysAllowed || target.canCreateProjects === true}
         disabled={pending || alwaysAllowed || !allowed}
         onChange={toggle}

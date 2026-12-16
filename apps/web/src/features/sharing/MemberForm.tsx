@@ -38,7 +38,7 @@ export function MemberForm({
     return (
       <section aria-label="Members">
         <h3>Members</h3>
-        <p className="pws-hint">Personal vaults are private to their owner. Move or copy a secret into a shared vault to work on it together.</p>
+        <p className="pws-hint">Personal vaults are private to their owner. Move or copy a secret into a shared project to work on it together.</p>
       </section>
     );
   }
@@ -63,14 +63,14 @@ export function MemberForm({
             onValueChange={setUserIdOrEmail} error={fields.email ?? fields.userId}
           />
           <SelectField
-            label="Vault role" value={role} onValueChange={setRole}
+            label="Project role" value={role} onValueChange={setRole}
             options={assignable.map((value) => ({ value, label: roleLabel(value) }))}
           />
           <Button type="submit" disabled={pending}>Add member</Button>
         </>
       ) : null}
       {forbidden ? (
-        <p className="pws-hint">You do not have permission to view vault members.</p>
+        <p className="pws-hint">You do not have permission to view project members.</p>
       ) : members.length > 0 ? (
         <ul aria-label="Added members" className="pws-people">
           {members.map((member) => (

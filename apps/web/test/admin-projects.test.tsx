@@ -35,7 +35,7 @@ describe('server admin: project rights, user deletion and shared projects', () =
     const row = within(await screen.findByTestId('admin-user-u1'));
     expect(within(screen.getByTestId('admin-user-a1')).getByRole('checkbox')).toBeDisabled();
 
-    await user.click(row.getByRole('checkbox', { name: /can create vaults/i }));
+    await user.click(row.getByRole('checkbox', { name: /can create projects/i }));
     await waitFor(() => expect(row.getByRole('checkbox')).toBeChecked());
     expect(api.callsTo('PATCH', '/admin/users/u1/permissions')[0]?.body).toEqual({ canCreateProjects: true });
 
@@ -53,7 +53,7 @@ describe('server admin: project rights, user deletion and shared projects', () =
     const row = within(await screen.findByTestId('admin-user-u1'));
     await user.click(row.getByRole('button', { name: 'Delete user' }));
     await user.click(row.getByRole('button', { name: /confirm delete/i }));
-    expect(await screen.findByText(/only vault admin of a shared vault/)).toBeInTheDocument();
+    expect(await screen.findByText(/only project admin of a shared project/)).toBeInTheDocument();
   });
 
   it('transfers and deletes shared projects; a plain admin is not offered themselves', async () => {
@@ -64,7 +64,7 @@ describe('server admin: project rights, user deletion and shared projects', () =
       'DELETE /admin/projects/:id': reply(null, 204),
     });
     const user = userEvent.setup();
-    render(<AdminPanel user={adminUser} section="vaults" />);
+    render(<AdminPanel user={adminUser} section="projects" />);
     const item = within(await screen.findByTestId('managed-project-p9'));
     expect(item.getByText(/Admins: dev@example.test/)).toBeInTheDocument();
     const select = item.getByRole('combobox', { name: 'New owner for Shop' });
@@ -74,13 +74,13 @@ describe('server admin: project rights, user deletion and shared projects', () =
     await user.click(item.getByRole('button', { name: 'Transfer' }));
     await waitFor(() => expect(api.callsTo('POST', '/admin/projects/p9/transfer')[0]?.body).toEqual({ userId: 'u1' }));
 
-    await user.click(item.getByRole('button', { name: 'Delete vault' }));
+    await user.click(item.getByRole('button', { name: 'Delete project' }));
     await user.click(item.getByRole('button', { name: /confirm delete shop/i }));
     await waitFor(() => expect(screen.queryByTestId('managed-project-p9')).not.toBeInTheDocument());
     expect(api.callsTo('DELETE', '/admin/projects/p9')).toHaveLength(1);
   });
 
-  it('drops a deleted user from the owner choices on the Vaults page', async () => {
+  it('drops a deleted user from the owner choices on the Projects page', async () => {
     let directory = [adminUser, dana];
     mockApi({
       ...baseRoutes,
@@ -89,7 +89,7 @@ describe('server admin: project rights, user deletion and shared projects', () =
       'DELETE /admin/users/:id': () => { directory = [adminUser]; return reply(null, 204); },
     });
     const user = userEvent.setup();
-    const { rerender } = render(<AdminPanel user={adminUser} section="vaults" />);
+    const { rerender } = render(<AdminPanel user={adminUser} section="projects" />);
     const owner = () => within(screen.getByTestId('managed-project-p9')).getByRole('combobox', { name: 'New owner for Shop' });
     await screen.findByTestId('managed-project-p9');
     await waitFor(() => expect(within(owner()).getByRole('option', { name: dana.email })).toBeInTheDocument());
@@ -100,30 +100,30 @@ describe('server admin: project rights, user deletion and shared projects', () =
     await user.click(row.getByRole('button', { name: /confirm delete/i }));
     await waitFor(() => expect(screen.queryByTestId('admin-user-u1')).not.toBeInTheDocument());
 
-    rerender(<AdminPanel user={adminUser} section="vaults" />);
+    rerender(<AdminPanel user={adminUser} section="projects" />);
     await screen.findByTestId('managed-project-p9');
     await waitFor(() => expect(within(owner()).queryByRole('option', { name: dana.email })).not.toBeInTheDocument());
   });
 
-  it('hides vault creation from users without the right', async () => {
+  it('hides project creation from users without the right', async () => {
     mockApi(sessionRoutes(dana));
     const { unmount } = render(<App />);
     await screen.findByRole('navigation', { name: 'Main' });
     await screen.findByTestId('secret-s1');
-    expect(screen.queryByRole('button', { name: 'New vault' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'New project' })).not.toBeInTheDocument();
     unmount();
 
     mockApi(sessionRoutes({ ...dana, canCreateProjects: true }));
     render(<App />);
-    expect(await screen.findByRole('button', { name: 'New vault' })).toBeInTheDocument();
+    expect(await screen.findByRole('button', { name: 'New project' })).toBeInTheDocument();
   });
 
-  it('creates a vault from the dialog with its name and description', async () => {
+  it('creates a project from the dialog with its name and description', async () => {
     const onCreate = vi.fn(async () => undefined);
     const user = userEvent.setup();
     render(<NewVaultDialog user={{ ...dana, canCreateProjects: true }} workspaces={[]} projects={[]} onCreate={onCreate} onClose={() => undefined} />);
-    await user.type(screen.getByLabelText('Vault name'), 'Shop');
-    await user.click(screen.getByRole('button', { name: 'Create vault' }));
+    await user.type(screen.getByLabelText('Project name'), 'Shop');
+    await user.click(screen.getByRole('button', { name: 'Create project' }));
     await waitFor(() => expect(onCreate).toHaveBeenCalled());
   });
 });
