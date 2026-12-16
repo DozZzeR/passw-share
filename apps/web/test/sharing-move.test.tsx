@@ -3,7 +3,7 @@ import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import { App } from '../src/app/App';
-import { deferred, fail, mockApi, projects, regularUser, reply, sampleGrant, sessionRoutes } from './mock-api';
+import { deferred, fail, mockApi, projects, regularUser, reply, sampleGrant, secretsByProject, sessionRoutes } from './mock-api';
 import type { MockReply, Route } from './mock-api';
 import { navLink, openSecret, vaultTab } from './nav';
 
@@ -117,7 +117,7 @@ describe('Sharing & moves', () => {
     await screen.findByRole('form', { name: 'Grant access' });
 
     await user.selectOptions(screen.getByLabelText('Target type'), 'category');
-    await user.type(screen.getByLabelText('Target category ID'), 'c1');
+    await user.selectOptions(await screen.findByLabelText('Category'), 'c1');
     await user.selectOptions(screen.getByLabelText('Principal type'), 'project_role');
     await user.type(screen.getByLabelText(/Project role \(/), 'p2:dev');
     await user.selectOptions(screen.getByLabelText('Level'), 'write');
@@ -162,6 +162,61 @@ describe('Sharing & moves', () => {
     expect(screen.getByTestId('member-u1')).toBeInTheDocument();
 
     await expectPersonalVaultHasNoSharing(user);
+  });
+
+  it('picks grant principals and secrets by name, and opens a secret preselected from its card', async () => {
+    const shareable = {
+      ...secretsByProject.p2![0]!,
+      capabilities: { see: true, reveal: true, update: true, delete: true, move: true, copy: true, manageAccess: true },
+    };
+    const { api, user } = await openSharing({
+      'GET /secrets': (call) => reply(new URLSearchParams(call.search).get('projectId') === 'p2'
+        ? [shareable]
+        : Object.values(secretsByProject).flat()),
+      'GET /projects/:id/eligible-principals': reply({
+        members: [{ id: 'u2', name: 'Bob Dev', email: 'bob@example.test', role: 'dev' }],
+        groups: [], roles: [{ id: 'p2:dev', role: 'dev', label: 'dev' }], agents: [],
+      }),
+      'POST /grants': (call) => reply({ ...teamGrant, id: 'g3', ...(call.body as object) }, 201),
+    });
+    const form = within(await screen.findByRole('form', { name: 'Grant access' }));
+    await user.selectOptions(form.getByLabelText('Target type'), 'secret');
+    await user.selectOptions(await form.findByLabelText('Secret'), 's9');
+    expect(form.getByRole('option', { name: 'Staging DB (db.internal)' })).toBeInTheDocument();
+    await user.selectOptions(form.getByLabelText('User'), 'u2');
+    expect(form.getByRole('option', { name: 'Bob Dev (bob@example.test) — dev' })).toBeInTheDocument();
+    await user.click(form.getByRole('button', { name: 'Grant' }));
+    await screen.findByTestId('grant-g3');
+    expect(api.callsTo('POST', '/grants')[0]?.body).toEqual({
+      targetType: 'secret', targetId: 's9', projectId: 'p2', principalType: 'user', principalId: 'u2', level: 'read',
+    });
+
+    // The secret card's Share… link lands on the Access tab with that secret chosen.
+    await user.click(vaultTab('Secrets'));
+    const card = within(await openSecret('s9'));
+    await user.click(card.getByRole('link', { name: 'Share…' }));
+    expect(window.location.pathname).toBe('/projects/p2/access');
+    expect(window.location.search).toBe('?secret=s9');
+    const preset = within(await screen.findByRole('form', { name: 'Grant access' }));
+    expect(preset.getByLabelText('Target type')).toHaveValue('secret');
+    await waitFor(() => expect(preset.getByLabelText('Secret')).toHaveValue('s9'));
+  });
+
+  it('shows a new member by name even when the add response carries only the ID', async () => {
+    let listed = [{ projectId: 'p2', userId: 'u1', name: 'Dana Dev', email: 'dev@example.test', role: 'project_admin' }];
+    const { user } = await openSharing({
+      'GET /projects/:id/members': () => reply(listed),
+      'POST /projects/:id/members': () => {
+        listed = [...listed, { projectId: 'p2', userId: 'u5', name: 'Quinn QA', email: 'qa@example.test', role: 'qa' }];
+        return reply({ projectId: 'p2', userId: 'u5', role: 'qa' }, 201);
+      },
+    }, 'Members');
+    await screen.findByTestId('member-u1');
+    await user.type(screen.getByLabelText('Member email or user ID'), 'qa@example.test');
+    await user.selectOptions(screen.getByLabelText('Project role'), 'qa');
+    await user.click(screen.getByRole('button', { name: 'Add member' }));
+    await waitFor(() => expect(screen.getByTestId('member-u5')).toHaveTextContent('Quinn QA'));
+    expect(screen.getByTestId('member-u5')).toHaveTextContent('qa@example.test');
   });
 
   it('shows a forbidden error when the server refuses a grant', async () => {
