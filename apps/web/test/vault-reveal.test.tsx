@@ -7,10 +7,10 @@ import { AUTO_HIDE_MS, CLIPBOARD_CLEAR_MS } from '../src/features/vault';
 import type { SecretPayload } from '../src/shared/model/types';
 import { deferred, fail, mockApi, regularUser, reply, secretsByProject, sessionRoutes } from './mock-api';
 import type { MockReply, Route } from './mock-api';
+import { navLink, openSecret } from './nav';
 
-const row = (id: string) => screen.findByTestId(`secret-${id}`);
-const projectButton = (name: string) =>
-  within(screen.getByRole('navigation', { name: 'Projects' })).getByRole('button', { name });
+const row = openSecret;
+const projectButton = navLink;
 
 /** Reveal, then the card's (i): every filled field, with Edit, Move, Copy to… and Delete. */
 async function openDetails(user: ReturnType<typeof userEvent.setup>, id: string) {
@@ -30,7 +30,7 @@ async function renderVault(overrides: Record<string, Route> = {}) {
   const api = mockApi({ ...sessionRoutes(regularUser), ...overrides });
   const user = userEvent.setup();
   render(<App />);
-  await row('s1');
+  await screen.findByTestId('secret-s1');
   return { api, user };
 }
 
@@ -43,7 +43,7 @@ describe('Vault & explicit reveal', () => {
     // The username stays hidden until the entry is revealed, like the password.
     expect(github).not.toHaveTextContent('dana');
     // A closed card has only the eye: details, edit and the rest need a reveal first.
-    expect(within(github).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual(['Reveal']);
+    expect(within(github).getAllByRole('button').map((b) => b.getAttribute('aria-label'))).toEqual(['Back to list', 'Reveal']);
     expect(screen.queryByTestId('revealed-password')).not.toBeInTheDocument();
     expect(api.callsTo('POST', '/secrets')).toHaveLength(0);
     // Strict list schema: only non-empty params are sent.
@@ -135,7 +135,7 @@ describe('Vault & explicit reveal', () => {
       call.search.includes('p2') ? reply(secretsByProject.p2) : slow.promise);
     await user.click(projectButton('Team Apollo'));
     await row('s9');
-    await user.click(projectButton('Personal Vault'));
+    await user.click(projectButton('My Vault'));
     await user.click(projectButton('Team Apollo'));
     await act(async () => {
       slow.resolve(reply([{ id: 'stale', projectId: 'p1', title: 'Stale', version: 1 }]));
@@ -374,7 +374,7 @@ describe('Vault & explicit reveal', () => {
     expect(call?.headers['Content-Type']).toBeUndefined();
   });
 
-  it('excludes personal and non-owned team workspaces from the project workspace picker', async () => {
+  it('excludes personal and non-owned team workspaces from the vault workspace picker', async () => {
     const { api, user } = await renderVault({
       'GET /workspaces': reply([
         { id: 'w1', kind: 'personal', name: 'Personal', ownerUserId: 'u1' },
@@ -383,14 +383,14 @@ describe('Vault & explicit reveal', () => {
       ]),
       'POST /projects': reply({ id: 'p3', workspaceId: 'w2', name: 'Billing', createdBy: 'u1', isPersonal: false }, 201),
     });
-    await user.click(await screen.findByRole('button', { name: 'New project' }));
+    await user.click(await screen.findByRole('button', { name: 'New vault' }));
     const wsSelect = await screen.findByLabelText('Workspace');
     expect(within(wsSelect).queryByText(/personal/i)).not.toBeInTheDocument();
     expect(within(wsSelect).queryByText(/ReadOnlyClient/)).not.toBeInTheDocument();
 
-    await user.type(screen.getByLabelText('Project name'), 'Billing');
+    await user.type(screen.getByLabelText('Vault name'), 'Billing');
     await user.selectOptions(wsSelect, 'w2');
-    await user.click(screen.getByRole('button', { name: 'Create project' }));
+    await user.click(screen.getByRole('button', { name: 'Create vault' }));
 
     await waitFor(() => expect(api.callsTo('POST', '/projects')[0]?.body).toEqual({ name: 'Billing', workspaceId: 'w2' }));
   });
@@ -408,7 +408,7 @@ describe('Vault & explicit reveal', () => {
     expect(document.body).not.toHaveTextContent('pw-for-s1');
   });
 
-  it('lists and reveals direct secret-level grants in the Shared with me view', async () => {
+  it('lists every visible secret, direct grants included, under All secrets', async () => {
     const sharedSecret = {
       id: 's-shared', projectId: 'p-unlisted', title: 'Partner API', domain: 'partner.test', username: 'guest', version: 1,
     };
@@ -423,14 +423,15 @@ describe('Vault & explicit reveal', () => {
     });
 
     await row('s1');
-    await user.click(projectButton('Shared with me'));
+    await user.click(projectButton('All secrets'));
 
     expect(await row('s-shared')).toHaveTextContent('Partner API');
-    expect(screen.queryByTestId('secret-s1')).not.toBeInTheDocument();
+    // All secrets lists the user's own vaults too, and creates nothing: a new secret needs a vault.
+    expect(screen.getByTestId('secret-s1')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'New secret' })).not.toBeInTheDocument();
     expect(api.callsTo('GET', '/secrets').some((c) => !c.search.includes('projectId='))).toBe(true);
 
-    await user.click(within(screen.getByTestId('secret-s-shared')).getByRole('button', { name: 'Reveal' }));
+    await user.click(within(await row('s-shared')).getByRole('button', { name: 'Reveal' }));
     expect(await screen.findByTestId('revealed-password')).toHaveTextContent('direct-shared-pw');
   });
 });

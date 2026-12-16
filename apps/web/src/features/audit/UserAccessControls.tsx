@@ -48,25 +48,25 @@ export function UserAccessControls({ currentUser, target, pending, run, onSaved,
   };
 
   return (
-    <div className="pws-actions pws-row-end">
+    <div className="pws-actions pws-user-list__actions">
       <CheckboxField
-        label="Can create projects"
+        label="Can create vaults"
         checked={alwaysAllowed || target.canCreateProjects === true}
         disabled={pending || alwaysAllowed || !allowed}
         onChange={toggle}
       />
       {canToggleRole ? (
-        <Button disabled={pending} onClick={toggleRole}>
+        <Button className="pws-btn--sm" disabled={pending} onClick={toggleRole}>
           {target.systemRole === 'admin' ? 'Demote to user' : 'Make admin'}
         </Button>
       ) : null}
       {confirming ? (
         <>
-          <Button variant="danger" disabled={pending} onClick={remove}>Confirm delete {target.email}</Button>
-          <Button disabled={pending} onClick={() => setConfirming(false)}>Cancel</Button>
+          <Button variant="danger" className="pws-btn--sm" disabled={pending} onClick={remove}>Confirm delete {target.email}</Button>
+          <Button className="pws-btn--sm" disabled={pending} onClick={() => setConfirming(false)}>Cancel</Button>
         </>
       ) : (
-        <Button variant="danger" disabled={pending || !allowed} onClick={() => setConfirming(true)}>
+        <Button variant="danger" className="pws-btn--sm" disabled={pending || !allowed} onClick={() => setConfirming(true)}>
           Delete user
         </Button>
       )}

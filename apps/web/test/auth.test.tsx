@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { App } from '../src/app/App';
 import { fail, mockApi, regularUser, reply, sessionRoutes } from './mock-api';
+import { navLink, openSecret } from './nav';
 
 function spyOnStorage() {
   const methods = ['getItem', 'setItem', 'removeItem', 'clear', 'key'] as const;
@@ -102,12 +103,13 @@ describe('Auth & session hygiene', () => {
     const api = mockApi(sessionRoutes(regularUser));
     const user = userEvent.setup();
     render(<App />);
-    const row = await screen.findByTestId('secret-s1');
+    await screen.findByTestId('secret-s1');
+    const row = await openSecret('s1');
     await user.click(within(row).getByRole('button', { name: 'Reveal' }));
     expect(await screen.findByTestId('revealed-password')).toHaveTextContent('pw-for-s1');
 
     api.set('GET /secrets', fail(401, 'AUTHENTICATION_FAILED'));
-    await user.click(within(screen.getByRole('navigation', { name: 'Projects' })).getByRole('button', { name: 'Team Apollo' }));
+    await user.click(navLink('Team Apollo'));
 
     expect(await screen.findByRole('form', { name: 'Sign in' })).toBeInTheDocument();
     expect(screen.getByText(/session has ended/)).toBeInTheDocument();
@@ -137,7 +139,8 @@ describe('Auth & session hygiene', () => {
     const user = userEvent.setup();
     render(<App />);
 
-    const row = await screen.findByTestId('secret-s1');
+    await screen.findByTestId('secret-s1');
+    const row = await openSecret('s1');
     await user.click(within(row).getByRole('button', { name: 'Reveal' }));
     expect(await screen.findByTestId('revealed-password')).toHaveTextContent('pw-for-s1');
 

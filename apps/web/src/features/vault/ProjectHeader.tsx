@@ -1,57 +1,49 @@
 import { useEffect, useState } from 'react';
 import type { FormEvent, ReactNode } from 'react';
 import { projectLabel, projectSummary } from '../../../../shared/projects.mjs';
-import { projectApi } from '../../shared/api/endpoints';
+import { canProject } from '../../shared/permissions/can';
+import { Badge } from '../../shared/ui/Badge';
 import type { Id, Project, PublicUser } from '../../shared/model/types';
+import { roleLabel } from '../../shared/model/roles';
 import { useAsyncAction } from '../../shared/model/useAsyncAction';
 import { Button } from '../../shared/ui/Button';
 import { ErrorBanner } from '../../shared/ui/ErrorBanner';
 import { Field, TextAreaField } from '../../shared/ui/Field';
 import { PencilIcon } from '../../shared/ui/icons';
-import { PROJECT_DESCRIPTION_MAX } from './ProjectList';
+import { PROJECT_DESCRIPTION_MAX } from './NewVaultDialog';
 
 interface ProjectHeaderProps {
   user?: PublicUser;
+  /** null: the all-secrets view, a fixed title and nothing to edit. */
   project: Project | null;
-  /** "Shared with me" is no real project: a fixed title, nothing to edit. */
-  shared: boolean;
   onSave: (id: Id, changes: { name?: string; description?: string }) => Promise<void>;
   children?: ReactNode;
 }
 
 /**
- * The selected project's title and description over its entries. The owner of a personal vault edits
- * its description; a shared project's project_admin (or a super admin) edits name and description.
+ * The page title over a vault: name, description, the viewer's role, and the page actions. The owner of
+ * a personal vault edits its description; a vault admin (or a super admin) edits name and description.
  */
-export function ProjectHeader({ user, project, shared, onSave, children }: ProjectHeaderProps) {
+export function ProjectHeader({ user, project, onSave, children }: ProjectHeaderProps) {
   const [editing, setEditing] = useState(false);
-  const [canEdit, setCanEdit] = useState(false);
   const projectId = project?.id;
-  const personalOwner = project?.isPersonal ? project.createdBy : null;
-  useEffect(() => {
-    setEditing(false);
-    setCanEdit(false);
-    if (!projectId || !user) return;
-    if (personalOwner !== null) { setCanEdit(personalOwner === user.id); return; }
-    if (user.systemRole === 'super_admin') { setCanEdit(true); return; }
-    const controller = new AbortController();
-    projectApi.listMembers(projectId, controller.signal).then(
-      (members) => setCanEdit(members.some((m) => m.userId === user.id && m.role === 'project_admin')),
-      () => undefined,
-    );
-    return () => controller.abort();
-  }, [projectId, personalOwner, user]);
-
-  const title = shared ? 'Shared with me' : project ? projectLabel(project) : '';
-  const summary = shared ? 'Entries shared with you directly.' : project ? projectSummary(project) : '';
+  useEffect(() => setEditing(false), [projectId]);
+  const canEdit = Boolean(project && user && (project.isPersonal ? project.createdBy === user.id : canProject(project, 'update')));
+  const title = project ? projectLabel(project) : 'All secrets';
+  const summary = project ? projectSummary(project) : 'Everything you can open, across all your vaults.';
+  const role = project?.membershipRole;
   return (
     <header className="pws-project-head">
       <div className="pws-project-head__text">
-        <h2>{title}</h2>
+        <div className="pws-project-head__title">
+          <h2>{title}</h2>
+          {role ? <Badge>{roleLabel(role)}</Badge> : null}
+          {project && !project.isPersonal && canProject(project, 'secretsCreate') ? <Badge tone="info">Write access</Badge> : null}
+        </div>
         {!editing && summary ? <p className="pws-project-head__desc">{summary}</p> : null}
       </div>
       {project && canEdit && !editing ? (
-        <Button className="pws-btn--icon pws-btn--ghost" aria-label="Edit project" title="Edit project" onClick={() => setEditing(true)}>
+        <Button className="pws-btn--icon pws-btn--ghost" aria-label="Edit vault" title="Edit vault" onClick={() => setEditing(true)}>
           <PencilIcon />
         </Button>
       ) : null}
@@ -78,9 +70,9 @@ function EditProject({ project, onSave, onCancel }: {
     }));
   };
   return (
-    <form aria-label="Edit project" className="pws-project-head__edit pws-form-stack" onSubmit={submit}>
+    <form aria-label="Edit vault" className="pws-project-head__edit pws-form-stack" onSubmit={submit}>
       <ErrorBanner error={error} />
-      {!project.isPersonal ? <Field label="Project name" required maxLength={200} value={name} onValueChange={setName} /> : null}
+      {!project.isPersonal ? <Field label="Vault name" required maxLength={200} value={name} onValueChange={setName} /> : null}
       <TextAreaField label="Description" rows={2} autoFocus maxLength={PROJECT_DESCRIPTION_MAX} value={description} onValueChange={setDescription} />
       <div className="pws-actions">
         <Button variant="primary" type="submit" disabled={pending || (!project.isPersonal && !name.trim())}>Save</Button>

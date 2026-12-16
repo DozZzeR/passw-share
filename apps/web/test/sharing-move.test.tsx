@@ -5,18 +5,33 @@ import { describe, expect, it } from 'vitest';
 import { App } from '../src/app/App';
 import { deferred, fail, mockApi, projects, regularUser, reply, sampleGrant, sessionRoutes } from './mock-api';
 import type { MockReply, Route } from './mock-api';
+import { navLink, openSecret, vaultTab } from './nav';
 
 const teamGrant = { ...sampleGrant, targetId: 'p2' };
 
-async function openSharing(overrides: Record<string, Route> = {}) {
+type Tab = 'Members' | 'Access' | 'Settings';
+
+/** Opens a shared vault from the sidebar and one of its administration tabs. */
+async function openVaultTab(user: ReturnType<typeof userEvent.setup>, vault: string, tab: Tab) {
+  await user.click(await waitFor(() => navLink(vault)));
+  await user.click(await waitFor(() => vaultTab(tab)));
+}
+
+async function openSharing(overrides: Record<string, Route> = {}, tab: Tab = 'Access') {
   const api = mockApi({ ...sessionRoutes(regularUser), ...overrides });
   const user = userEvent.setup();
   render(<App />);
   await screen.findByTestId('secret-s1');
-  await user.click(screen.getByRole('tab', { name: 'Sharing' }));
-  await screen.findByRole('form', { name: 'Grant access' });
-  await waitFor(() => expect(screen.getByLabelText('Project')).toHaveValue('p2'));
+  await openVaultTab(user, 'Team Apollo', tab);
   return { api, user };
+}
+
+/** My Vault is private: it offers no Members / Access / Settings tabs. */
+async function expectPersonalVaultHasNoSharing(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(navLink('My Vault'));
+  await screen.findByRole('heading', { name: 'My Vault' });
+  expect(screen.queryByRole('navigation', { name: 'Vault sections' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('form', { name: 'Grant access' })).not.toBeInTheDocument();
 }
 
 describe('Sharing & moves', () => {
@@ -49,9 +64,7 @@ describe('Sharing & moves', () => {
     expect(revoke?.init.body).toBeUndefined();
     expect(revoke?.headers['Content-Type']).toBeUndefined();
 
-    // Switching to Personal vault p1 explains strict project-only sharing.
-    await user.selectOptions(screen.getByLabelText('Project'), 'p1');
-    expect(screen.getByText(/Personal vault secrets cannot be shared directly/i)).toBeInTheDocument();
+    await expectPersonalVaultHasNoSharing(user);
   });
 
   it('loads persisted categories, members, and grants on project switch and handles partial 403', async () => {
@@ -71,10 +84,14 @@ describe('Sharing & moves', () => {
     });
 
     // Switch to p3 while p2 categories are still in flight.
-    await user.selectOptions(screen.getByLabelText('Project'), 'p3');
-    expect(await screen.findByRole('list', { name: 'Created categories' })).toHaveTextContent('c3');
+    await openVaultTab(user, 'Team Helios', 'Access');
     expect(await screen.findByTestId('grant-g9')).toBeInTheDocument();
-    expect(screen.getByText(/do not have permission to view project members/i)).toBeInTheDocument();
+    await user.click(vaultTab('Settings'));
+    expect(await screen.findByRole('list', { name: 'Created categories' })).toHaveTextContent('Infra');
+    await user.click(vaultTab('Members'));
+    expect(await screen.findByText(/do not have permission to view vault members/i)).toBeInTheDocument();
+    await user.click(vaultTab('Settings'));
+    await screen.findByRole('list', { name: 'Created categories' });
 
     // Resolving the stale p2 response must not overwrite p3's categories.
     slowP2Cats.resolve(reply([{ id: 'c-stale', projectId: 'p2', name: 'Stale', slug: 'stale' }]));
@@ -84,14 +101,20 @@ describe('Sharing & moves', () => {
   });
 
   it('grants on a category created in this project, asserting its project', async () => {
+    const created: unknown[] = [];
+    const category = { id: 'c1', projectId: 'p2', name: 'DB', slug: 'db' };
     const { api, user } = await openSharing({
-      'POST /projects/:id/categories': reply({ id: 'c1', projectId: 'p2', name: 'DB', slug: 'db' }, 201),
+      'GET /projects/:id/categories': () => reply(created),
+      'POST /projects/:id/categories': () => { created.push(category); return reply(category, 201); },
       'POST /grants': (call) => reply({ ...teamGrant, id: 'g2', ...(call.body as object) }, 201),
-    });
+    }, 'Settings');
     await user.type(screen.getByLabelText('Category name'), 'DB');
     await user.click(screen.getByRole('button', { name: 'Create category' }));
-    expect(await screen.findByRole('list', { name: 'Created categories' })).toHaveTextContent('c1');
+    expect(await screen.findByRole('list', { name: 'Created categories' })).toHaveTextContent('db');
     expect(api.callsTo('POST', '/projects/p2/categories')[0]?.body).toEqual({ name: 'DB' });
+
+    await user.click(vaultTab('Access'));
+    await screen.findByRole('form', { name: 'Grant access' });
 
     await user.selectOptions(screen.getByLabelText('Target type'), 'category');
     await user.type(screen.getByLabelText('Target category ID'), 'c1');
@@ -115,12 +138,12 @@ describe('Sharing & moves', () => {
       'DELETE /projects/:id/members/:userId': (call) => call.path.endsWith('/u1')
         ? fail(409, 'CONFLICT')
         : { status: 204 },
-    });
+    }, 'Members');
 
     await screen.findByTestId('member-u1');
 
     await user.type(screen.getByLabelText('Member email or user ID'), 'qa@example.test');
-    await user.selectOptions(screen.getByLabelText('Project role'), 'qa');
+    await user.selectOptions(screen.getByLabelText('Vault role'), 'qa');
     await user.click(screen.getByRole('button', { name: 'Add member' }));
     const added = await screen.findByTestId('member-u5');
     expect(added).toHaveTextContent('Quinn QA');
@@ -138,9 +161,7 @@ describe('Sharing & moves', () => {
     expect(await screen.findByRole('alert')).toBeInTheDocument();
     expect(screen.getByTestId('member-u1')).toBeInTheDocument();
 
-    // Personal vault p1 hides team member controls.
-    await user.selectOptions(screen.getByLabelText('Project'), 'p1');
-    expect(screen.getByText(/Personal vaults are private to their owner/i)).toBeInTheDocument();
+    await expectPersonalVaultHasNoSharing(user);
   });
 
   it('shows a forbidden error when the server refuses a grant', async () => {
@@ -150,7 +171,7 @@ describe('Sharing & moves', () => {
     expect(await screen.findByRole('alert')).toHaveTextContent('You do not have permission to do this.');
   });
 
-  it('moves a secret to another project with preserveSecretGrants', async () => {
+  it('moves a secret to another vault with preserveSecretGrants', async () => {
     const api = mockApi({
       ...sessionRoutes(regularUser),
       'POST /secrets/:id/move': reply({ id: 's1', projectId: 'p2', title: 'GitHub', version: 4 }),
@@ -158,11 +179,12 @@ describe('Sharing & moves', () => {
     const user = userEvent.setup();
     render(<App />);
     // Move sits in the card's details, behind an explicit reveal.
-    const card = within(await screen.findByTestId('secret-s1'));
+    await screen.findByTestId('secret-s1');
+    const card = within(await openSecret('s1'));
     await user.click(card.getByRole('button', { name: 'Reveal' }));
     await user.click(await card.findByRole('button', { name: 'Details' }));
     await user.click(card.getByRole('button', { name: 'Move' }));
-    await user.selectOptions(screen.getByLabelText('Target project'), 'p2');
+    await user.selectOptions(screen.getByLabelText('Target vault'), 'p2');
     await user.click(screen.getByLabelText(/Keep personal secret grants/));
     await user.click(within(screen.getByRole('form', { name: 'Move secret' })).getByRole('button', { name: 'Move' }));
 
@@ -177,11 +199,12 @@ describe('Sharing & moves', () => {
     const user = userEvent.setup();
     render(<App />);
     // Move sits in the card's details, behind an explicit reveal.
-    const card = within(await screen.findByTestId('secret-s1'));
+    await screen.findByTestId('secret-s1');
+    const card = within(await openSecret('s1'));
     await user.click(card.getByRole('button', { name: 'Reveal' }));
     await user.click(await card.findByRole('button', { name: 'Details' }));
     await user.click(card.getByRole('button', { name: 'Move' }));
-    await user.selectOptions(screen.getByLabelText('Target project'), 'p2');
+    await user.selectOptions(screen.getByLabelText('Target vault'), 'p2');
     await user.click(within(screen.getByRole('form', { name: 'Move secret' })).getByRole('button', { name: 'Move' }));
 
     const banner = await screen.findByRole('alert');

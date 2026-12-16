@@ -42,7 +42,7 @@ export function MoveSecretForm({ secret, projects, onMove, onDone, onReload }: M
     <form aria-label="Move secret" onSubmit={submit}>
       <ErrorBanner error={error} onReload={onReload} />
       <SelectField
-        label="Target project" value={targetProjectId} onValueChange={setTargetProjectId}
+        label="Target vault" value={targetProjectId} onValueChange={setTargetProjectId}
         options={projects.map((project) => ({ value: project.id, label: projectLabel(project) }))}
       />
       <Field
@@ -51,7 +51,7 @@ export function MoveSecretForm({ secret, projects, onMove, onDone, onReload }: M
       />
       {crossProject ? (
         <CheckboxField
-          label="Keep personal secret grants (requires share on the target project)"
+          label="Keep personal secret grants (requires share on the target vault)"
           checked={preserveSecretGrants} onChange={setPreserve}
         />
       ) : null}
