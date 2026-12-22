@@ -13,6 +13,10 @@
    ```
 6. After verifying login with the bootstrapped `super_admin`, clear all `BOOTSTRAP_ADMIN_*` variables in `docker/.env` and recreate the `api` container.
 
+### Behind an existing reverse proxy
+
+When another proxy on the host already owns ports 80/443, add `-f docker/docker-compose.server.yml`. The `web` container then serves plain HTTP on `127.0.0.1:4130` (change with `SERVER_PORT`); point the host proxy at it and let that proxy terminate HTTPS. Set `PASSWSHARE_SITE_ADDRESS=:80` and `ALLOWED_ORIGINS=https://<public host>` in `docker/.env`.
+
 ### Local HTTP Preview (No TLS)
 ```bash
 docker compose -f docker/docker-compose.yml -f docker/docker-compose.local.yml --env-file docker/.env up -d --build

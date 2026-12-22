@@ -20,6 +20,8 @@ describe('Connect client panel', () => {
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
 
     render(<App />);
+    // The shell redirects "/" to a vault once it loads; a click before that gets overridden.
+    await waitFor(() => expect(window.location.pathname).not.toBe('/'));
     await user.click(await waitFor(() => navLink('Connected clients')));
 
     const expectedApi = `${window.location.origin}/api`;

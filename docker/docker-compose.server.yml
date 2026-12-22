@@ -1,0 +1,16 @@
+# Override for a server where a host-level Caddy already owns ports 80/443 and terminates HTTPS:
+#   docker compose -f docker/docker-compose.yml -f docker/docker-compose.server.yml --env-file docker/.env up -d --build
+# docker/.env must set PASSWSHARE_SITE_ADDRESS=:80 and ALLOWED_ORIGINS=https://<public host>.
+services:
+  api:
+    environment:
+      # Two proxies in front of the API: the host Caddy and the web container.
+      TRUST_PROXY: "2"
+
+  web:
+    environment:
+      PASSWSHARE_SITE_ADDRESS: ":80"
+      # Accept the client IP forwarded by the host Caddy, which reaches us from the Docker network.
+      TRUSTED_PROXIES: private_ranges
+    ports: !override
+      - "127.0.0.1:${SERVER_PORT:-4130}:80"

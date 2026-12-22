@@ -42,6 +42,8 @@ describe('Admin AI Agents section', () => {
 
     const user = userEvent.setup();
     render(<App />);
+    // The shell redirects "/" to a vault once it loads; a click before that gets overridden.
+    await waitFor(() => expect(window.location.pathname).not.toBe('/'));
     await user.click(await waitFor(() => navLink('Agents')));
 
     const section = await screen.findByRole('region', { name: 'AI Agents' });
