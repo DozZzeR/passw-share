@@ -112,6 +112,19 @@ function toApiError(response: Response, data: unknown): ApiError {
   return new ApiError(response.status, code, retryAfter, parseIssues(body.issues));
 }
 
+/**
+ * Whether the server offers a download. The content type is checked too: a development server answers
+ * any unknown path with the web app itself.
+ */
+export async function downloadExists(path: string, contentType: string): Promise<boolean> {
+  try {
+    const response = await fetch(path, { method: 'HEAD', cache: 'no-store' });
+    return response.ok && (response.headers.get('content-type') ?? '').startsWith(contentType);
+  } catch {
+    return false;
+  }
+}
+
 export async function apiRequest<T>(path: string, options: RequestOptions = {}): Promise<T> {
   const headers: Record<string, string> = { Accept: 'application/json' };
   const init: RequestInit = { method: options.method ?? 'GET', credentials: 'include', headers };
