@@ -275,7 +275,7 @@ export class BackgroundApiClient {
   async login(
     email: string,
     password: string,
-    options: ProfileOptions & { url?: string } = {},
+    options: ProfileOptions & { url?: string; code?: string } = {},
   ): Promise<{ profileId: Id; apiBaseUrl: string; user: PublicUser }> {
     if (await this.#lock.isLocked()) throw new ExtensionApiError('LOCKED', 401);
     const resolved = await this.#resolveTargetForAuth(options);
@@ -285,7 +285,7 @@ export class BackgroundApiClient {
     const response = await this.#rawFetch(buildUrl(resolved.apiBaseUrl, '/auth/login'), {
       method: 'POST',
       headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email, password, clientType: 'extension' }),
+      body: JSON.stringify({ email, password, clientType: 'extension', ...(options.code ? { code: options.code } : {}) }),
     });
     const data = await readJson(response);
     if (!response.ok) throw toAuthEndpointError(resolved.apiBaseUrl, response, data);

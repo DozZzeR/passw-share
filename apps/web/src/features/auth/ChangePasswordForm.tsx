@@ -6,6 +6,8 @@ import { useAsyncAction } from '../../shared/model/useAsyncAction';
 import { Button } from '../../shared/ui/Button';
 import { ErrorBanner } from '../../shared/ui/ErrorBanner';
 import { Field } from '../../shared/ui/Field';
+import { CodeField } from './CodeField';
+import { isTotpError } from './totp-errors';
 
 const MIN_PASSWORD = 12;
 
@@ -15,8 +17,10 @@ export function ChangePasswordForm() {
   const [repeat, setRepeat] = useState('');
   const [localError, setLocalError] = useState<string | null>(null);
   const [done, setDone] = useState(false);
+  const [code, setCode] = useState('');
+  const [needsCode, setNeedsCode] = useState(false);
   const { run, pending, error } = useAsyncAction();
-  const wrongCurrent = error instanceof ApiError && error.status === 403;
+  const wrongCurrent = error instanceof ApiError && error.code === 'FORBIDDEN';
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
@@ -28,7 +32,16 @@ export function ChangePasswordForm() {
     setLocalError(problem);
     if (problem) return;
     void run(async () => {
-      await authApi.changePassword(current, next);
+      try {
+        await authApi.changePassword(current, next, needsCode ? code.trim() : undefined);
+      } catch (caught) {
+        setCode('');
+        if (!isTotpError(caught, 'TOTP_REQUIRED')) throw caught;
+        setNeedsCode(true);
+        return;
+      }
+      setCode('');
+      setNeedsCode(false);
       setCurrent('');
       setNext('');
       setRepeat('');
@@ -56,6 +69,7 @@ export function ChangePasswordForm() {
         label="Repeat new password" type="password" autoComplete="new-password" required
         value={repeat} onValueChange={setRepeat}
       />
+      {needsCode ? <CodeField value={code} onValueChange={setCode} /> : null}
       <Button type="submit" variant="primary" disabled={pending}>Change password</Button>
       {done ? <p role="status">Password changed.</p> : null}
     </form>

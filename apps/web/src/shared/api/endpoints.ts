@@ -12,13 +12,22 @@ const seg = (value: string) => encodeURIComponent(value);
 
 export const authApi = {
   me: () => apiRequest<PublicUser>('/me'),
-  login: (email: string, password: string) =>
-    apiRequest<{ user: PublicUser }>('/auth/login', { method: 'POST', body: { email, password, clientType: 'web' } }),
+  login: (email: string, password: string, code?: string) =>
+    apiRequest<{ user: PublicUser }>('/auth/login', {
+      method: 'POST', body: { email, password, clientType: 'web', ...(code ? { code } : {}) },
+    }),
   register: (inviteToken: string, name: string, password: string) =>
     apiRequest<{ userId: Id }>('/auth/register', { method: 'POST', body: { inviteToken, name, password } }),
   logout: () => apiRequest<void>('/auth/logout', { method: 'POST' }),
-  changePassword: (currentPassword: string, newPassword: string) =>
-    apiRequest<void>('/me/password', { method: 'POST', body: { currentPassword, newPassword } }),
+  changePassword: (currentPassword: string, newPassword: string, code?: string) =>
+    apiRequest<void>('/me/password', { method: 'POST', body: { currentPassword, newPassword, ...(code ? { code } : {}) } }),
+  totpStatus: () => apiRequest<{ enabled: boolean; recoveryCodesLeft: number }>('/me/totp'),
+  totpSetup: (password: string) =>
+    apiRequest<{ secret: string; otpauthUri: string }>('/me/totp/setup', { method: 'POST', body: { password } }),
+  totpEnable: (code: string) =>
+    apiRequest<{ recoveryCodes: string[] }>('/me/totp/enable', { method: 'POST', body: { code } }),
+  totpDisable: (password: string, code: string) =>
+    apiRequest<void>('/me/totp/disable', { method: 'POST', body: { password, code } }),
   createConnectCode: () => apiRequest<ConnectCode>('/auth/connect-codes', { method: 'POST' }),
 };
 

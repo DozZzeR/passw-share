@@ -9,6 +9,7 @@ export type Route =
   | { page: 'vault'; id: Id; tab: VaultTab }
   | { page: 'clients' }
   | { page: 'password' }
+  | { page: 'two-factor' }
   | { page: 'admin'; section: AdminSection }
   | { page: 'home' };
 
@@ -26,6 +27,7 @@ export function parseRoute(path: string): Route {
   }
   if (first === 'account' && second === 'clients') return { page: 'clients' };
   if (first === 'account' && second === 'password') return { page: 'password' };
+  if (first === 'account' && second === 'two-factor') return { page: 'two-factor' };
   if (first === 'admin') {
     const section = (second ?? 'users') as AdminSection;
     return adminSections.includes(section) ? { page: 'admin', section } : { page: 'home' };
@@ -40,5 +42,6 @@ export const paths = {
     `/projects/${encodeURIComponent(id)}${tab === 'secrets' ? '' : `/${tab}`}`,
   clients: '/account/clients',
   password: '/account/password',
+  twoFactor: '/account/two-factor',
   admin: (section: AdminSection) => `/admin/${section}`,
 } as const;

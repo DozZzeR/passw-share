@@ -126,7 +126,7 @@ export type ExtRequest =
   | { type: 'GET_WEB_APP_URL'; profileId: Id }
   | { type: 'GET_STATUS' }
   | { type: 'SET_API_BASE_URL'; url: string; label?: string; description?: string; profileId?: Id }
-  | { type: 'LOGIN'; email: string; password: string; url?: string; label?: string; description?: string; profileId?: Id }
+  | { type: 'LOGIN'; email: string; password: string; code?: string; url?: string; label?: string; description?: string; profileId?: Id }
   | { type: 'CONNECT_WITH_CODE'; url: string; code: string; label?: string; description?: string; profileId?: Id }
   | { type: 'LOGOUT'; profileId?: Id }
   | { type: 'SWITCH_PROFILE'; profileId: Id }
