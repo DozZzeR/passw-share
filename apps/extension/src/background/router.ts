@@ -118,6 +118,7 @@ export function createMessageRouter(
           };
         case 'LOGIN': {
           const result = await client.login(message.email, message.password, {
+            ...(message.code ? { code: message.code } : {}),
             ...(message.url ? { url: message.url } : {}),
             ...(message.label ? { label: message.label } : {}),
             ...(typeof message.description === 'string' ? { description: message.description } : {}),

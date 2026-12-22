@@ -10,7 +10,8 @@ export interface AuthState {
   sessionExpired: boolean;
   /** True when `POST /auth/logout` failed so the server cookie may still be active. */
   logoutFailed: boolean;
-  login: (email: string, password: string) => Promise<void>;
+  /** `code` is the second factor; the server asks for it with `TOTP_REQUIRED`. */
+  login: (email: string, password: string, code?: string) => Promise<void>;
   logout: () => Promise<void>;
 }
 

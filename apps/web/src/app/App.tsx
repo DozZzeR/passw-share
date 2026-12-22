@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { SharedIcon } from '../../../shared/icons.jsx';
 import { AdminPanel } from '../features/audit';
-import { AuthProvider, AuthScreen, ChangePasswordForm, ConnectClientPanel, useAuth } from '../features/auth';
+import { AuthProvider, AuthScreen, ChangePasswordForm, ConnectClientPanel, TwoFactorPanel, useAuth } from '../features/auth';
 import { VaultAccessPanel } from '../features/sharing';
 import { ALL_SECRETS_ID, NewVaultDialog, VaultView } from '../features/vault';
 import type { Project, PublicUser } from '../shared/model/types';
@@ -79,6 +79,8 @@ function Workspace({ user, onLogout }: { user: PublicUser; onLogout: () => void 
       }
       case 'password':
         return <ChangePasswordForm />;
+      case 'two-factor':
+        return <TwoFactorPanel />;
       case 'clients':
         return <ConnectClientPanel />;
       case 'admin':

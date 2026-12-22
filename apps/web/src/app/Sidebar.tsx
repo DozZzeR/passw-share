@@ -75,6 +75,7 @@ export function Sidebar({ user, route, personal, shared, onNewVault, onNavigate,
         <ul>
           <NavLink to={paths.clients} icon="monitor" current={route.page === 'clients'} onNavigate={onNavigate}>Connected clients</NavLink>
           <NavLink to={paths.password} icon="lock" current={route.page === 'password'} onNavigate={onNavigate}>Change password</NavLink>
+          <NavLink to={paths.twoFactor} icon="lock" current={route.page === 'two-factor'} onNavigate={onNavigate}>Two-factor sign-in</NavLink>
         </ul>
       </div>
       {admin ? (

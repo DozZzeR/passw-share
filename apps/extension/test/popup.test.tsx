@@ -242,6 +242,36 @@ describe('Extension Popup UI', () => {
     expect(await screen.findByText('dana@example.test')).toBeInTheDocument();
   }, 15_000);
 
+  it('asks for the two-factor code after the password and sends it with the same credentials', async () => {
+    let authed = false;
+    const { transport, sent } = makeTransport(async (msg) => {
+      switch (msg.type) {
+        case 'GET_STATUS': return { apiBaseUrl: authed ? 'https://vault.test/api' : null, user: authed ? userProfile : null };
+        case 'LOGIN':
+          if (!msg.code) throw new PopupError('TOTP_REQUIRED', 403);
+          authed = true;
+          return { apiBaseUrl: 'https://vault.test/api', user: userProfile };
+        case 'LIST_PROJECTS': return [{ id: 'p1', workspaceId: 'w1', name: 'Personal', createdBy: 'u1', isPersonal: true }];
+        case 'LIST_CATEGORIES': return [];
+        case 'LIST_SECRETS': return [];
+        default: return null;
+      }
+    });
+    const user = userEvent.setup();
+    render(<PopupApp transport={transport} />);
+
+    await user.type(await screen.findByLabelText('Server API URL'), 'https://vault.test/api');
+    await user.type(screen.getByLabelText('Email'), 'dana@example.test');
+    await user.type(screen.getByLabelText('Password'), 'secret-pw-123');
+    await user.click(screen.getByRole('button', { name: 'Sign in' }));
+    await user.type(await screen.findByLabelText('Two-factor code'), '123456');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Sign in' }));
+    expect(await screen.findByText('dana@example.test')).toBeInTheDocument();
+    expect(sent.filter((m) => m.type === 'LOGIN').map((m) => (m.type === 'LOGIN' ? [m.password, m.code] : null)))
+      .toEqual([['secret-pw-123', undefined], ['secret-pw-123', '123456']]);
+  }, 15_000);
+
   it('filters by category, reveals explicitly with 30s auto-hide, and schedules background 45s clear', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const writeText = vi.fn(async () => undefined);

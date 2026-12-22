@@ -65,8 +65,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return () => doc.removeEventListener('visibilitychange', onVisible);
   }, [applyUser]);
 
-  const login = useCallback(async (email: string, password: string) => {
-    const result = await authApi.login(email, password);
+  const login = useCallback(async (email: string, password: string, code?: string) => {
+    const result = await authApi.login(email, password, code);
     epoch.current += 1;
     setSessionExpired(false);
     setLogoutFailed(false);

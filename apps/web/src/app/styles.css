@@ -284,6 +284,10 @@ td:first-child { white-space: nowrap; font-variant-numeric: tabular-nums; }
 @media (max-width: 36rem) { .pws-connect__row { grid-template-columns: minmax(0, 1fr); } }
 .pws-connect > :is(a, .pws-btn) { justify-self: start; }
 
+.pws-qr { width: 14rem; max-width: 100%; height: auto; justify-self: start; border-radius: var(--radius-sm); }
+.pws-card .pws-codes { grid-template-columns: repeat(auto-fill, minmax(14rem, 1fr)); }
+.pws-codes li, .pws-card .pws-codes li + li { border: 0; }
+
 .pws-section-head { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: .75rem; }
 .pws-field--narrow { max-width: 24rem; }
 

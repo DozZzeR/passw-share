@@ -33,6 +33,8 @@ export function LoginView({
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [connectString, setConnectString] = useState('');
+  const [code, setCode] = useState('');
+  const [needsCode, setNeedsCode] = useState(false);
   const [pending, setPending] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -58,14 +60,22 @@ export function LoginView({
         type: 'LOGIN',
         email: email.trim(),
         password,
+        ...(needsCode ? { code: code.trim() } : {}),
         ...(newServer || !profileId ? { url: normalized } : {}),
         ...(trimmedLabel ? { label: trimmedLabel } : {}),
         ...(newServer && description.trim() ? { description: description.trim() } : {}),
         ...(profileId ? { profileId } : {}),
       });
       setPassword('');
+      setCode('');
       onAuthenticated(res.apiBaseUrl, res.user);
     } catch (caught) {
+      setCode('');
+      // The password was accepted and the server now wants the second factor: ask, without an error.
+      if (caught instanceof PopupError && caught.code === 'TOTP_REQUIRED') {
+        setNeedsCode(true);
+        return;
+      }
       setError(formatCaught(caught));
     } finally {
       setPending(false);
@@ -191,7 +201,7 @@ export function LoginView({
           ) : null}
           <label className="pws-field">
             <span>Email</span>
-            <input type="email" required autoComplete="username" value={email} onChange={(e) => setEmail(e.target.value)} />
+            <input type="email" required autoComplete="username" value={email} onChange={(e) => { setEmail(e.target.value); setNeedsCode(false); setCode(''); }} />
           </label>
           <label className="pws-field">
             <span>Password</span>
@@ -202,6 +212,22 @@ export function LoginView({
               onChange={(e) => setPassword(e.target.value)}
             />
           </label>
+          {needsCode ? (
+            <label className="pws-field">
+              <span>Two-factor code</span>
+              <input
+                type="text"
+                required
+                autoFocus
+                autoComplete="one-time-code"
+                spellCheck={false}
+                maxLength={64}
+                placeholder="6 digits or a recovery code"
+                value={code}
+                onChange={(e) => setCode(e.target.value)}
+              />
+            </label>
+          ) : null}
           <button type="submit" disabled={pending} className="pws-btn pws-btn--primary">
             {pending ? 'Signing in…' : 'Sign in'}
           </button>

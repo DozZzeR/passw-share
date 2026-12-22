@@ -34,6 +34,12 @@ export function describeError(error: unknown): UiError {
   const fieldErrors = Object.fromEntries(
     (error.issues ?? []).map(({ path, code }) => [path, issueMessages[code] ?? 'Invalid value.']),
   );
+  if (error.code === 'TOTP_REQUIRED') {
+    return { kind: 'invalid', message: 'Enter the code from your authenticator app.', fieldErrors };
+  }
+  if (error.code === 'TOTP_INVALID') {
+    return { kind: 'invalid', message: 'That code is wrong or already used. Wait for the next one and retry.', fieldErrors };
+  }
   switch (error.status) {
     case 400:
       return { kind: 'invalid', message: 'Some fields are invalid. Check the highlighted inputs.', fieldErrors };
