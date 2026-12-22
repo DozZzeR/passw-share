@@ -9,9 +9,13 @@ export interface ApiConfig {
   allowedOrigins: readonly string[];
   cookieName: string;
   secureCookies: boolean;
+  /** Web idle timeout: the cookie stays valid while requests keep coming at least this often. */
   sessionTtlMs: number;
   accessTokenTtlMs: number;
+  /** Extension and mobile idle timeout: every refresh issues a token valid for this long. */
   refreshTokenTtlMs: number;
+  /** Absolute session lifetime for every client, however active; then the password is needed again. */
+  sessionMaxMs: number;
   inviteTtlMs: number;
   connectCodeTtlMs: number;
   loginLimit: RateLimit;
@@ -31,9 +35,10 @@ export const defaultConfig: ApiConfig = Object.freeze({
   allowedOrigins: ['http://localhost:5173'],
   cookieName: 'pws_session',
   secureCookies: true,
-  sessionTtlMs: 12 * 60 * 60 * 1000,
+  sessionTtlMs: 60 * 60 * 1000,
   accessTokenTtlMs: 15 * 60 * 1000,
   refreshTokenTtlMs: 7 * 24 * 60 * 60 * 1000,
+  sessionMaxMs: 90 * 24 * 60 * 60 * 1000,
   inviteTtlMs: 72 * 60 * 60 * 1000,
   connectCodeTtlMs: 60 * 1000,
   loginLimit: { max: 10, windowMs: 15 * 60 * 1000 },

@@ -102,6 +102,40 @@ describe.skipIf(!PG_TEST_URL)('PostgreSQL integration, persistence & concurrency
     }
   }, 30_000);
 
+  it('slides web and client sessions on use and ends both at the absolute cap', async () => {
+    const server = await boot();
+    try {
+      const env = envFor();
+      const userId = (await server.app.inject({
+        method: 'POST', url: '/auth/login',
+        payload: { email: env.BOOTSTRAP_ADMIN_EMAIL, password: env.BOOTSTRAP_ADMIN_PASSWORD, clientType: 'extension' },
+      })).json<{ user: { id: string } }>().user.id;
+      let clock = Date.now();
+      const config = resolveConfig({ sessionTtlMs: 3_600_000, refreshTokenTtlMs: 7 * 86_400_000, sessionMaxMs: 20 * 86_400_000 });
+      const store = new PostgresSessionStore(pool, config, () => clock);
+
+      const web = (await store.create(userId, 'web'))!.cookieToken!;
+      for (let i = 0; i < 3; i += 1) {
+        clock += 50 * 60_000;
+        expect(await store.authenticate(web, 'cookie')).not.toBeNull();
+      }
+      clock += 61 * 60_000;
+      expect(await store.authenticate(web, 'cookie')).toBeNull();
+
+      let refresh = (await store.create(userId, 'extension'))!.refreshToken!;
+      for (const days of [6, 6, 6]) {
+        clock += days * 86_400_000;
+        const rotated = await store.refresh(refresh);
+        expect(rotated?.kind).toBe('rotated');
+        refresh = rotated?.kind === 'rotated' ? rotated.refreshToken! : refresh;
+      }
+      clock += 3 * 86_400_000;
+      expect(await store.refresh(refresh)).toBeNull();
+    } finally {
+      await server.close();
+    }
+  }, 30_000);
+
   it('retains credentials created in the current epoch during delayed cleanup', async () => {
     const server = await boot();
     try {

@@ -25,6 +25,10 @@ Open `http://localhost:8080`.
 
 ---
 
+## Sign-in lifetime
+
+Sessions extend while they are used: the web interface signs out after 1 hour without requests, the extension after 7 days. Every session ends 90 days after sign-in regardless. An installed extension talks to the server while you browse sign-in pages, which counts as use. Changing the password, or disabling the account, ends sessions at once.
+
 ## Two-factor authentication (TOTP)
 
 Each user turns it on for themselves under **Two-factor sign-in** in the web interface (scan the QR code, confirm with a code): a 6-digit code from an authenticator app (Google Authenticator and alike) is then required after the password at sign-in and when changing the password. Connect codes and agent keys are not affected. The web sign-in and the extension ask for the code after the password; reload or reinstall an already installed extension after the server update, older builds cannot enter it. Turning it on does not end other sessions, change the password for that. Enabling returns 10 one-time recovery codes; store them away from the phone. Codes depend on time, so keep NTP running on the server.
