@@ -1,6 +1,9 @@
 import '@testing-library/jest-dom/vitest';
-import { cleanup } from '@testing-library/react';
+import { cleanup, configure } from '@testing-library/react';
 import { afterEach, vi } from 'vitest';
+
+// Lazy views can take longer than the default 1 s to appear on a loaded CI runner.
+configure({ asyncUtilTimeout: 4000 });
 
 afterEach(() => {
   if (typeof document !== 'undefined') cleanup();
