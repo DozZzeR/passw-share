@@ -8,6 +8,9 @@ const statusByCode: Partial<Record<DomainErrorCode, number>> = {
   INVALID_INPUT: 400,
   AUTHENTICATION_FAILED: 401,
   FORBIDDEN: 403,
+  // 403, not 401: a signed-in client must not drop its session over a missing or mistyped code.
+  TOTP_REQUIRED: 403,
+  TOTP_INVALID: 403,
   NOT_FOUND: 404,
   VERSION_CONFLICT: 409,
   DUPLICATE_EMAIL: 409,

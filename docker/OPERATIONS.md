@@ -25,6 +25,18 @@ Open `http://localhost:8080`.
 
 ---
 
+## Two-factor authentication (TOTP)
+
+Each user turns it on for themselves: a 6-digit code from an authenticator app (Google Authenticator and alike) is then required after the password at sign-in and when changing the password. Connect codes and agent keys are not affected. Enabling returns 10 one-time recovery codes; store them away from the phone. Codes depend on time, so keep NTP running on the server.
+
+If the phone and the recovery codes are both lost, turn it off from the server:
+
+```bash
+docker compose -f docker/docker-compose.yml --env-file docker/.env exec api node apps/api/dist/cli/disable-totp.js --email admin@example.com
+```
+
+The TOTP secrets are sealed with the KEK; `rewrap-all-deks` rewraps them too (`totpRotatedCount`).
+
 ## Forgotten password
 
 Users change their own password under **Change password** in the web interface. If it is forgotten, someone with server access sets a new one (add `-f docker/docker-compose.server.yml` if you run behind another proxy):

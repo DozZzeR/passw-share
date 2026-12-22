@@ -18,7 +18,8 @@ def main():
     parser.add_argument("path", type=Path, help="Existing backup directory or server dump to restore")
     args = parser.parse_args()
     os.umask(0o077)
-    credentials = {"email": input("Account email: "), "password": getpass.getpass(), "action": args.action}
+    credentials = {"email": input("Account email: "), "password": getpass.getpass(),
+                   "code": input("Two-factor code (empty if not enabled): ").strip(), "action": args.action}
     auth = (ROOT / "server-backup-auth.mjs").read_text(encoding="utf-8")
     subprocess.run(COMPOSE + ["exec", "-T", "api", "node", "--input-type=module", "-e", auth],
                    input=json.dumps(credentials).encode(), check=True)

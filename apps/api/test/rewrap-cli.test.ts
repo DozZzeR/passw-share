@@ -39,6 +39,7 @@ describe('rewrap-all-deks CLI & trustProxy hardening', () => {
       failureCount: 1,
       failures: [{ secretId: 's4', code: 'KEK_UNAVAILABLE' }],
       referencedKekVersions: [1, 2],
+      totpRotatedCount: 0,
     });
   });
 

@@ -2,9 +2,11 @@ import type { FastifyInstance, FastifyReply } from 'fastify';
 import type { Services } from '../app.js';
 import { requireHumanAuth } from '../http/auth-plugin.js';
 import { clearedCookie, sessionCookie } from '../http/cookies.js';
-import { changePasswordBody, connectCodeExchangeBody, inviteBody, loginBody, refreshBody, registerBody } from './schemas.js';
+import { changePasswordBody, connectCodeExchangeBody, inviteBody, loginBody, refreshBody, registerBody,
+  totpDisableBody, totpEnableBody, totpSetupBody,
+} from './schemas.js';
 
-export function authRoutes(app: FastifyInstance, { auth, config }: Services): void {
+export function authRoutes(app: FastifyInstance, { auth, config, totp }: Services): void {
   const clearCookie = (reply: FastifyReply) =>
     reply.header('Set-Cookie', clearedCookie(config.cookieName, config.secureCookies));
 
@@ -51,6 +53,25 @@ export function authRoutes(app: FastifyInstance, { auth, config }: Services): vo
         maxAgeSeconds: Math.floor(config.sessionTtlMs / 1000), secure: config.secureCookies,
       }));
     }
+    return reply.status(204).send();
+  });
+
+  app.get('/me/totp', async (request) => totp.status(requireHumanAuth(request).userId));
+
+  app.post('/me/totp/setup', async (request) => {
+    const { userId } = requireHumanAuth(request);
+    return totp.setup(userId, totpSetupBody.parse(request.body).password);
+  });
+
+  app.post('/me/totp/enable', async (request) => {
+    const { userId } = requireHumanAuth(request);
+    return totp.enable(userId, totpEnableBody.parse(request.body).code);
+  });
+
+  app.post('/me/totp/disable', async (request, reply) => {
+    const { userId } = requireHumanAuth(request);
+    const body = totpDisableBody.parse(request.body);
+    await totp.disable(userId, body.password, body.code);
     return reply.status(204).send();
   });
 

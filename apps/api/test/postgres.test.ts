@@ -533,6 +533,7 @@ describe.skipIf(!PG_TEST_URL)('PostgreSQL integration, persistence & concurrency
       failureCount: 0,
       failures: [],
       referencedKekVersions: [2],
+      totpRotatedCount: 0,
     });
 
     // 3. Boot API with ONLY KEK_V2 (KEK_V1 retired) and verify secret decrypts cleanly
