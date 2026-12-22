@@ -17,6 +17,8 @@ export const authApi = {
   register: (inviteToken: string, name: string, password: string) =>
     apiRequest<{ userId: Id }>('/auth/register', { method: 'POST', body: { inviteToken, name, password } }),
   logout: () => apiRequest<void>('/auth/logout', { method: 'POST' }),
+  changePassword: (currentPassword: string, newPassword: string) =>
+    apiRequest<void>('/me/password', { method: 'POST', body: { currentPassword, newPassword } }),
   createConnectCode: () => apiRequest<ConnectCode>('/auth/connect-codes', { method: 'POST' }),
 };
 

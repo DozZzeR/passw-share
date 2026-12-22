@@ -25,6 +25,19 @@ Open `http://localhost:8080`.
 
 ---
 
+## Forgotten password
+
+Users change their own password under **Change password** in the web interface. If it is forgotten, someone with server access sets a new one (add `-f docker/docker-compose.server.yml` if you run behind another proxy):
+
+```bash
+docker compose -f docker/docker-compose.yml --env-file docker/.env exec api \
+  node apps/api/dist/cli/reset-password.js --email admin@example.com
+```
+
+The command asks for the password twice without showing it, and signs that user out everywhere.
+
+---
+
 ## Portable vault backups
 
 Open **Encrypted backup** in Personal in the extension or the web vault. Enter your current account password and a separate backup passphrase of at least 12 characters. The account password only authorizes the operation on the server. The browser encrypts the file with the passphrase (AES-256-GCM, key from PBKDF2-SHA256 with 600,000 iterations), and the passphrase is never sent to the server. Store the passphrase apart from the file. Files made before this change were encrypted with the account password of that time: enter that password as the backup passphrase to open them. To transfer accounts or servers, sign into the destination, select its Personal vault and restore the file. The source account email is not required.

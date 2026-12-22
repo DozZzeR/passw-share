@@ -127,6 +127,30 @@ export class AuthService {
     return { ...issued, user: toPublicUser(live) };
   }
 
+  /**
+   * Every session and connect code of the user ends. A web caller gets a fresh cookie so the tab that
+   * changed the password stays signed in; bearer clients sign in again. Agent keys are not affected.
+   */
+  async changePassword(
+    session: { userId: Id; via: 'cookie' | 'bearer' },
+    input: { currentPassword: string; newPassword: string },
+  ): Promise<{ cookieToken?: string }> {
+    await this.limiter.consume(`password:${session.userId}`, this.config.loginLimit);
+    const user = await this.vault.getUser(session.userId);
+    if (user?.status !== 'active') unauthenticated();
+    // FORBIDDEN, not 401: the session is fine and clients must not drop it over a typo.
+    if (!await verifyPassword(input.currentPassword, user.passwordHash)) throw new DomainError('FORBIDDEN');
+    if (input.newPassword === input.currentPassword) throw new DomainError('INVALID_INPUT');
+    const { revocationEpoch } = await this.vault.changePasswordHash(
+      user.id, await hashPassword(input.newPassword), { via: 'self', expectedHash: user.passwordHash },
+    );
+    await this.#connectCodes.revokeUser(user.id, revocationEpoch);
+    await this.sessions.revokeUser(user.id, revocationEpoch);
+    if (session.via !== 'cookie') return {};
+    const issued = await this.sessions.create(user.id, 'web', revocationEpoch);
+    return { cookieToken: issued?.cookieToken };
+  }
+
   async refresh(refreshToken: string): Promise<IssuedTokens> {
     const result = await this.sessions.refresh(refreshToken) ?? unauthenticated();
     if (result.kind === 'replayed') {

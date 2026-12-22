@@ -232,6 +232,7 @@ export interface AuditMeta {
   'auth.refresh_replayed': Record<string, never>;
   'user.invited': { email: string };
   'user.permissions_changed': { canCreateProjects: boolean };
+  'user.password_changed': { revocationEpoch: number; via: 'self' | 'server' };
   'user.role_changed': { previous: SystemRole; current: SystemRole };
   'user.deleted': { personalProjectId: Id | null; secretsDestroyed: number };
   'project.transferred': { toUserId: Id; demotedUserIds: Id[] };
