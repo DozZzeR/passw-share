@@ -1,10 +1,13 @@
 import { pathToFileURL } from 'node:url';
 import { createVaultCrypto, DomainError, VaultService } from '@passw-share/core';
-import type { RotationReport } from '@passw-share/core';
+import type { RotationReport, VaultCrypto } from '@passw-share/core';
 import { Pool } from 'pg';
 import { runMigrations } from '../db/migrate.js';
+import { PostgresTotpStore } from '../db/postgres-totp-store.js';
 import { PostgresVaultStore } from '../db/postgres-vault-store.js';
 import { parseServerEnv } from '../env.js';
+import { totpEnvelopeId } from '../services/totp-service.js';
+import type { TotpStore } from '../services/totp-store.js';
 
 export interface RewrapCliArgs {
   actorId?: string;
@@ -19,6 +22,8 @@ export interface RewrapSummary {
   failureCount: number;
   failures: RotationReport['failures'];
   referencedKekVersions: number[];
+  /** Two-factor secrets are sealed with the same KEK as vault secrets. */
+  totpRotatedCount: number;
 }
 
 export interface RunRewrapOptions {
@@ -61,14 +66,44 @@ export function parseRewrapArgs(
   return { actorId, actorEmail, runMigrations: migrate };
 }
 
-export function formatRewrapSummary(activeKekVersion: number, report: RotationReport): RewrapSummary {
+export interface TotpRotation {
+  rotated: number;
+  failures: RotationReport['failures'];
+  referencedKekVersions: number[];
+}
+
+export async function rewrapTotpSecrets(store: TotpStore, crypto: VaultCrypto): Promise<TotpRotation> {
+  const result: TotpRotation = { rotated: 0, failures: [], referencedKekVersions: [] };
+  for (const { userId, envelope } of await store.list()) {
+    const secretId = totpEnvelopeId(userId);
+    try {
+      const next = crypto.rewrapDek(secretId, envelope);
+      if (next.kekVersion !== envelope.kekVersion && await store.replaceEnvelope(userId, envelope, next)) {
+        result.rotated += 1;
+      }
+    } catch (error) {
+      result.failures.push({ secretId, code: error instanceof DomainError ? error.code : 'STORAGE_FAILURE' });
+    }
+  }
+  // Read back: a secret changed or left behind must still keep its KEK in the list.
+  result.referencedKekVersions = [...new Set((await store.list()).map((record) => record.envelope.kekVersion))];
+  return result;
+}
+
+export function formatRewrapSummary(
+  activeKekVersion: number, report: RotationReport,
+  totp: TotpRotation = { rotated: 0, failures: [], referencedKekVersions: [] },
+): RewrapSummary {
+  const failures = [...report.failures, ...totp.failures];
   return {
     activeKekVersion,
     rotatedCount: report.rotated.length,
     skippedCount: report.skipped.length,
-    failureCount: report.failures.length,
-    failures: report.failures,
-    referencedKekVersions: report.referencedKekVersions,
+    failureCount: failures.length,
+    failures,
+    referencedKekVersions: [...new Set([...report.referencedKekVersions, ...totp.referencedKekVersions])]
+      .sort((left, right) => left - right),
+    totpRotatedCount: totp.rotated,
   };
 }
 
@@ -92,7 +127,8 @@ export async function runRewrapAllDeks(options: RunRewrapOptions): Promise<Rewra
     if (!actor) throw new DomainError('NOT_FOUND');
 
     const report = await vault.rotateAllDeks(actor.id);
-    return formatRewrapSummary(settings.keyRing.activeVersion, report);
+    const totp = await rewrapTotpSecrets(new PostgresTotpStore(pool), crypto);
+    return formatRewrapSummary(settings.keyRing.activeVersion, report, totp);
   } finally {
     await pool.end();
   }

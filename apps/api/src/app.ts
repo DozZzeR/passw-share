@@ -34,6 +34,9 @@ import type { RequestLimiter } from './services/rate-limiter.js';
 import { RateLimiter } from './services/rate-limiter.js';
 import type { RateLimitStore } from './services/rate-limiter.js';
 import { SessionService } from './services/session-service.js';
+import { TotpService } from './services/totp-service.js';
+import { MemoryTotpStore } from './services/totp-store.js';
+import type { TotpStore } from './services/totp-store.js';
 
 export interface AppDeps {
   layouts?: LayoutStore;
@@ -45,6 +48,7 @@ export interface AppDeps {
   invites?: InviteStore;
   connectCodes?: ConnectCodeStore;
   agents?: AgentStore;
+  totp?: TotpStore;
   /** Shared counters (PostgreSQL) so limits hold across replicas; defaults to process memory. */
   rateLimits?: RateLimitStore;
   healthCheck?: () => Promise<void>;
@@ -59,6 +63,7 @@ export interface Services {
   config: ApiConfig;
   vault: VaultService;
   auth: AuthService;
+  totp: TotpService;
   agents: AgentService;
   audit: AuditService;
   limiter: RequestLimiter;
@@ -67,6 +72,7 @@ export interface Services {
 
 export type { ApiConfig } from './config.js';
 export type { AgentStore } from './services/agent-stores.js';
+export type { TotpStore } from './services/totp-store.js';
 export type { AuditReader } from './services/audit-service.js';
 export type { RateLimitStore } from './services/rate-limiter.js';
 export type { ConnectCodeStore, InviteStore, SessionStore } from './services/auth-stores.js';
@@ -80,12 +86,13 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   const sessions = deps.sessions ?? new SessionService(config, now);
   const agentStore = deps.agents ?? new InMemoryAgentStore((event) => deps.store.commit({ audit: [event] }));
   const agents = new AgentService(vault, now, agentStore);
-  const auth = new AuthService(vault, sessions, limiter, config, now, deps.invites, deps.connectCodes, {
+  const totp = new TotpService(vault, deps.totp ?? new MemoryTotpStore(), deps.crypto, limiter, config, now);
+  const auth = new AuthService(vault, sessions, limiter, config, totp, now, deps.invites, deps.connectCodes, {
     isAgentUser: (userId) => agents.isAgentUser(userId),
     onUserDisabled: (userId, epoch) => agents.revokeAllKeysForUser(userId, epoch),
   });
   const services: Services = {
-    config, vault, limiter, auth, agents,
+    config, vault, limiter, auth, totp, agents,
     audit: new AuditService(vault, deps.store),
     roleRequests: new RoleRequestService(vault, deps.roleRequests ?? new MemoryRoleRequestStore(), () => deps.crypto.generateId(), now),
   };

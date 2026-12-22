@@ -265,4 +265,20 @@ export const migrations: readonly Migration[] = Object.freeze([
       UNIQUE (project_id, user_id)
     )`,
   },
+  {
+    version: '012_user_totp',
+    sql: `CREATE TABLE user_totp (
+      user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+      ciphertext BYTEA NOT NULL,
+      iv BYTEA NOT NULL,
+      auth_tag BYTEA NOT NULL,
+      wrapped_dek BYTEA NOT NULL,
+      dek_iv BYTEA NOT NULL,
+      dek_auth_tag BYTEA NOT NULL,
+      kek_version INTEGER NOT NULL CHECK (kek_version > 0),
+      enabled_at BIGINT,
+      last_step BIGINT NOT NULL DEFAULT 0,
+      recovery_hashes TEXT[] NOT NULL DEFAULT '{}'
+    )`,
+  },
 ]);

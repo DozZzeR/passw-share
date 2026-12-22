@@ -9,6 +9,7 @@ import type {
   SessionInfo, SessionStore,
 } from './auth-stores.js';
 import type { RequestLimiter } from './rate-limiter.js';
+import type { TotpService } from './totp-service.js';
 
 export interface PublicUser {
   id: Id;
@@ -46,6 +47,7 @@ export class AuthService {
     private readonly sessions: SessionStore,
     private readonly limiter: RequestLimiter,
     private readonly config: ApiConfig,
+    private readonly totp: TotpService,
     private readonly now: () => number = Date.now,
     invites?: InviteStore,
     connectCodes?: ConnectCodeStore,
@@ -90,7 +92,7 @@ export class AuthService {
   }
 
   async login(
-    input: { email: string; password: string; clientType: ClientType }, clientIp: string,
+    input: { email: string; password: string; clientType: ClientType; code?: string }, clientIp: string,
   ): Promise<IssuedTokens & { user: PublicUser }> {
     const email = input.email.trim().toLowerCase();
     // Enforce independent per-IP, per-(IP,email), and distributed per-email limits before any DB lookup or scrypt work.
@@ -107,6 +109,15 @@ export class AuthService {
         actorId: null, action: 'auth.login_failed', targetId: user?.id ?? 'unknown', meta,
       });
       unauthenticated();
+    }
+    // Only after the password: a stranger cannot learn who uses two-factor or burn their attempts.
+    try {
+      await this.totp.verify(user.id, input.code);
+    } catch (error) {
+      if (error instanceof DomainError && error.code === 'TOTP_INVALID') {
+        await this.vault.recordAuditEvent({ actorId: null, action: 'auth.login_failed', targetId: user.id, meta });
+      }
+      throw error;
     }
     const issued = await this.sessions.create(user.id, input.clientType, epochBefore);
     if (!issued) {
@@ -133,7 +144,7 @@ export class AuthService {
    */
   async changePassword(
     session: { userId: Id; via: 'cookie' | 'bearer' },
-    input: { currentPassword: string; newPassword: string },
+    input: { currentPassword: string; newPassword: string; code?: string },
   ): Promise<{ cookieToken?: string }> {
     await this.limiter.consume(`password:${session.userId}`, this.config.loginLimit);
     const user = await this.vault.getUser(session.userId);
@@ -141,6 +152,7 @@ export class AuthService {
     // FORBIDDEN, not 401: the session is fine and clients must not drop it over a typo.
     if (!await verifyPassword(input.currentPassword, user.passwordHash)) throw new DomainError('FORBIDDEN');
     if (input.newPassword === input.currentPassword) throw new DomainError('INVALID_INPUT');
+    await this.totp.verify(user.id, input.code);
     const { revocationEpoch } = await this.vault.changePasswordHash(
       user.id, await hashPassword(input.newPassword), { via: 'self', expectedHash: user.passwordHash },
     );
@@ -288,6 +300,7 @@ export class AuthService {
     await this.#onUserDisabled(userId, epoch);
     await this.#connectCodes.revokeUser(userId, epoch);
     await this.sessions.revokeUser(userId, epoch);
+    await this.totp.forget(userId);
   }
 }
 

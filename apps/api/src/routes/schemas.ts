@@ -7,6 +7,8 @@ const optionalText = z.string().max(2048).optional();
 const version = z.number().int().positive();
 const email = z.string().trim().toLowerCase().email().max(254);
 const password = z.string().min(12).max(1024);
+/** A 6-digit authenticator code or a recovery code. */
+const totp = z.string().max(64).optional();
 const grantLevel = z.enum(['see', 'read', 'write', 'share']);
 const projectRole = z.enum(projectRoles);
 
@@ -19,8 +21,12 @@ export const loginBody = z.object({
   email,
   password: z.string().min(1).max(1024),
   clientType: z.enum(['web', 'extension']).default('web'),
+  code: totp,
 }).strict();
-export const changePasswordBody = z.object({ currentPassword: z.string().min(1).max(1024), newPassword: password }).strict();
+export const changePasswordBody = z.object({ currentPassword: z.string().min(1).max(1024), newPassword: password, code: totp }).strict();
+export const totpSetupBody = z.object({ password: z.string().min(1).max(1024) }).strict();
+export const totpEnableBody = z.object({ code: z.string().min(1).max(64) }).strict();
+export const totpDisableBody = z.object({ password: z.string().min(1).max(1024), code: totp }).strict();
 export const refreshBody = z.object({ refreshToken: z.string().min(16).max(256) }).strict();
 export const connectCodeExchangeBody = z.object({ code: z.string().min(16).max(256) }).strict();
 export const statusBody = z.object({ status: z.enum(['active', 'disabled']) }).strict();

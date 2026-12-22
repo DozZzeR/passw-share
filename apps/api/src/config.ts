@@ -17,6 +17,8 @@ export interface ApiConfig {
   loginLimit: RateLimit;
   loginIpLimit: RateLimit;
   loginEmailLimit: RateLimit;
+  /** Second-factor attempts per user, counted only after the password was right. */
+  totpLimit: RateLimit;
   revealLimit: RateLimit;
   agentRevealLimit: RateLimit;
   /** Whether users who accept an invite may create shared projects; admins can change it per user. */
@@ -37,6 +39,7 @@ export const defaultConfig: ApiConfig = Object.freeze({
   loginLimit: { max: 10, windowMs: 15 * 60 * 1000 },
   loginIpLimit: { max: 30, windowMs: 15 * 60 * 1000 },
   loginEmailLimit: { max: 50, windowMs: 15 * 60 * 1000 },
+  totpLimit: { max: 5, windowMs: 5 * 60 * 1000 },
   revealLimit: { max: 60, windowMs: 60 * 1000 },
   agentRevealLimit: { max: 30, windowMs: 60 * 1000 },
   newUsersCanCreateProjects: false,

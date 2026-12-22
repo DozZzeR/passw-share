@@ -170,6 +170,8 @@ export type DomainErrorCode =
   | 'INVALID_KEY_RING'
   | 'KEK_UNAVAILABLE'
   | 'AUTHENTICATION_FAILED'
+  | 'TOTP_REQUIRED'
+  | 'TOTP_INVALID'
   | 'INVALID_ENVELOPE'
   | 'INVALID_PAYLOAD'
   | 'INVALID_AUDIT'
@@ -233,6 +235,9 @@ export interface AuditMeta {
   'user.invited': { email: string };
   'user.permissions_changed': { canCreateProjects: boolean };
   'user.password_changed': { revocationEpoch: number; via: 'self' | 'server' };
+  'user.totp_enabled': Record<string, never>;
+  'user.totp_disabled': { via: 'self' | 'server' };
+  'user.totp_recovery_used': { remaining: number };
   'user.role_changed': { previous: SystemRole; current: SystemRole };
   'user.deleted': { personalProjectId: Id | null; secretsDestroyed: number };
   'project.transferred': { toUserId: Id; demotedUserIds: Id[] };
