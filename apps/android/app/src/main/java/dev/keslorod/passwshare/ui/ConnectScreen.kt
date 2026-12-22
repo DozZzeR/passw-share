@@ -51,7 +51,7 @@ import dev.keslorod.passwshare.data.parseConnectString
 @Composable
 fun ConnectScreen(model: AppViewModel) {
     val context = LocalContext.current
-    var server by remember { mutableStateOf("") }
+    var server by remember { mutableStateOf(model.addAddress) }
     var email by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var code by remember { mutableStateOf("") }
@@ -100,7 +100,8 @@ fun ConnectScreen(model: AppViewModel) {
         Modifier.fillMaxSize().safeDrawingPadding().imePadding().verticalScroll(rememberScrollState()).padding(24.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text("PasswShare", style = MaterialTheme.typography.headlineMedium)
+        Text(if (model.adding) "Add a server" else "PasswShare", style = MaterialTheme.typography.headlineMedium)
+        if (model.adding) TextButton(onClick = model::cancelAdding) { Text("Back to passwords") }
         Text(
             "On a computer where you are signed in, open “Connected clients”, press “Show QR code to connect” and scan it.",
             color = MaterialTheme.colorScheme.onSurfaceVariant,

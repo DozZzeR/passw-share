@@ -1,6 +1,12 @@
 # PasswShare for Android
 
-Stage 1: connect to your server, browse and search secrets, reveal and copy. No autofill or editing yet.
+What the browser extension does, on the phone, except autofill (and vault backup files):
+
+- several servers, switched from the title;
+- projects, “Shared with me” and categories;
+- reveal, copy, add and edit passwords (no deleting, as in the extension);
+- personal groups (**Edit groups**) and sort order. They are kept on the server, so the phone, the extension
+  and the web app show the same ones. A change made meanwhile elsewhere is not overwritten.
 
 ## Connecting
 
@@ -11,7 +17,7 @@ Stage 1: connect to your server, browse and search secrets, reveal and copy. No 
 
 ## What stays on the phone
 
-Only the session tokens, never passwords. They are encrypted with a key that the Android Keystore releases
+Only the session tokens of each server, never passwords. They are encrypted with a key that the Android Keystore releases
 after a fingerprint or screen-lock check, so a screen lock is required. The app locks after a minute in the
 background, blocks screenshots, and clears the clipboard 45 seconds after a copy (whatever is in it then).
 The session ends after 7 days without use and 90 days after sign-in. Changing the account password ends it

@@ -28,8 +28,8 @@ fun httpRequest(method: String, url: String, body: JSONObject? = null, bearer: S
             connection.useCaches = false
             connection.setRequestProperty("Accept", "application/json")
             if (bearer != null) connection.setRequestProperty("Authorization", "Bearer $bearer")
-            if (method == "POST") {
-                // Android labels a POST without a type as a form, which the API refuses (415), and it
+            if (method == "POST" || method == "PUT" || method == "PATCH") {
+                // Android labels a body without a type as a form, which the API refuses (415), and it
                 // refuses an empty JSON body too: a call with nothing to say sends an empty object.
                 val bytes = (body ?: JSONObject()).toString().toByteArray()
                 connection.setRequestProperty("Content-Type", "application/json")

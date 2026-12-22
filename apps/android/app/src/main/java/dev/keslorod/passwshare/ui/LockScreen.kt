@@ -54,13 +54,13 @@ fun LockScreen(model: AppViewModel, onUnlock: () -> Unit) {
         Icon(Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(48.dp),
             tint = MaterialTheme.colorScheme.primary)
         Text("PasswShare is locked", style = MaterialTheme.typography.titleLarge)
-        Text(model.serverUrl, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+        Text(model.profiles.joinToString("\n") { it.label }, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
         model.message?.let { Text(it, color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center) }
         Button(onClick = onUnlock, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Unlock") }
         TextButton(onClick = { confirming = true }) { Text("Disconnect this phone") }
     }
 
-    if (confirming) DisconnectDialog(onDismiss = { confirming = false }) { confirming = false; model.disconnect() }
+    if (confirming) DisconnectDialog(onDismiss = { confirming = false }) { confirming = false; model.disconnectAll() }
 }
 
 @Composable
@@ -68,7 +68,7 @@ fun DisconnectDialog(onDismiss: () -> Unit, onConfirm: () -> Unit) {
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text("Disconnect this phone?") },
-        text = { Text("The saved sign-in is removed from the phone. Your passwords stay on the server.") },
+        text = { Text("Every saved sign-in is removed from the phone. Your passwords stay on the servers.") },
         confirmButton = {
             TextButton(onClick = onConfirm) { Text("Disconnect", color = MaterialTheme.colorScheme.error) }
         },
