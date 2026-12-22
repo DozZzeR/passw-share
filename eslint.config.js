@@ -65,7 +65,7 @@ const serviceDbBoundary = {
 };
 
 export default tseslint.config(
-  { ignores: ['**/dist/**', '**/*.tsbuildinfo'] },
+  { ignores: ['**/dist/**', '**/*.tsbuildinfo', 'apps/android/**'] },
   js.configs.recommended,
   tseslint.configs.recommended,
   { languageOptions: { globals: globals.node } },

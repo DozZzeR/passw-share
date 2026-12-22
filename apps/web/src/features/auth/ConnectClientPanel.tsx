@@ -3,6 +3,7 @@ import { resolvePublicApiBaseUrl } from '../../shared/api/client';
 import { authApi } from '../../shared/api/endpoints';
 import { Button } from '../../shared/ui/Button';
 import { ErrorBanner } from '../../shared/ui/ErrorBanner';
+import { QrCode } from '../../shared/ui/QrCode';
 
 interface ActiveConnectString {
   value: string;
@@ -136,6 +137,8 @@ export function ConnectClientPanel() {
       {issued ? (
         <div role="status" className="pws-issued">
           <p>Single-use connect string (expires at {issued.expiresAt}):</p>
+          <QrCode value={issued.value} label="QR code with the connect string" />
+          <p className="pws-hint">Phone app: tap “Scan QR code”. Extension: copy the string below.</p>
           <code data-testid="connect-string">{issued.value}</code>
           <div className="pws-actions">
             <Button onClick={() => void copyText('connect', issued.value)}>
