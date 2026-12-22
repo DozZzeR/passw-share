@@ -434,6 +434,32 @@ export class VaultService {
     return canManageAgentCredentials(await this.store.read(), actorId, agentUserId);
   }
 
+  /**
+   * Stores a new password hash and advances the revocation epoch, which invalidates every session and
+   * connect code issued before. The caller verifies the old password (or is the server operator);
+   * `expectedHash` rejects the write if the password changed after that check.
+   */
+  async changePasswordHash(
+    userId: Id, passwordHash: string, options: { via: 'self' | 'server'; expectedHash?: string },
+  ): Promise<{ revocationEpoch: number }> {
+    const target = await this.getUser(userId);
+    if (!target || target.status === 'deleted') throw new DomainError('NOT_FOUND');
+    return this.store.withLocks([`email:${normalizeEmail(target.email)}`], async () => {
+      const current = await this.getUser(userId);
+      if (!current || current.status === 'deleted') throw new DomainError('NOT_FOUND');
+      if (options.expectedHash !== undefined && current.passwordHash !== options.expectedHash) {
+        throw new DomainError('VERSION_CONFLICT');
+      }
+      const revocationEpoch = (current.revocationEpoch ?? 0) + 1;
+      await this.commit({
+        users: [{ ...current, revocationEpoch }],
+        passwordChanges: [{ userId, passwordHash: required(passwordHash) }],
+        audit: [this.event(userId, 'user.password_changed', userId, { revocationEpoch, via: options.via })],
+      });
+      return { revocationEpoch };
+    });
+  }
+
   /** Admins manage users; only super admins manage admins; nobody changes their own status. */
   async setUserStatus(actorId: Id, userId: Id, status: ManagedUserStatus): Promise<User> {
     if (status !== 'active' && status !== 'disabled') throw new DomainError('INVALID_INPUT');

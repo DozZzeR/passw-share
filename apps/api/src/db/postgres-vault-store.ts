@@ -311,6 +311,10 @@ async function applyChange(client: PoolClient, change: VaultChange, audit: reado
       user.canCreateProjects === true,
     ]);
   }
+  // The only statement that may replace a stored hash.
+  for (const { userId, passwordHash } of change.passwordChanges ?? []) {
+    await client.query('UPDATE users SET password_hash = $2 WHERE id = $1', [userId, passwordHash]);
+  }
   for (const workspace of change.workspaces ?? []) {
     await client.query(`
       INSERT INTO workspaces (id, kind, name, owner_user_id)

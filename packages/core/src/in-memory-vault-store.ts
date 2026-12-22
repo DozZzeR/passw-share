@@ -143,7 +143,8 @@ export class InMemoryVaultStore implements VaultStore {
       ...state,
       // Committing a user never changes its stored password hash (snapshots may carry none).
       users: writeRecords(state.users, change.users?.map((user) => ({
-        ...user, passwordHash: state.users.get(user.id)?.passwordHash ?? user.passwordHash,
+        ...user, passwordHash: change.passwordChanges?.find((c) => c.userId === user.id)?.passwordHash
+          ?? state.users.get(user.id)?.passwordHash ?? user.passwordHash,
       }))),
       workspaces: writeRecords(state.workspaces, change.workspaces),
       projects: writeRecords(state.projects, change.projects),

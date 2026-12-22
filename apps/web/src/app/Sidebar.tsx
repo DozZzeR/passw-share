@@ -74,6 +74,7 @@ export function Sidebar({ user, route, personal, shared, onNewVault, onNavigate,
         <h2 className="pws-nav__title">Account</h2>
         <ul>
           <NavLink to={paths.clients} icon="monitor" current={route.page === 'clients'} onNavigate={onNavigate}>Connected clients</NavLink>
+          <NavLink to={paths.password} icon="lock" current={route.page === 'password'} onNavigate={onNavigate}>Change password</NavLink>
         </ul>
       </div>
       {admin ? (

@@ -47,6 +47,8 @@ export interface VaultChange {
   secret?: SecretChange;
   secrets?: readonly SecretChange[];
   grants?: readonly AccessGrant[];
+  /** New password hashes. `users` never changes a stored hash: snapshots do not carry them. */
+  passwordChanges?: readonly { userId: Id; passwordHash: string }[];
   audit: readonly AuditEvent[];
 }
 

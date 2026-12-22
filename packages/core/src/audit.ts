@@ -76,6 +76,7 @@ const schemas: {
   'agent.status_changed': { target: 'agent', fields: { status: managedStatus } },
   'agent.key_created': { target: 'agent', fields: { keyId: id, expiresAt: isoDate } },
   'agent.key_revoked': { target: 'agent_key', fields: { agentId: id } },
+  'user.password_changed': { target: 'user', fields: { revocationEpoch: epoch, via: (value) => value === 'self' || value === 'server' } },
   'auth.login': { target: 'user', fields: authMeta },
   'auth.login_failed': { target: 'user', fields: authMeta },
   'auth.logout': { target: 'user', fields: {} },
