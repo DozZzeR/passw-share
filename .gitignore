@@ -8,3 +8,5 @@ docker/.env
 docker/.env.*
 !.env.example
 !docker/.env.example
+docker/apk/*
+!docker/apk/.gitkeep

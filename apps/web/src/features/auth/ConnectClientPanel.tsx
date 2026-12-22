@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { resolvePublicApiBaseUrl } from '../../shared/api/client';
+import { downloadExists, resolvePublicApiBaseUrl } from '../../shared/api/client';
 import { authApi } from '../../shared/api/endpoints';
 import { Button } from '../../shared/ui/Button';
 import { ErrorBanner } from '../../shared/ui/ErrorBanner';
@@ -11,6 +11,8 @@ interface ActiveConnectString {
 }
 
 const EXTENSION_DOWNLOAD_PATH = '/downloads/passwshare-extension.zip';
+const APK_DOWNLOAD_PATH = '/downloads/passwshare.apk';
+const APK_TYPE = 'application/vnd.android.package-archive';
 
 function resolveExtensionStoreUrl(): string | null {
   const raw = (import.meta.env?.VITE_EXTENSION_STORE_URL as string | undefined)?.trim();
@@ -35,6 +37,18 @@ export function ConnectClientPanel() {
   const [pending, setPending] = useState(false);
   const [copiedTarget, setCopiedTarget] = useState<'url' | 'connect' | null>(null);
   const [error, setError] = useState<unknown>(null);
+
+  const [apkOffered, setApkOffered] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    void downloadExists(APK_DOWNLOAD_PATH, APK_TYPE).then((found) => {
+      if (active) setApkOffered(found);
+    });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const hideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const gen = useRef(0);
@@ -88,7 +102,7 @@ export function ConnectClientPanel() {
 
   return (
     <section aria-label="Connect client" className="pws-card pws-connect">
-      <h2>Connect Chrome extension or desktop client</h2>
+      <h2>Connect the Chrome extension or the Android app</h2>
 
       <div className="pws-stack">
         {storeUrl ? (
@@ -120,6 +134,15 @@ export function ConnectClientPanel() {
         )}
       </div>
 
+      {apkOffered ? (
+        <div className="pws-stack">
+          <p>Android app (Android 11 or newer). Open this page on the phone, or download and copy the file over:</p>
+          <a href={APK_DOWNLOAD_PATH} download="passwshare.apk" className="pws-btn pws-btn--primary">
+            Download Android app (.apk)
+          </a>
+        </div>
+      ) : null}
+
       <div className="pws-connect__row">
         <strong>Server API URL:</strong>
         <code data-testid="connect-api-url">{apiBaseUrl}</code>
@@ -130,13 +153,13 @@ export function ConnectClientPanel() {
 
       <div className="pws-actions">
         <Button variant="primary" disabled={pending} onClick={() => void generate()}>
-          {pending ? 'Generating…' : 'Generate 60s connect string'}
+          {pending ? 'Generating…' : 'Show QR code to connect (60 s)'}
         </Button>
       </div>
 
       {issued ? (
         <div role="status" className="pws-issued">
-          <p>Single-use connect string (expires at {issued.expiresAt}):</p>
+          <p>Single-use QR code and connect string (expire at {issued.expiresAt}):</p>
           <QrCode value={issued.value} label="QR code with the connect string" />
           <p className="pws-hint">Phone app: tap “Scan QR code”. Extension: copy the string below.</p>
           <code data-testid="connect-string">{issued.value}</code>

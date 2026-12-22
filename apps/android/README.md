@@ -5,7 +5,7 @@ Stage 1: connect to your server, browse and search secrets, reveal and copy. No 
 ## Connecting
 
 - **QR code:** on a computer where you are signed in, open **Connected clients**, press
-  **Generate 60s connect string** and tap **Scan QR code** on the phone.
+  **Show QR code to connect** and tap **Scan QR code** on the phone.
 - **Password:** server address (`https://…`; `/api` is added when there is no path), email, password and,
   if turned on, the two-factor code.
 
@@ -18,6 +18,19 @@ The session ends after 7 days without use and 90 days after sign-in. Changing th
 at once, which is what to do if the phone is lost.
 
 Android 11 or newer.
+
+## Publish on your server
+
+From Windows, in the repository:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File apps\android\publish.ps1
+```
+
+It builds a signed release and copies it to `docker/apk/` on the server (`-Server hetzner` is the default
+SSH host). **Connected clients** then offers the download. The first run creates the signing key in
+`~/.passwshare/release.jks` with its password in `apps/android/keystore.properties`. Back both up:
+Android only updates an installed app with a build signed by the same key.
 
 ## Build
 

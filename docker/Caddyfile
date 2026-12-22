@@ -35,6 +35,16 @@
 		}
 	}
 
+	# The Android app, if one was published into docker/apk (see apps/android/publish.ps1). Its own
+	# handler, so a missing file is a 404 and not the web app's index.html.
+	handle /downloads/passwshare.apk {
+		root * /apk
+		rewrite * /passwshare.apk
+		header Content-Type application/vnd.android.package-archive
+		header Cache-Control no-cache
+		file_server
+	}
+
 	handle {
 		encode zstd gzip
 		root * /srv

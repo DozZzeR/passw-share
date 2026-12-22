@@ -29,7 +29,7 @@ describe('Connect client panel', () => {
     const downloadLink = screen.getByRole('link', { name: 'Download Chrome extension (.zip)' });
     expect(downloadLink).toHaveAttribute('href', '/downloads/passwshare-extension.zip');
 
-    await user.click(screen.getByRole('button', { name: 'Generate 60s connect string' }));
+    await user.click(screen.getByRole('button', { name: 'Show QR code to connect (60 s)' }));
     const connectEl = await screen.findByTestId('connect-string');
     const expectedString = `passwshare://connect?api=${encodeURIComponent(expectedApi)}&code=${encodeURIComponent('connect-code-1234567890abcdef')}`;
     expect(connectEl).toHaveTextContent(expectedString);
@@ -42,5 +42,30 @@ describe('Connect client panel', () => {
       vi.advanceTimersByTime(56_000);
     });
     expect(screen.queryByTestId('connect-string')).not.toBeInTheDocument();
+  }, 15_000);
+
+  it('offers the Android app only when the server really serves an APK', async () => {
+    let published = false;
+    mockApi(sessionRoutes(regularUser));
+    const api = globalThis.fetch;
+    vi.stubGlobal('fetch', async (input: string, init?: RequestInit) => {
+      if (input !== '/downloads/passwshare.apk') return api(input, init);
+      return new Response(null, {
+        status: 200,
+        headers: { 'content-type': published ? 'application/vnd.android.package-archive' : 'text/html' },
+      });
+    });
+    const user = userEvent.setup();
+    render(<App />);
+    await waitFor(() => expect(window.location.pathname).not.toBe('/'));
+    await user.click(await waitFor(() => navLink('Connected clients')));
+    await screen.findByTestId('connect-api-url');
+    expect(screen.queryByRole('link', { name: 'Download Android app (.apk)' })).not.toBeInTheDocument();
+
+    published = true;
+    await user.click(navLink('Change password'));
+    await user.click(navLink('Connected clients'));
+    expect(await screen.findByRole('link', { name: 'Download Android app (.apk)' }))
+      .toHaveAttribute('href', '/downloads/passwshare.apk');
   }, 15_000);
 });

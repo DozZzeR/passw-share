@@ -102,7 +102,7 @@ fun ConnectScreen(model: AppViewModel) {
     ) {
         Text("PasswShare", style = MaterialTheme.typography.headlineMedium)
         Text(
-            "On a computer where you are signed in, open “Connected clients”, generate a connect string and scan its QR code.",
+            "On a computer where you are signed in, open “Connected clients”, press “Show QR code to connect” and scan it.",
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         Button(onClick = scan, enabled = !model.busy, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
