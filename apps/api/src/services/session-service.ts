@@ -35,9 +35,9 @@ export class SessionService implements SessionStore {
   constructor(private readonly config: ApiConfig, private readonly now: () => number = Date.now) {}
 
   async create(userId: Id, clientType: ClientType, expectedEpoch = 0): Promise<IssuedTokens | null> {
-    const ttl = clientType === 'extension' ? this.config.refreshTokenTtlMs : this.config.sessionTtlMs;
     const session: Session = {
-      id: newId(), userId, userRevocationEpoch: expectedEpoch, expiresAt: this.now() + ttl, issued: new Set(),
+      id: newId(), userId, userRevocationEpoch: expectedEpoch,
+      expiresAt: this.now() + this.config.sessionMaxMs, issued: new Set(),
     };
     this.#sessions.set(session.id, session);
     const tokens: IssuedTokens = { sessionId: session.id };
@@ -52,6 +52,8 @@ export class SessionService implements SessionStore {
     const session = entry && this.#sessions.get(entry.sessionId);
     if (!entry || !session || entry.kind !== kind) return null;
     if (entry.expiresAt <= this.now() || session.expiresAt <= this.now()) return null;
+    // Web sessions slide: each use restarts the idle timeout. Bearer clients slide through refresh.
+    if (kind === 'cookie') entry.expiresAt = this.now() + this.config.sessionTtlMs;
     return { sessionId: session.id, userId: session.userId, userRevocationEpoch: session.userRevocationEpoch };
   }
 

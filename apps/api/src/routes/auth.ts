@@ -26,7 +26,7 @@ export function authRoutes(app: FastifyInstance, { auth, config, totp }: Service
     const { cookieToken, accessToken, refreshToken, user } = await auth.login(body, request.ip);
     if (cookieToken) {
       void reply.header('Set-Cookie', sessionCookie(config.cookieName, cookieToken, {
-        maxAgeSeconds: Math.floor(config.sessionTtlMs / 1000), secure: config.secureCookies,
+        maxAgeSeconds: Math.floor(config.sessionMaxMs / 1000), secure: config.secureCookies,
       }));
     }
     return body.clientType === 'extension' ? { user, accessToken, refreshToken } : { user };
@@ -50,7 +50,7 @@ export function authRoutes(app: FastifyInstance, { auth, config, totp }: Service
     const { cookieToken } = await auth.changePassword(session, body);
     if (cookieToken) {
       void reply.header('Set-Cookie', sessionCookie(config.cookieName, cookieToken, {
-        maxAgeSeconds: Math.floor(config.sessionTtlMs / 1000), secure: config.secureCookies,
+        maxAgeSeconds: Math.floor(config.sessionMaxMs / 1000), secure: config.secureCookies,
       }));
     }
     return reply.status(204).send();

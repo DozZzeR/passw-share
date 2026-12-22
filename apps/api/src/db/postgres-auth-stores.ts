@@ -19,6 +19,7 @@ interface SessionAuthRow {
   session_id: string;
   user_id: string;
   user_revocation_epoch: number;
+  token_expires_at: string;
 }
 
 interface RefreshRow {
@@ -73,6 +74,8 @@ export class PostgresInviteStore implements InviteStore {
   }
 }
 
+const SLIDE_STEP_MS = 60 * 1000;
+
 /**
  * PostgreSQL session store storing only SHA-256 token digests.
  * Refresh rotation locks the token and session rows (FOR UPDATE) so concurrent refreshes
@@ -88,7 +91,6 @@ export class PostgresSessionStore implements SessionStore {
   async create(userId: Id, clientType: ClientType, expectedEpoch?: number): Promise<IssuedTokens | null> {
     const nowMs = this.now();
     const sessionId = newId();
-    const ttl = clientType === 'extension' ? this.config.refreshTokenTtlMs : this.config.sessionTtlMs;
     const client = await this.pool.connect();
     let broken = false;
     try {
@@ -106,7 +108,7 @@ export class PostgresSessionStore implements SessionStore {
       }
       await client.query(
         'INSERT INTO sessions (id, user_id, expires_at, user_revocation_epoch) VALUES ($1, $2, $3, $4)',
-        [sessionId, userId, nowMs + ttl, userRow.revocation_epoch],
+        [sessionId, userId, nowMs + this.config.sessionMaxMs, userRow.revocation_epoch],
       );
       const tokens: IssuedTokens = { sessionId };
       if (clientType === 'web') {
@@ -132,7 +134,7 @@ export class PostgresSessionStore implements SessionStore {
   async authenticate(token: string, kind: CredentialKind): Promise<SessionInfo | null> {
     const nowMs = this.now();
     const result = await this.pool.query<SessionAuthRow>(`
-      SELECT s.id AS session_id, s.user_id, s.user_revocation_epoch
+      SELECT s.id AS session_id, s.user_id, s.user_revocation_epoch, t.expires_at AS token_expires_at
       FROM session_tokens t
       JOIN sessions s ON s.id = t.session_id
       WHERE t.token_hash = $1
@@ -142,9 +144,15 @@ export class PostgresSessionStore implements SessionStore {
         AND s.expires_at > $3
     `, [hashToken(token), kind, nowMs]);
     const row = result.rows[0];
-    return row
-      ? { sessionId: row.session_id, userId: row.user_id, userRevocationEpoch: row.user_revocation_epoch }
-      : null;
+    if (!row) return null;
+    // Web sessions slide. Written at most once a minute, not on every request.
+    const slid = nowMs + this.config.sessionTtlMs;
+    if (kind === 'cookie' && slid - Number(row.token_expires_at) >= SLIDE_STEP_MS) {
+      await this.pool.query(
+        'UPDATE session_tokens SET expires_at = $2 WHERE token_hash = $1 AND expires_at < $2', [hashToken(token), slid],
+      );
+    }
+    return { sessionId: row.session_id, userId: row.user_id, userRevocationEpoch: row.user_revocation_epoch };
   }
 
   async refresh(refreshToken: string): Promise<RefreshResult | null> {
