@@ -20,6 +20,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -45,7 +46,12 @@ private const val MASK = "••••••••••"
 /** One entry. The password is fetched only when the user asks to see or copy it. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SecretSheet(model: AppViewModel, secret: Secret, onDismiss: () -> Unit) {
+fun SecretSheet(
+    model: AppViewModel,
+    secret: Secret,
+    onDismiss: () -> Unit,
+    onEdit: (Revealed) -> Unit,
+) {
     val context = LocalContext.current
     var revealed by remember(secret.id) { mutableStateOf<Revealed?>(null) }
     var shown by remember(secret.id) { mutableStateOf(false) }
@@ -75,7 +81,15 @@ fun SecretSheet(model: AppViewModel, secret: Secret, onDismiss: () -> Unit) {
                 .padding(bottom = 24.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            Text(secret.title, style = MaterialTheme.typography.titleLarge)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(secret.title, style = MaterialTheme.typography.titleLarge, modifier = Modifier.weight(1f))
+                // Editing needs what is inside, so it is read first (and the server records that).
+                TextButton(onClick = { withRevealed(onEdit) }) { Text("Edit") }
+            }
+            if (secret.knownBy.isNotEmpty()) {
+                Text("Has access: ${secret.knownBy.joinToString { it.name }}",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
             model.message?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             if (secret.username.isNotEmpty()) {
                 ValueRow("Username", secret.username) { copy(secret.username, "Username") }

@@ -23,9 +23,10 @@ object SignIn {
 
     private fun session(apiBaseUrl: String, body: String): Session {
         val json = JSONObject(body)
+        val user = json.getJSONObject("user")
         return Session(
             apiBaseUrl, json.getString("accessToken"), json.getString("refreshToken"),
-            json.getJSONObject("user").getString("email"),
+            user.getString("email"), user.optString("id"),
         )
     }
 }
@@ -37,28 +38,46 @@ private val refreshLock = Any()
 class PasswClient(private val store: SessionStore, @Volatile private var session: Session) {
     val email: String get() = session.email
 
+    fun userId(): String = session.userId.ifEmpty { JSONObject(authed("GET", "/me")).getString("id") }
+
     fun projects(): List<Project> = parseProjects(authed("GET", "/projects"))
+
+    fun categories(projectId: String): List<Category> =
+        parseCategories(authed("GET", "/projects/${checked(projectId)}/categories"))
 
     fun secrets(): List<Secret> = parseSecrets(authed("GET", "/secrets"))
 
-    fun reveal(secretId: String): Revealed {
-        require(secretId.matches(Regex("[A-Za-z0-9_-]{1,128}"))) { "unexpected secret id" }
-        return parseRevealed(authed("POST", "/secrets/$secretId/reveal"))
-    }
+    fun reveal(secretId: String): Revealed = parseRevealed(authed("POST", "/secrets/${checked(secretId)}/reveal"))
+
+    fun create(body: JSONObject): Secret = parseSecret(JSONObject(authed("POST", "/secrets", body)))
+
+    fun update(secretId: String, body: JSONObject): Secret =
+        parseSecret(JSONObject(authed("PATCH", "/secrets/${checked(secretId)}", body)))
+
+    fun layout(): Layout = parseLayout(authed("GET", "/me/personal-layout"))
+
+    /** Fails with 409 when another device saved first. */
+    fun saveLayout(layout: Layout): Layout = parseLayout(authed("PUT", "/me/personal-layout", layout.toJson()))
 
     /** Ends the session on the server; the caller removes the local copy whatever happens here. */
     fun logout() {
         authed("POST", "/auth/logout")
     }
 
-    private fun authed(method: String, path: String): String {
+    /** An id goes into the path, so it must not be able to change it. */
+    private fun checked(id: String): String {
+        require(id.matches(Regex("[A-Za-z0-9_-]{1,128}"))) { "unexpected id" }
+        return id
+    }
+
+    private fun authed(method: String, path: String, body: JSONObject? = null): String {
         val used = session
         return try {
-            httpRequest(method, used.apiBaseUrl + path, bearer = used.accessToken)
+            httpRequest(method, used.apiBaseUrl + path, body, used.accessToken)
         } catch (e: ApiException) {
             if (e.status != 401) throw e
             val fresh = refresh(used)
-            httpRequest(method, fresh.apiBaseUrl + path, bearer = fresh.accessToken)
+            httpRequest(method, fresh.apiBaseUrl + path, body, fresh.accessToken)
         }
     }
 
