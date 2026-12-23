@@ -22,6 +22,7 @@ import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Password
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
@@ -83,6 +84,7 @@ fun VaultScreen(model: AppViewModel) {
     var selected by remember(model.activeId) { mutableStateOf<String?>(null) }
     var organizing by remember(model.activeId, model.projectId) { mutableStateOf(false) }
     var removing by remember { mutableStateOf(false) }
+    var autofill by remember { mutableStateOf(false) }
 
     val known = model.projects.map { it.id }.toSet()
     val inProject = model.secrets.filter {
@@ -102,6 +104,7 @@ fun VaultScreen(model: AppViewModel) {
                     if (!model.signedOut) {
                         IconButton(onClick = model::reload) { Icon(Icons.Filled.Refresh, contentDescription = "Reload") }
                     }
+                    IconButton(onClick = { autofill = true }) { Icon(Icons.Filled.Password, contentDescription = "Autofill") }
                     IconButton(onClick = model::lock) { Icon(Icons.Filled.Lock, contentDescription = "Lock") }
                 },
             )
@@ -124,6 +127,7 @@ fun VaultScreen(model: AppViewModel) {
             return@Scaffold
         }
         Column(Modifier.fillMaxSize().padding(padding)) {
+            AutofillHint { autofill = true }
             if (model.projects.isNotEmpty()) {
                 Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Picker(
@@ -203,6 +207,7 @@ fun VaultScreen(model: AppViewModel) {
             onEdit = { details -> selected = null; model.editSecret(secret, details) },
         )
     }
+    if (autofill) AutofillSheet { autofill = false }
     if (removing) {
         AlertDialog(
             onDismissRequest = { removing = false },
@@ -404,7 +409,7 @@ private fun NameDialog(title: String, initial: String, action: String, onDismiss
 }
 
 @Composable
-private fun ErrorLine(text: String) {
+internal fun ErrorLine(text: String) {
     Text(text, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
 }
 

@@ -11,6 +11,7 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import dev.keslorod.passwshare.data.ApiException
+import dev.keslorod.passwshare.data.AppLinks
 import dev.keslorod.passwshare.data.Category
 import dev.keslorod.passwshare.data.ConnectString
 import dev.keslorod.passwshare.data.Layout
@@ -49,6 +50,7 @@ class Editor(val secret: Secret?, val before: Revealed?, val draft: SecretDraft)
 /** Holds everything that exists only while the app is unlocked; [lock] drops all of it. */
 class AppViewModel(application: Application) : AndroidViewModel(application) {
     private val vault = SessionVault(application)
+    val appLinks = AppLinks(application)
     private val folded = application.getSharedPreferences("folded", Context.MODE_PRIVATE)
     private var unlocked: SessionVault.Unlocked? = null
     private var client: PasswClient? = null
@@ -447,6 +449,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
     fun disconnectServer() {
         val current = client
         vault.remove(activeId)
+        appLinks.forget(activeId)
         profiles = vault.profiles()
         if (current != null) logoutQuietly(current)
         if (profiles.isEmpty()) forgetAll(null) else show(vault.activeId)
@@ -460,6 +463,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         adding = false
         clearData()
         vault.clear()
+        appLinks.clear()
         profiles = emptyList()
         activeId = ""
         message = reason

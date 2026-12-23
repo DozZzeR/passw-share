@@ -1,6 +1,6 @@
 # PasswShare for Android
 
-What the browser extension does, on the phone, except autofill (and vault backup files):
+What the browser extension does, on the phone, plus autofill (no vault backup files):
 
 - several servers, switched from the title;
 - projects, “Shared with me” and categories;
@@ -15,10 +15,26 @@ What the browser extension does, on the phone, except autofill (and vault backup
 - **Password:** server address (`https://…`; `/api` is added when there is no path), email, password and,
   if turned on, the two-factor code.
 
+## Autofill
+
+Turn it on with the autofill button at the top of the list. Chrome also needs **Settings → Autofill services →
+Autofill using another service**.
+
+Tap a sign-in field, pick **Fill from PasswShare**, confirm with the fingerprint and choose the entry. Only the
+chosen password is read from the server.
+
+- **In a browser** only entries whose domain is exactly the site's host are offered, as in the extension, and
+  only on `https`.
+- **In an app** you choose the entry yourself the first time. The app (with its signing certificate) is then
+  remembered for that entry on this phone.
+
+The phone does not offer to save passwords typed elsewhere.
+
 ## What stays on the phone
 
 Only the session tokens of each server, never passwords. They are encrypted with a key that the Android Keystore releases
-after a fingerprint or screen-lock check, so a screen lock is required. The app locks after a minute in the
+after a fingerprint or screen-lock check, so a screen lock is required. For autofill the phone also remembers
+which entry ids go with which app. The app locks after a minute in the
 background, blocks screenshots, and clears the clipboard 45 seconds after a copy (whatever is in it then).
 The session ends after 7 days without use and 90 days after sign-in. Changing the account password ends it
 at once, which is what to do if the phone is lost.

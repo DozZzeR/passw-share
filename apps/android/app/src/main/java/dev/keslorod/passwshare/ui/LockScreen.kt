@@ -32,7 +32,7 @@ import androidx.lifecycle.repeatOnLifecycle
 import dev.keslorod.passwshare.AppViewModel
 
 @Composable
-fun LockScreen(model: AppViewModel, onUnlock: () -> Unit) {
+fun LockScreen(model: AppViewModel, onUnlock: () -> Unit, canDisconnect: Boolean = true) {
     var confirming by remember { mutableStateOf(false) }
     val owner = LocalLifecycleOwner.current
     // Ask once when the app is in front; after a refusal the button does it.
@@ -57,7 +57,7 @@ fun LockScreen(model: AppViewModel, onUnlock: () -> Unit) {
         Text(model.profiles.joinToString("\n") { it.label }, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
         model.message?.let { Text(it, color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center) }
         Button(onClick = onUnlock, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Unlock") }
-        TextButton(onClick = { confirming = true }) { Text("Disconnect this phone") }
+        if (canDisconnect) TextButton(onClick = { confirming = true }) { Text("Disconnect this phone") }
     }
 
     if (confirming) DisconnectDialog(onDismiss = { confirming = false }) { confirming = false; model.disconnectAll() }
