@@ -2,43 +2,54 @@ package dev.keslorod.passwshare.ui
 
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.automirrored.filled.Sort
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.CreateNewFolder
+import androidx.compose.material.icons.filled.Dns
 import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.FolderOpen
+import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.Password
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Password
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SearchOff
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.ListItem
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
@@ -51,13 +62,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.keslorod.passwshare.AppViewModel
 import dev.keslorod.passwshare.SHARED
 import dev.keslorod.passwshare.data.GROUP_NAME_MAX
-import dev.keslorod.passwshare.data.Group
 import dev.keslorod.passwshare.data.Layout
 import dev.keslorod.passwshare.data.MAX_GROUPS
 import dev.keslorod.passwshare.data.SORT_AZ
@@ -67,12 +78,7 @@ import dev.keslorod.passwshare.data.Secret
 import dev.keslorod.passwshare.data.UNFILED
 import dev.keslorod.passwshare.data.addFolder
 import dev.keslorod.passwshare.data.groupEntries
-import dev.keslorod.passwshare.data.moveEntry
-import dev.keslorod.passwshare.data.moveFolder
-import dev.keslorod.passwshare.data.removeFolder
-import dev.keslorod.passwshare.data.renameFolder
 import dev.keslorod.passwshare.data.search
-import dev.keslorod.passwshare.data.stepEntry
 import java.util.UUID
 
 private val sortNames = listOf(SORT_AZ to "A–Z", SORT_ZA to "Z–A", SORT_MANUAL to "Manual")
@@ -83,31 +89,37 @@ fun VaultScreen(model: AppViewModel) {
     var query by remember(model.activeId) { mutableStateOf("") }
     var selected by remember(model.activeId) { mutableStateOf<String?>(null) }
     var organizing by remember(model.activeId, model.projectId) { mutableStateOf(false) }
+    var moving by remember(model.activeId, model.projectId) { mutableStateOf<String?>(null) }
     var removing by remember { mutableStateOf(false) }
     var autofill by remember { mutableStateOf(false) }
 
-    val known = model.projects.map { it.id }.toSet()
-    val inProject = model.secrets.filter {
-        if (model.projectId == SHARED) it.projectId !in known else it.projectId == model.projectId
-    }
+    val inProject = inProject(model, model.projectId)
     val shown = search(
         inProject.filter { model.categoryId.isEmpty() || it.categoryId == model.categoryId }, query,
     )
+    val filtering = query.isNotBlank() || model.categoryId.isNotEmpty()
     val layout = model.layout.takeIf { model.inOwnVault }
+    // Shown flat first, the list would jump into folders a moment later.
+    val awaitingGroups = model.inOwnVault && model.layout == null && model.layoutMessage == null
+    val clear = { query = ""; model.selectCategory("") }
     BackHandler(enabled = organizing) { organizing = false }
 
     Scaffold(
         topBar = {
-            TopAppBar(
-                title = { ServerSwitcher(model) { removing = true } },
-                actions = {
-                    if (!model.signedOut) {
-                        IconButton(onClick = model::reload) { Icon(Icons.Filled.Refresh, contentDescription = "Reload") }
-                    }
-                    IconButton(onClick = { autofill = true }) { Icon(Icons.Filled.Password, contentDescription = "Autofill") }
-                    IconButton(onClick = model::lock) { Icon(Icons.Filled.Lock, contentDescription = "Lock") }
-                },
-            )
+            if (organizing) {
+                TopAppBar(
+                    title = { Text("Edit groups") },
+                    actions = { TextButton(onClick = { organizing = false }) { Text("Done") } },
+                )
+            } else {
+                TopAppBar(
+                    title = { ServerSwitcher(model) { removing = true } },
+                    actions = {
+                        IconButton(onClick = model::lock) { Icon(Icons.Filled.Lock, contentDescription = "Lock") }
+                        MoreMenu(model) { autofill = true }
+                    },
+                )
+            }
         },
         floatingActionButton = {
             if (model.loaded && !organizing && model.projects.isNotEmpty()) {
@@ -121,79 +133,67 @@ fun VaultScreen(model: AppViewModel) {
         },
     ) { padding ->
         if (model.signedOut) {
-            Empty("Your session on this server has ended.", "Sign in again", Modifier.padding(padding)) {
-                model.addServer(model.profile?.apiBaseUrl.orEmpty())
-            }
+            Empty(
+                Icons.AutoMirrored.Filled.Logout, "Your session on this server has ended.",
+                Modifier.fillMaxSize().padding(padding), "Sign in again",
+            ) { model.addServer(model.profile?.apiBaseUrl.orEmpty()) }
             return@Scaffold
         }
         Column(Modifier.fillMaxSize().padding(padding)) {
-            AutofillHint { autofill = true }
-            if (model.projects.isNotEmpty()) {
-                Row(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Picker(
-                        "Project",
-                        model.projects.map { it.id to it.label } + (SHARED to "Shared with me"),
-                        model.projectId, model::selectProject, Modifier.weight(1f),
-                    )
-                    if (model.categories.isNotEmpty()) {
-                        Picker(
-                            "Category",
-                            listOf("" to "All categories") + model.categories.map { it.id to it.name },
-                            model.categoryId, model::selectCategory, Modifier.weight(1f),
+            SearchField(query, { query = it })
+            // Its place is kept, so the list does not jump when loading starts and ends.
+            Box(Modifier.fillMaxWidth().padding(top = 4.dp).height(4.dp)) {
+                if (model.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+            }
+            LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 96.dp)) {
+                item(key = "top") {
+                    Column(
+                        Modifier.padding(horizontal = Grid.edge, vertical = 4.dp),
+                        verticalArrangement = Arrangement.spacedBy(Grid.gap),
+                    ) {
+                        if (selected == null) model.message?.let { ErrorNote(it) }
+                        if (model.inOwnVault) model.layoutMessage?.let { ErrorNote(it) }
+                        if (!organizing) {
+                            AutofillHint { autofill = true }
+                            if (model.projects.isNotEmpty()) ProjectPicker(model)
+                        }
+                    }
+                }
+                if (!organizing && model.categories.isNotEmpty()) item(key = "categories") { CategoryChips(model) }
+                if (model.loaded && !awaitingGroups) {
+                    item(key = "tools") {
+                        ListTools(
+                            model, layout, if (filtering) "${shown.size} of ${inProject.size}" else passwords(shown.size),
+                            organizing,
+                        ) {
+                            model.selectCategory("")
+                            organizing = true
+                        }
+                    }
+                }
+
+                val open = { secret: Secret -> model.showMessage(null); selected = secret.id }
+                val tree = layout != null && (organizing || layout.folders.isNotEmpty())
+                when {
+                    !model.loaded -> if (!model.busy) item(key = "empty") {
+                        Empty(Icons.Filled.Refresh, "The list could not be loaded.", action = "Reload", onClick = model::reload)
+                    }
+                    awaitingGroups -> Unit
+                    shown.isEmpty() && filtering -> item(key = "empty") {
+                        Empty(
+                            Icons.Filled.SearchOff,
+                            if (query.isBlank()) "No passwords in this category." else "Nothing matches “$query”.",
+                            action = "Show all", onClick = clear,
                         )
                     }
-                }
-            }
-            OutlinedTextField(
-                query, { query = it }, singleLine = true,
-                placeholder = { Text("Search") },
-                leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-                trailingIcon = if (query.isEmpty()) null else {
-                    { IconButton(onClick = { query = "" }) { Icon(Icons.Filled.Close, contentDescription = "Clear search") } }
-                },
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-            )
-            if (layout != null) GroupTools(model, layout, organizing) { organizing = it }
-            if (model.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-            if (selected == null) model.message?.let { ErrorLine(it) }
-            if (model.inOwnVault) model.layoutMessage?.let { ErrorLine(it) }
-
-            when {
-                shown.isEmpty() && !(layout != null && (organizing || layout.folders.isNotEmpty())) -> if (!model.busy) {
-                    when {
-                        !model.loaded -> Empty("The list could not be loaded.", "Reload", onClick = model::reload)
-                        query.isNotBlank() -> Empty("Nothing matches “$query”.", "Clear search") { query = "" }
-                        else -> Empty("Nothing here yet.", "Add password", onClick = model::newSecret)
+                    tree -> tree(model, layout!!, shown, organizing, filtering, open) { moving = it.id }
+                    shown.isEmpty() -> item(key = "empty") {
+                        // Entries shared one by one are given by others, so there is nothing to add here.
+                        if (model.projectId == SHARED) Empty(Icons.Filled.Share, "Passwords others share with you appear here.")
+                        else Empty(Icons.Filled.Key, "No passwords here yet.", action = "Add password", onClick = model::newSecret)
                     }
-                }
-                else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 96.dp)) {
-                    val open = { secret: Secret -> model.showMessage(null); selected = secret.id }
-                    if (layout == null || (layout.folders.isEmpty() && !organizing)) {
-                        val flat = if (layout?.sort == SORT_ZA) shown.reversed() else shown
-                        items(flat, key = { it.id }) { SecretRow(it, onClick = { open(it) }) }
-                    } else {
-                        val groups = groupEntries(shown, layout)
-                        val filtering = query.isNotBlank() || model.categoryId.isNotEmpty()
-                        groups.forEach { group ->
-                            val visible = organizing || group.items.isNotEmpty() || (!filtering && group.id != UNFILED)
-                            if (!visible) return@forEach
-                            val expanded = organizing || filtering || group.id !in model.collapsed
-                            item(key = "group:${group.id}") {
-                                GroupHeader(model, layout, group, expanded, organizing, filtering)
-                            }
-                            if (expanded) {
-                                items(group.items, key = { it.id }) { secret ->
-                                    SecretRow(
-                                        secret,
-                                        onClick = if (organizing) null else ({ open(secret) }),
-                                        trailing = if (!organizing) null else {
-                                            { MoveMenu(model, layout, groups, group.id, secret) }
-                                        },
-                                    )
-                                }
-                            }
-                        }
-                        if (organizing) item(key = "new-group") { NewGroup(model, layout) }
+                    else -> items(if (layout?.sort == SORT_ZA) shown.reversed() else shown, key = { it.id }) {
+                        EntryRow(it, onClick = { open(it) })
                     }
                 }
             }
@@ -207,6 +207,8 @@ fun VaultScreen(model: AppViewModel) {
             onEdit = { details -> selected = null; model.editSecret(secret, details) },
         )
     }
+    val moved = shown.firstOrNull { it.id == moving }
+    if (moved != null && layout != null) MoveSheet(model, layout, groupEntries(shown, layout), moved) { moving = null }
     if (autofill) AutofillSheet { autofill = false }
     if (removing) {
         AlertDialog(
@@ -223,154 +225,172 @@ fun VaultScreen(model: AppViewModel) {
     }
 }
 
+private fun inProject(model: AppViewModel, projectId: String): List<Secret> {
+    if (projectId != SHARED) return model.secrets.filter { it.projectId == projectId }
+    val known = model.projects.map { it.id }.toSet()
+    return model.secrets.filter { it.projectId !in known }
+}
+
+/** The groups as folders with their entries hanging on a line below. */
+private fun LazyListScope.tree(
+    model: AppViewModel,
+    layout: Layout,
+    shown: List<Secret>,
+    organizing: Boolean,
+    filtering: Boolean,
+    onOpen: (Secret) -> Unit,
+    onMove: (Secret) -> Unit,
+) {
+    if (organizing) item(key = "new-group") { NewGroup(model, layout) }
+    groupEntries(shown, layout).forEach { group ->
+        // While filtering only what matched counts; Unfiled is not a folder, so it hides when empty.
+        if (group.items.isEmpty() && (filtering || (group.id == UNFILED && !organizing))) return@forEach
+        val expanded = organizing || filtering || group.id !in model.collapsed
+        item(key = "group:${group.id}") {
+            GroupHeader(model, layout, group, expanded, organizing, canFold = !organizing && !filtering)
+        }
+        if (!expanded) return@forEach
+        if (group.items.isEmpty()) item(key = "empty:${group.id}") { EmptyGroup() }
+        itemsIndexed(group.items, key = { _, it -> it.id }) { i, secret ->
+            val branch = if (i == group.items.lastIndex) Branch.Last else Branch.Middle
+            if (organizing) MovableRow(secret, branch, model.layoutReady) { onMove(secret) }
+            else EntryRow(secret, onClick = { onOpen(secret) }, branch = branch)
+        }
+    }
+}
+
+/** Title and account of the shown server; opens the list of servers. */
 @Composable
 private fun ServerSwitcher(model: AppViewModel, onRemove: () -> Unit) {
     var open by remember { mutableStateOf(false) }
-    Box {
-        TextButton(onClick = { open = true }) {
+    Row(
+        Modifier.clickable(onClickLabel = "Switch server", role = Role.DropdownList) { open = true }.padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f, fill = false)) {
             Text(
                 model.profile?.label.orEmpty(), style = MaterialTheme.typography.titleMedium,
-                maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false),
+                maxLines = 1, overflow = TextOverflow.Ellipsis,
             )
-            Icon(Icons.Filled.ArrowDropDown, contentDescription = "Switch server")
+            // The bar has a fixed height: with large text only the server fits, the account is in the list.
+            if (model.email.isNotEmpty() && LocalDensity.current.fontScale <= 1.3f) {
+                Text(
+                    model.email, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+        Icon(
+            Icons.Filled.ExpandMore, contentDescription = "Switch server", modifier = Modifier.padding(start = 4.dp),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+    if (open) {
+        Sheet("Servers", onDismiss = { open = false }) { close ->
             model.profiles.forEach { profile ->
-                DropdownMenuItem(
-                    text = { Text(profile.label) },
-                    trailingIcon = if (profile.id != model.activeId) null else {
-                        { Icon(Icons.Filled.Check, contentDescription = "Selected") }
-                    },
-                    onClick = { open = false; if (profile.id != model.activeId) model.show(profile.id) },
-                )
-            }
-            HorizontalDivider()
-            if (model.email.isNotEmpty()) DropdownMenuItem(text = { Text(model.email) }, enabled = false, onClick = {})
-            DropdownMenuItem(text = { Text("Add server") }, onClick = { open = false; model.addServer() })
-            DropdownMenuItem(text = { Text("Disconnect this server") }, onClick = { open = false; onRemove() })
-        }
-    }
-}
-
-@Composable
-private fun GroupTools(model: AppViewModel, layout: Layout, organizing: Boolean, onOrganize: (Boolean) -> Unit) {
-    var sorting by remember { mutableStateOf(false) }
-    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.SpaceBetween) {
-        Box {
-            TextButton(onClick = { sorting = true }, enabled = model.layoutReady) {
-                Text("Sort: ${sortNames.firstOrNull { it.first == layout.sort }?.second.orEmpty()}")
-            }
-            DropdownMenu(expanded = sorting, onDismissRequest = { sorting = false }) {
-                sortNames.forEach { (sort, name) ->
-                    DropdownMenuItem(
-                        text = { Text(name) },
-                        onClick = { sorting = false; model.saveLayout(layout.copy(sort = sort)) },
-                    )
+                val shown = profile.id == model.activeId
+                OptionRow(Option(profile.id, profile.label, Icons.Filled.Dns, if (shown) model.email else ""), shown) {
+                    close { if (!shown) model.show(profile.id) }
                 }
             }
-        }
-        TextButton(onClick = { onOrganize(!organizing) }) { Text(if (organizing) "Done" else "Edit groups") }
-    }
-}
-
-@Composable
-private fun GroupHeader(
-    model: AppViewModel,
-    layout: Layout,
-    group: Group,
-    expanded: Boolean,
-    organizing: Boolean,
-    filtering: Boolean,
-) {
-    var menu by remember { mutableStateOf(false) }
-    var renaming by remember { mutableStateOf(false) }
-    val at = layout.folders.indexOfFirst { it.id == group.id }
-    ListItem(
-        leadingContent = { if (group.id != UNFILED) Icon(Icons.Filled.Folder, contentDescription = null) },
-        headlineContent = {
-            Text(
-                "${group.name} · ${group.items.size}", style = MaterialTheme.typography.titleSmall,
-                color = MaterialTheme.colorScheme.primary,
-            )
-        },
-        trailingContent = {
-            if (organizing && group.id != UNFILED) {
-                Box {
-                    IconButton(onClick = { menu = true }) {
-                        Icon(Icons.Filled.MoreVert, contentDescription = "Group ${group.name} actions")
-                    }
-                    DropdownMenu(expanded = menu, onDismissRequest = { menu = false }) {
-                        DropdownMenuItem(
-                            text = { Text("Rename") }, enabled = model.layoutReady,
-                            onClick = { menu = false; renaming = true },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Move up") }, enabled = model.layoutReady && at > 0,
-                            onClick = { menu = false; model.saveLayout(layout.moveFolder(group.id, at - 1)) },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Move down") },
-                            enabled = model.layoutReady && at < layout.folders.lastIndex,
-                            onClick = { menu = false; model.saveLayout(layout.moveFolder(group.id, at + 1)) },
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Delete group", color = MaterialTheme.colorScheme.error) },
-                            enabled = model.layoutReady,
-                            onClick = { menu = false; model.saveLayout(layout.removeFolder(group.id)) },
-                        )
-                    }
-                }
-            } else if (!organizing && !filtering) {
-                Icon(
-                    if (expanded) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
-                    contentDescription = if (expanded) "Collapse" else "Expand",
-                )
-            }
-        },
-        modifier = if (organizing || filtering) Modifier else Modifier.clickable { model.toggleGroup(group.id) },
-    )
-    HorizontalDivider()
-    if (renaming) {
-        NameDialog("Rename group", group.name, "Rename", onDismiss = { renaming = false }) { name ->
-            renaming = false
-            model.saveLayout(layout.renameFolder(group.id, name))
+            HorizontalDivider(Modifier.padding(vertical = 8.dp))
+            ActionRow("Add server", Icons.Filled.Add) { close { model.addServer() } }
+            ActionRow("Disconnect ${model.profile?.label}", Icons.AutoMirrored.Filled.Logout, danger = true) { close(onRemove) }
         }
     }
 }
 
 @Composable
-private fun SecretRow(secret: Secret, onClick: (() -> Unit)?, trailing: (@Composable () -> Unit)? = null) {
-    val details = listOf(secret.username, secret.domain).filter { it.isNotEmpty() }.joinToString(" · ")
-    ListItem(
-        headlineContent = { Text(secret.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-        supportingContent = if (details.isEmpty()) null else {
-            { Text(details, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-        },
-        trailingContent = trailing,
-        modifier = if (onClick == null) Modifier else Modifier.clickable(onClick = onClick),
-    )
-    HorizontalDivider()
-}
-
-@Composable
-private fun MoveMenu(model: AppViewModel, layout: Layout, groups: List<Group>, groupId: String, secret: Secret) {
+private fun MoreMenu(model: AppViewModel, onAutofill: () -> Unit) {
     var open by remember { mutableStateOf(false) }
-    val up = layout.stepEntry(groups, secret.id, -1)
-    val down = layout.stepEntry(groups, secret.id, 1)
     Box {
-        TextButton(onClick = { open = true }, enabled = model.layoutReady) { Text("Move") }
-        DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-            DropdownMenuItem(text = { Text("Up") }, enabled = up != null, onClick = { open = false; up?.let(model::saveLayout) })
-            DropdownMenuItem(text = { Text("Down") }, enabled = down != null, onClick = { open = false; down?.let(model::saveLayout) })
-            HorizontalDivider()
-            (layout.folders.map { it.id to it.name } + (UNFILED to "Unfiled"))
-                .filter { it.first != groupId }
-                .forEach { (id, name) ->
-                    DropdownMenuItem(
-                        text = { Text("To $name") },
-                        onClick = { open = false; model.saveLayout(layout.moveEntry(secret.id, id)) },
-                    )
+        IconButton(onClick = { open = true }) { Icon(Icons.Filled.MoreVert, contentDescription = "More") }
+        Menu(expanded = open, onDismiss = { open = false }) {
+            DropdownMenuItem(
+                text = { Text("Reload") }, enabled = !model.signedOut,
+                leadingIcon = { Icon(Icons.Filled.Refresh, contentDescription = null) },
+                onClick = { open = false; model.reload() },
+            )
+            DropdownMenuItem(
+                text = { Text("Autofill") },
+                leadingIcon = { Icon(Icons.Filled.Password, contentDescription = null) },
+                onClick = { open = false; onAutofill() },
+            )
+        }
+    }
+}
+
+@Composable
+private fun ProjectPicker(model: AppViewModel) {
+    val options = model.projects.map {
+        Option(
+            it.id, it.label, if (it.isPersonal) Icons.Filled.Person else Icons.Filled.Groups,
+            "${passwords(inProject(model, it.id).size)} · ${it.summary}",
+        )
+    } + Option(SHARED, "Shared with me", Icons.Filled.Share, "${passwords(inProject(model, SHARED).size)} · Given to you one by one.")
+    Picker("Project", options, model.projectId, model::selectProject)
+}
+
+@Composable
+private fun CategoryChips(model: AppViewModel) {
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = Grid.edge),
+        horizontalArrangement = Arrangement.spacedBy(Grid.gap),
+    ) {
+        (listOf("" to "All") + model.categories.map { it.id to it.name }).forEach { (id, name) ->
+            val chosen = id == model.categoryId
+            FilterChip(
+                selected = chosen,
+                // Tapping the chosen category again shows everything.
+                onClick = { model.selectCategory(if (chosen) "" else id) },
+                label = { Text(name) },
+                leadingIcon = if (!chosen) null else {
+                    { Icon(Icons.Filled.Check, contentDescription = null) }
+                },
+            )
+        }
+    }
+}
+
+/** How much is shown, and in one's own vault its order and the way to the groups. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ListTools(model: AppViewModel, layout: Layout?, count: String, organizing: Boolean, onOrganize: () -> Unit) {
+    var sorting by remember { mutableStateOf(false) }
+    FlowRow(
+        Modifier.fillMaxWidth().padding(horizontal = Grid.edge, vertical = 4.dp).heightIn(min = Grid.touch),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        itemVerticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(count, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (layout == null) return@FlowRow
+        Row(horizontalArrangement = Arrangement.spacedBy(Grid.gap)) {
+            Box {
+                AssistChip(
+                    onClick = { sorting = true }, enabled = model.layoutReady,
+                    label = { Text(sortNames.firstOrNull { it.first == layout.sort }?.second.orEmpty()) },
+                    leadingIcon = { Icon(Icons.AutoMirrored.Filled.Sort, contentDescription = "Sort") },
+                    trailingIcon = { Icon(Icons.Filled.ArrowDropDown, contentDescription = null) },
+                )
+                Menu(expanded = sorting, onDismiss = { sorting = false }) {
+                    sortNames.forEach { (sort, name) ->
+                        DropdownMenuItem(
+                            text = { Text(name) },
+                            trailingIcon = if (sort != layout.sort) null else {
+                                { Icon(Icons.Filled.Check, contentDescription = "Selected") }
+                            },
+                            onClick = { sorting = false; model.saveLayout(layout.copy(sort = sort)) },
+                        )
+                    }
                 }
+            }
+            if (!organizing) {
+                AssistChip(
+                    onClick = onOrganize,
+                    label = { Text("Edit groups") },
+                    leadingIcon = { Icon(Icons.Filled.FolderOpen, contentDescription = null) },
+                )
+            }
         }
     }
 }
@@ -378,14 +398,10 @@ private fun MoveMenu(model: AppViewModel, layout: Layout, groups: List<Group>, g
 @Composable
 private fun NewGroup(model: AppViewModel, layout: Layout) {
     var naming by remember { mutableStateOf(false) }
-    OutlinedButton(
-        onClick = { naming = true },
-        enabled = model.layoutReady && layout.folders.size < MAX_GROUPS,
-        modifier = Modifier.fillMaxWidth().padding(16.dp).heightIn(min = 48.dp),
-    ) {
-        Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.padding(end = 8.dp))
-        Text("New group")
-    }
+    SecondButton(
+        "New group", { naming = true }, Modifier.padding(horizontal = Grid.edge, vertical = 4.dp),
+        enabled = model.layoutReady && layout.folders.size < MAX_GROUPS, icon = Icons.Filled.CreateNewFolder,
+    )
     if (naming) {
         NameDialog("New group", "", "Add", onDismiss = { naming = false }) { name ->
             naming = false
@@ -395,7 +411,7 @@ private fun NewGroup(model: AppViewModel, layout: Layout) {
 }
 
 @Composable
-private fun NameDialog(title: String, initial: String, action: String, onDismiss: () -> Unit, onDone: (String) -> Unit) {
+internal fun NameDialog(title: String, initial: String, action: String, onDismiss: () -> Unit, onDone: (String) -> Unit) {
     var name by remember { mutableStateOf(initial) }
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -406,21 +422,4 @@ private fun NameDialog(title: String, initial: String, action: String, onDismiss
         confirmButton = { TextButton(onClick = { onDone(name) }, enabled = name.isNotBlank()) { Text(action) } },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
     )
-}
-
-@Composable
-internal fun ErrorLine(text: String) {
-    Text(text, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
-}
-
-@Composable
-private fun Empty(text: String, action: String, modifier: Modifier = Modifier, onClick: () -> Unit) {
-    Column(
-        modifier.fillMaxSize().padding(24.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Text(text, textAlign = TextAlign.Center)
-        Button(onClick = onClick) { Text(action) }
-    }
 }

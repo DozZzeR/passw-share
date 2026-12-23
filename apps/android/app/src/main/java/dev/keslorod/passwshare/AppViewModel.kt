@@ -303,7 +303,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 layoutReady = true
                 layoutMessage = note
             } catch (e: Exception) {
-                if (client === current) layoutMessage = "Folders could not be loaded."
+                if (client === current) layoutMessage = "Groups could not be loaded."
             }
         }
     }
@@ -331,7 +331,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 loadLayout(
                     if ((e as? ApiException)?.status == 409) {
-                        "Folders changed on another device. Check them and try again."
+                        "Groups changed on another device. Check them and try again."
                     } else {
                         describe(e)
                     },

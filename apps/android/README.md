@@ -17,7 +17,7 @@ What the browser extension does, on the phone, plus autofill (no vault backup fi
 
 ## Autofill
 
-Turn it on with the autofill button at the top of the list. Chrome also needs **Settings → Autofill services →
+Turn it on in the menu at the top of the list (⋮ → **Autofill**). Chrome also needs **Settings → Autofill services →
 Autofill using another service**.
 
 Tap a sign-in field, pick **Fill from PasswShare**, confirm with the fingerprint and choose the entry. Only the

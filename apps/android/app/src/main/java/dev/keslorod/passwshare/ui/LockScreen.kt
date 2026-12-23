@@ -1,17 +1,17 @@
 package dev.keslorod.passwshare.ui
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -47,16 +47,23 @@ fun LockScreen(model: AppViewModel, onUnlock: () -> Unit, canDisconnect: Boolean
     }
 
     Column(
-        Modifier.fillMaxSize().safeDrawingPadding().padding(24.dp),
+        Modifier.fillMaxSize().safeDrawingPadding().padding(horizontal = Grid.edge, vertical = 24.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Icon(Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(48.dp),
-            tint = MaterialTheme.colorScheme.primary)
+        Box(
+            Modifier.size(72.dp).background(MaterialTheme.colorScheme.primaryContainer, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(32.dp),
+                tint = MaterialTheme.colorScheme.onPrimaryContainer,
+            )
+        }
         Text("PasswShare is locked", style = MaterialTheme.typography.titleLarge)
         Text(model.profiles.joinToString("\n") { it.label }, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
-        model.message?.let { Text(it, color = MaterialTheme.colorScheme.error, textAlign = TextAlign.Center) }
-        Button(onClick = onUnlock, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) { Text("Unlock") }
+        model.message?.let { ErrorNote(it) }
+        MainButton("Unlock", onUnlock)
         if (canDisconnect) TextButton(onClick = { confirming = true }) { Text("Disconnect this phone") }
     }
 

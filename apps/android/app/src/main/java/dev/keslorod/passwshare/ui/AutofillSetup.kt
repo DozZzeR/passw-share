@@ -6,18 +6,17 @@ import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
 import android.view.autofill.AutofillManager
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.Button
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Password
 import androidx.compose.material3.Card
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -57,15 +56,23 @@ fun AutofillHint(onSetUp: () -> Unit) {
     val prefs = remember { context.getSharedPreferences("hints", Context.MODE_PRIVATE) }
     var dismissed by remember { mutableStateOf(prefs.getBoolean("autofill", false)) }
     if (dismissed || autofillEnabled() || manager(context)?.isAutofillSupported != true) return
-    Card(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-        Column(Modifier.padding(start = 16.dp, top = 12.dp, end = 8.dp)) {
+    Card(
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(
+            Modifier.padding(start = 12.dp, top = 12.dp, end = 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(Grid.iconGap), verticalAlignment = Alignment.CenterVertically,
+        ) {
+            SymbolIcon(Icons.Filled.Password)
             Text("Fill passwords in browsers and apps", style = MaterialTheme.typography.titleSmall)
-            Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth()) {
-                TextButton(onClick = { prefs.edit().putBoolean("autofill", true).apply(); dismissed = true }) {
-                    Text("Not now")
-                }
-                TextButton(onClick = onSetUp) { Text("Set up") }
+        }
+        Row(horizontalArrangement = Arrangement.End, modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp)) {
+            TextButton(onClick = { prefs.edit().putBoolean("autofill", true).apply(); dismissed = true }) {
+                Text("Not now")
             }
+            TextButton(onClick = onSetUp) { Text("Set up") }
         }
     }
 }
@@ -79,35 +86,30 @@ private fun Context.tryStart(intent: Intent): Boolean = try {
     false
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AutofillSheet(onDismiss: () -> Unit) {
     val context = LocalContext.current
     val enabled = autofillEnabled()
     var failed by remember { mutableStateOf<String?>(null) }
-    ModalBottomSheet(onDismissRequest = onDismiss) {
-        Column(
-            Modifier.padding(start = 24.dp, end = 24.dp, bottom = 32.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-            horizontalAlignment = Alignment.Start,
-        ) {
-            Text("Autofill", style = MaterialTheme.typography.titleLarge)
+    Sheet("Autofill", onDismiss) {
+        Column(Modifier.padding(horizontal = Grid.edge), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(
                 if (enabled) "PasswShare is the autofill service of this phone."
                 else "Android asks you to choose PasswShare as the autofill service.",
             )
             if (!enabled) {
-                Button(
+                MainButton(
+                    "Turn on",
                     onClick = {
                         val request = Intent(Settings.ACTION_REQUEST_SET_AUTOFILL_SERVICE)
                             .setData(Uri.parse("package:${context.packageName}"))
                         if (!context.tryStart(request)) failed = "Open Settings and search for “Autofill service”."
                     },
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                ) { Text("Turn on") }
+                )
             }
             Text("Chrome also needs this: Settings → Autofill services → Autofill using another service.")
-            OutlinedButton(
+            SecondButton(
+                "Open Chrome settings",
                 onClick = {
                     val chrome = Intent(Intent.ACTION_APPLICATION_PREFERENCES)
                         .addCategory(Intent.CATEGORY_DEFAULT)
@@ -116,9 +118,8 @@ fun AutofillSheet(onDismiss: () -> Unit) {
                         .setPackage("com.android.chrome")
                     if (!context.tryStart(chrome)) failed = "Open Chrome and go to its Settings."
                 },
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-            ) { Text("Open Chrome settings") }
-            failed?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            )
+            failed?.let { ErrorNote(it) }
         }
     }
 }

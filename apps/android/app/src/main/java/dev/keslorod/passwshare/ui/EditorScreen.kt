@@ -16,10 +16,10 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Visibility
-import androidx.compose.material.icons.filled.VisibilityOff
+import androidx.compose.material.icons.filled.Groups
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -40,8 +40,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import dev.keslorod.passwshare.AppViewModel
 import dev.keslorod.passwshare.Editor
@@ -49,6 +47,10 @@ import dev.keslorod.passwshare.data.Secret
 import dev.keslorod.passwshare.data.SecretDraft
 import dev.keslorod.passwshare.data.isValidSecretUrl
 import dev.keslorod.passwshare.data.loginDomain
+
+@Composable
+private fun InfoNote(text: String) =
+    Note(text, Icons.Filled.Info, MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer)
 
 /** Add a new entry or change an existing one. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -61,7 +63,6 @@ fun EditorScreen(
     onSaved: (Secret, SecretDraft) -> Unit = { _, _ -> },
 ) {
     var draft by remember(editor) { mutableStateOf(editor.draft) }
-    var visible by remember(editor) { mutableStateOf(false) }
     var revokeChoice by remember(editor) { mutableStateOf<Boolean?>(null) }
     var discarding by remember(editor) { mutableStateOf(false) }
 
@@ -84,10 +85,8 @@ fun EditorScreen(
             )
         },
         bottomBar = {
-            Column(Modifier.navigationBarsPadding().imePadding().padding(16.dp)) {
-                model.message?.let {
-                    Text(it, color = MaterialTheme.colorScheme.error, modifier = Modifier.padding(bottom = 8.dp))
-                }
+            Column(Modifier.navigationBarsPadding().imePadding().padding(horizontal = Grid.edge, vertical = 8.dp)) {
+                model.message?.let { ErrorNote(it, Modifier.padding(bottom = 8.dp)) }
                 if (model.saving) LinearProgressIndicator(Modifier.fillMaxWidth().padding(bottom = 8.dp))
                 if (!ready) {
                     Text(
@@ -96,26 +95,29 @@ fun EditorScreen(
                         modifier = Modifier.padding(bottom = 8.dp),
                     )
                 }
-                Button(
-                    onClick = { model.save(draft, revoke) { onSaved(it, draft) } },
+                MainButton(
+                    "Save", onClick = { model.save(draft, revoke) { onSaved(it, draft) } },
                     enabled = ready && !model.saving && !model.stale,
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                ) { Text("Save") }
+                )
             }
         },
     ) { padding ->
         Column(
-            Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
+            Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState())
+                .padding(horizontal = Grid.edge),
+            verticalArrangement = Arrangement.spacedBy(Grid.gap),
         ) {
-            note?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+            note?.let { InfoNote(it) }
             if (editor.secret == null) {
                 Picker(
-                    "Project", model.projects.map { it.id to it.label }, draft.projectId,
-                    { draft = draft.copy(projectId = it) },
+                    "Project",
+                    model.projects.map {
+                        Option(it.id, it.label, if (it.isPersonal) Icons.Filled.Person else Icons.Filled.Groups, it.summary)
+                    },
+                    draft.projectId, { draft = draft.copy(projectId = it) },
                 )
                 if (model.projects.any { it.id == draft.projectId && !it.isPersonal }) {
-                    Text("Shared project: its members will see this.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    InfoNote("Shared project: its members will see this.")
                 }
             }
             OutlinedTextField(
@@ -127,30 +129,16 @@ fun EditorScreen(
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email, autoCorrectEnabled = false),
                 modifier = Modifier.fillMaxWidth(),
             )
-            OutlinedTextField(
-                draft.password, { draft = draft.copy(password = it) }, label = { Text("Password") }, singleLine = true,
-                visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
-                trailingIcon = {
-                    IconButton(onClick = { visible = !visible }) {
-                        Icon(
-                            if (visible) Icons.Filled.VisibilityOff else Icons.Filled.Visibility,
-                            contentDescription = if (visible) "Hide password" else "Show password",
-                        )
-                    }
-                },
-                modifier = Modifier.fillMaxWidth(),
-            )
+            PasswordField(draft.password) { draft = draft.copy(password = it) }
             if (knownBy.isNotEmpty()) {
                 Row(
-                    Modifier.fillMaxWidth().toggleable(revoke, role = Role.Checkbox) { revokeChoice = it },
+                    Modifier.fillMaxWidth().heightIn(min = Grid.touch).toggleable(revoke, role = Role.Checkbox) { revokeChoice = it },
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Checkbox(revoke, onCheckedChange = null, modifier = Modifier.padding(end = 12.dp))
                     Text("Revoke access (${knownBy.size}: ${knownBy.joinToString { it.name }})")
                 }
-                if (!revoke) Text("They will still be able to read the new password.",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (!revoke) InfoNote("They will still be able to read the new password.")
             }
             OutlinedTextField(
                 draft.url, { draft = draft.copy(url = it) }, label = { Text("Login page (optional)") }, singleLine = true,

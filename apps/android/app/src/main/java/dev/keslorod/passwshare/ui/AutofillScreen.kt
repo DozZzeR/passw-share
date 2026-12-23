@@ -1,9 +1,9 @@
 package dev.keslorod.passwshare.ui
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -15,19 +15,21 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Android
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.Button
+import androidx.compose.material.icons.filled.Dns
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.SearchOff
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.ListItem
-import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -39,8 +41,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import dev.keslorod.passwshare.AppViewModel
 import dev.keslorod.passwshare.Screen
@@ -115,16 +115,8 @@ private fun siteAddress(host: String): String =
     if (host == "localhost" || host == "127.0.0.1") "http://$host" else "https://$host"
 
 @Composable
-private fun Notice(text: String, onClose: () -> Unit) {
-    Column(
-        Modifier.fillMaxSize().safeDrawingPadding().padding(24.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp, Alignment.CenterVertically),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Text(text, textAlign = TextAlign.Center)
-        Button(onClick = onClose) { Text("Close") }
-    }
-}
+private fun Notice(text: String, onClose: () -> Unit) =
+    Empty(Icons.Filled.Dns, text, Modifier.fillMaxSize().safeDrawingPadding(), "Close", onClose)
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -162,48 +154,43 @@ private fun Chooser(
         bottomBar = {
             if (model.loaded && !model.signedOut && !choosingExisting) {
                 Column(
-                    Modifier.navigationBarsPadding().imePadding().padding(horizontal = 16.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    Modifier.navigationBarsPadding().imePadding().padding(horizontal = Grid.edge, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(Grid.gap),
                 ) {
-                    if (target is FillTarget.Web) {
-                        OutlinedButton(
-                            onClick = { onChoosingExisting(true) },
-                            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
-                        ) { Text("Use an existing password") }
-                    }
-                    Button(onClick = onNew, modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-                        Text("New password")
-                    }
+                    if (target is FillTarget.Web) SecondButton("Use an existing password", { onChoosingExisting(true) })
+                    MainButton("New password", onNew, icon = Icons.Filled.Add)
                 }
             }
         },
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
-            Text(
-                when (target) {
-                    is FillTarget.Web -> target.host
+            Row(
+                Modifier.fillMaxWidth().heightIn(min = 56.dp).padding(horizontal = Grid.edge, vertical = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(Grid.iconGap), verticalAlignment = Alignment.CenterVertically,
+            ) {
+                SymbolIcon(if (target is FillTarget.Web) Icons.Filled.Language else Icons.Filled.Android)
+                Column {
+                    Text(if (target is FillTarget.Web) target.host else appName, style = MaterialTheme.typography.titleMedium)
                     // The package name shows which app really asks, whatever it calls itself.
-                    is FillTarget.App -> "$appName\n${target.packageName}"
-                },
-                style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.padding(horizontal = 16.dp),
-            )
+                    if (target is FillTarget.App) {
+                        Text(
+                            target.packageName, style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
             if (model.profiles.size > 1) {
                 Picker(
-                    "Server", model.profiles.map { it.id to it.label }, model.activeId, model::show,
-                    Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+                    "Server", model.profiles.map { Option(it.id, it.label, Icons.Filled.Dns) }, model.activeId, model::show,
+                    Modifier.padding(horizontal = Grid.edge, vertical = 4.dp),
                 )
             }
             if (target is FillTarget.App || choosingExisting) {
-                OutlinedTextField(
-                    query, { query = it }, singleLine = true,
-                    label = { Text("Search") },
-                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-                    modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
-                )
+                SearchField(query, { query = it }, Modifier.padding(vertical = 4.dp))
             }
             if (model.busy) LinearProgressIndicator(Modifier.fillMaxWidth())
-            model.message?.let { ErrorLine(it) }
+            model.message?.let { ErrorNote(it, Modifier.padding(horizontal = Grid.edge, vertical = 4.dp)) }
 
             val (used, others) = when {
                 choosingExisting -> emptyList<Secret>() to search(model.secrets, query)
@@ -211,16 +198,17 @@ private fun Chooser(
                 else -> search(model.secrets, query).partition { it.id in linked }
             }
             when {
-                model.signedOut -> Hint("Your session on this server has ended. Open PasswShare and sign in again.")
-                model.busy && !model.loaded -> Unit
-                !model.loaded -> Button(onClick = model::reload, modifier = Modifier.padding(16.dp)) { Text("Reload") }
-                used.isEmpty() && others.isEmpty() -> Hint(
-                    if (target is FillTarget.Web && !choosingExisting) {
-                        "No password for this site yet."
-                    } else {
-                        "Nothing found."
-                    },
+                model.signedOut -> Empty(
+                    Icons.AutoMirrored.Filled.Logout,
+                    "Your session on this server has ended. Open PasswShare and sign in again.",
                 )
+                model.busy && !model.loaded -> Unit
+                !model.loaded -> Empty(
+                    Icons.Filled.Refresh, "The list could not be loaded.", action = "Reload", onClick = model::reload,
+                )
+                used.isEmpty() && others.isEmpty() ->
+                    if (target is FillTarget.Web && !choosingExisting) Empty(Icons.Filled.Key, "No password for this site yet.")
+                    else Empty(Icons.Filled.SearchOff, "Nothing found.")
                 else -> LazyColumn(Modifier.fillMaxSize()) {
                     if (target is FillTarget.App && used.isNotEmpty()) item { Section("Used with this app") }
                     items(used, key = { it.id }) { Entry(it, { onChoose(it) }, { onEdit(it) }) }
@@ -236,28 +224,24 @@ private fun Chooser(
 }
 
 @Composable
-private fun Hint(text: String) {
-    Text(text, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(16.dp))
-}
-
-@Composable
 private fun Section(text: String) {
     Text(
-        text, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+        text, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = Grid.edge, vertical = 8.dp),
     )
 }
 
 @Composable
-private fun Entry(secret: Secret, onClick: () -> Unit, onEdit: (() -> Unit)? = null) {
-    val second = listOf(secret.username, secret.domain).filter { it.isNotEmpty() }.joinToString(" · ")
-    ListItem(
-        headlineContent = { Text(secret.title) },
-        supportingContent = if (second.isEmpty()) null else ({ Text(second) }),
-        trailingContent = onEdit?.let {
-            { IconButton(onClick = it) { Icon(Icons.Filled.Edit, contentDescription = "Edit ${secret.title}") } }
-        },
-        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-        modifier = Modifier.clickable(onClick = onClick),
-    )
-}
+private fun Entry(secret: Secret, onClick: () -> Unit, onEdit: (() -> Unit)? = null) = EntryRow(
+    secret, onClick,
+    trailing = onEdit?.let {
+        {
+            IconButton(onClick = it) {
+                Icon(
+                    Icons.Filled.Edit, contentDescription = "Edit ${secret.title}",
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    },
+)
