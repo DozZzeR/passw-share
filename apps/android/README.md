@@ -28,6 +28,10 @@ chosen password is read from the server.
 - **In an app** you choose the entry yourself the first time. The app (with its signing certificate) is then
   remembered for that entry on this phone.
 
+From the same screen you can add an entry (**New password**, with the site's address already in it) or change
+one (the pencil). For a site with no entry, **Use an existing password** opens a chosen entry with this address
+filled in; saving it moves the entry to this site. After saving, the fields are filled.
+
 The phone does not offer to save passwords typed elsewhere.
 
 ## What stays on the phone
