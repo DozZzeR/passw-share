@@ -361,19 +361,20 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun newSecret() {
+    fun newSecret(title: String = "", url: String = "") {
         val own = projects.firstOrNull { it.isPersonal }?.id.orEmpty()
         val target = if (projects.any { it.id == projectId }) projectId else own
         message = null
         stale = false
-        editor = Editor(null, null, SecretDraft(target))
+        editor = Editor(null, null, SecretDraft(target, title = title, url = url))
     }
 
-    fun editSecret(secret: Secret, before: Revealed) {
+    /** [address] replaces the saved login page in the form; nothing changes until it is saved. */
+    fun editSecret(secret: Secret, before: Revealed, address: String? = null) {
         message = null
         stale = false
         // Older entries may have a domain but no address: offer it, so saving keeps the domain.
-        val url = before.url.ifEmpty { if (secret.domain.isEmpty()) "" else "https://${secret.domain}" }
+        val url = address ?: before.url.ifEmpty { if (secret.domain.isEmpty()) "" else "https://${secret.domain}" }
         editor = Editor(
             secret, before,
             SecretDraft(secret.projectId, secret.title, secret.username, before.password, url, before.notes),
@@ -386,7 +387,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
         message = null
     }
 
-    fun save(draft: SecretDraft, revokeShares: Boolean) {
+    fun save(draft: SecretDraft, revokeShares: Boolean, onSaved: (Secret) -> Unit = {}) {
         val current = client ?: return
         val open = editor ?: return
         if (saving) return
@@ -403,6 +404,7 @@ class AppViewModel(application: Application) : AndroidViewModel(application) {
                 secrets = secrets.filter { it.id != saved.id } + saved
                 if (projectId != SHARED && saved.projectId != projectId) selectProject(saved.projectId)
                 closeEditor()
+                onSaved(saved)
                 // The answer to a write may leave out who it is shared with; read the list again.
                 reload()
             } catch (e: Exception) {

@@ -45,13 +45,21 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
 import dev.keslorod.passwshare.AppViewModel
 import dev.keslorod.passwshare.Editor
+import dev.keslorod.passwshare.data.Secret
+import dev.keslorod.passwshare.data.SecretDraft
 import dev.keslorod.passwshare.data.isValidSecretUrl
 import dev.keslorod.passwshare.data.loginDomain
 
 /** Add a new entry or change an existing one. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun EditorScreen(model: AppViewModel, editor: Editor) {
+fun EditorScreen(
+    model: AppViewModel,
+    editor: Editor,
+    /** Something to know before saving. */
+    note: String? = null,
+    onSaved: (Secret, SecretDraft) -> Unit = { _, _ -> },
+) {
     var draft by remember(editor) { mutableStateOf(editor.draft) }
     var visible by remember(editor) { mutableStateOf(false) }
     var revokeChoice by remember(editor) { mutableStateOf<Boolean?>(null) }
@@ -89,7 +97,7 @@ fun EditorScreen(model: AppViewModel, editor: Editor) {
                     )
                 }
                 Button(
-                    onClick = { model.save(draft, revoke) },
+                    onClick = { model.save(draft, revoke) { onSaved(it, draft) } },
                     enabled = ready && !model.saving && !model.stale,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                 ) { Text("Save") }
@@ -100,6 +108,7 @@ fun EditorScreen(model: AppViewModel, editor: Editor) {
             Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
+            note?.let { Text(it, color = MaterialTheme.colorScheme.onSurfaceVariant) }
             if (editor.secret == null) {
                 Picker(
                     "Project", model.projects.map { it.id to it.label }, draft.projectId,
