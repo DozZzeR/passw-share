@@ -2,10 +2,15 @@
 
 ## 1. Deployment (Production HTTPS)
 
-1. Copy `docker/.env.example` to `docker/.env` (never commit `docker/.env`, `chmod 600 docker/.env`).
-2. Generate strong secrets (`openssl rand -hex 32`) for `POSTGRES_PASSWORD` (hex avoids URI-reserved characters) and `KEK_V1`.
-   Set `API_DB_PASSWORD` to a separate value from `openssl rand -hex 32`. This is also required when upgrading an existing volume. Run the normal Compose deployment below with the existing owner credentials. Its one-shot `migrate` service applies pending migrations and grants table-specific access to `passwshare_runtime` before the API starts. Keep the owner credentials for backups and the migration job. The runtime API and DEK rewrap CLI use the restricted role. Run future schema changes through the migration service.
-3. Set `PASSWSHARE_SITE_ADDRESS=vault.yourdomain.com`, `ALLOWED_ORIGINS=https://vault.yourdomain.com`, `SECURE_COOKIES=true`.
+1. Create `docker/.env` with fresh secrets (run on the server, from the repository root):
+   ```bash
+   sh docker/init-env.sh vault.yourdomain.com
+   ```
+   It copies `docker/.env.example`, sets `chmod 600`, and fills `POSTGRES_PASSWORD`, `API_DB_PASSWORD` and `KEK_V1` with `openssl rand -hex 32` values (hex avoids URI-reserved characters). It never replaces a value that is already set, so running it again is safe. With the domain it also sets `PASSWSHARE_SITE_ADDRESS` and `ALLOWED_ORIGINS`. Never commit `docker/.env`.
+
+   To fill the file by hand instead: copy `docker/.env.example` to `docker/.env` and put a separate `openssl rand -hex 32` value into each of the three keys.
+2. **Back up `KEK_V1` right away**, offline and apart from the database backups (a password manager or a printed sheet in a safe). The script prints the new key once. Every secret is encrypted with this key: if it is lost, the database cannot be decrypted by anyone, and if it leaks together with a dump, the dump can be read. `API_DB_PASSWORD` is also required when upgrading an existing volume. Run the normal Compose deployment below with the existing owner credentials. Its one-shot `migrate` service applies pending migrations and grants table-specific access to `passwshare_runtime` before the API starts. Keep the owner credentials for backups and the migration job. The runtime API and DEK rewrap CLI use the restricted role. Run future schema changes through the migration service.
+3. Check `PASSWSHARE_SITE_ADDRESS=vault.yourdomain.com`, `ALLOWED_ORIGINS=https://vault.yourdomain.com`, `SECURE_COOKIES=true` (the script sets the first two when given the domain).
 4. For the first boot on an empty database, set a unique `BOOTSTRAP_ADMIN_EMAIL`, `BOOTSTRAP_ADMIN_NAME`, and a unique 12+ character `BOOTSTRAP_ADMIN_PASSWORD` in `docker/.env`.
 5. Start the stack:
    ```bash
@@ -21,7 +26,7 @@ When another proxy on the host already owns ports 80/443, add `-f docker/docker-
 ```bash
 docker compose -f docker/docker-compose.yml -f docker/docker-compose.local.yml --env-file docker/.env up -d --build
 ```
-Open `http://localhost:8080`.
+Open `http://localhost:8080` (or `http://127.0.0.1:8080`; both are allowed origins). If you open the server under any other address, add it to `ALLOWED_ORIGINS`: otherwise sign-in works but every change (connect code, saving, sign-out) answers "You do not have permission to do this." and the API logs `csrf: request origin is not in ALLOWED_ORIGINS`.
 
 ---
 
