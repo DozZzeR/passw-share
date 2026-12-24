@@ -26,6 +26,10 @@ export function registerCsrf(app: FastifyInstance, config: ApiConfig): void {
     if (!mutating.has(request.method) || request.headers.authorization !== undefined) return;
     if (!readCookie(request.headers.cookie, config.cookieName)) return;
     const origin = requestOrigin(request);
-    if (!origin || !allowed.has(origin)) throw new DomainError('FORBIDDEN');
+    if (!origin || !allowed.has(origin)) {
+      // Self-hosters hit this when the address bar differs from ALLOWED_ORIGINS (e.g. 127.0.0.1 vs localhost).
+      request.log.warn({ origin: origin ?? null, allowedOrigins: [...allowed] }, 'csrf: request origin is not in ALLOWED_ORIGINS');
+      throw new DomainError('FORBIDDEN');
+    }
   });
 }

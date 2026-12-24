@@ -3,7 +3,8 @@
 services:
   api:
     environment:
-      ALLOWED_ORIGINS: http://localhost:${LOCAL_PORT:-8080}
+      # Both spellings of the local address: the browser sends whichever one is in the address bar.
+      ALLOWED_ORIGINS: http://localhost:${LOCAL_PORT:-8080},http://127.0.0.1:${LOCAL_PORT:-8080}
       SECURE_COOKIES: "false"
 
   web:
