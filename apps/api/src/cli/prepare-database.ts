@@ -65,7 +65,8 @@ export async function prepareDatabase(pool: Pool, options: PrepareDatabaseOption
         ${schema}.project_members, ${schema}.access_grants,
         ${schema}.invitations, ${schema}.sessions, ${schema}.session_tokens, ${schema}.connect_codes,
         ${schema}.agent_accounts, ${schema}.agent_keys, ${schema}.rate_limits, ${schema}.personal_layouts,
-        ${schema}.project_role_requests, ${schema}.project_transfers, ${schema}.user_totp TO ${roleName};
+        ${schema}.project_role_requests, ${schema}.project_transfers, ${schema}.user_totp,
+        ${schema}.login_guards, ${schema}.login_locks, ${schema}.login_lock_views TO ${roleName};
       REVOKE ALL ON ${schema}.audit_logs, ${schema}.schema_migrations FROM ${roleName};
       GRANT SELECT, INSERT ON ${schema}.audit_logs TO ${roleName};
       GRANT USAGE ON SEQUENCE ${schema}.audit_logs_seq_seq TO ${roleName}

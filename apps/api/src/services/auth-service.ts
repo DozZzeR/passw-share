@@ -8,6 +8,7 @@ import type {
   ClientType, ConnectCodeRecord, ConnectCodeStore, CredentialKind, InviteRecord, InviteStore, IssuedTokens,
   SessionInfo, SessionStore,
 } from './auth-stores.js';
+import type { LoginGuard } from './login-guard.js';
 import type { RequestLimiter } from './rate-limiter.js';
 import type { TotpService } from './totp-service.js';
 
@@ -18,6 +19,13 @@ export interface PublicUser {
   systemRole: User['systemRole'];
   status: User['status'];
   canCreateProjects: boolean;
+}
+
+export interface PendingInvitation {
+  id: Id;
+  email: string;
+  expiresAt: string;
+  invitedByName?: string;
 }
 
 export interface AuthContext extends SessionInfo {
@@ -48,6 +56,7 @@ export class AuthService {
     private readonly limiter: RequestLimiter,
     private readonly config: ApiConfig,
     private readonly totp: TotpService,
+    private readonly guard: LoginGuard,
     private readonly now: () => number = Date.now,
     invites?: InviteStore,
     connectCodes?: ConnectCodeStore,
@@ -80,11 +89,41 @@ export class AuthService {
     return { inviteToken, expiresAt: new Date(invite.expiresAt).toISOString() };
   }
 
+  async listInvitations(actorId: Id): Promise<PendingInvitation[]> {
+    approve(isAdmin(await this.vault.getUser(actorId)));
+    const invites = await this.#invites.listActive(this.now());
+    const names = new Map((await this.vault.listUsers(actorId)).map((user) => [user.id, user.name]));
+    return invites.map(({ id, email, expiresAt, invitedBy }) => {
+      const invitedByName = invitedBy === undefined ? undefined : names.get(invitedBy);
+      return { id, email, expiresAt: new Date(expiresAt).toISOString(), ...(invitedByName ? { invitedByName } : {}) };
+    });
+  }
+
+  async revokeInvitation(actorId: Id, id: Id): Promise<void> {
+    approve(isAdmin(await this.vault.getUser(actorId)));
+    const invite = await this.#invites.remove(id);
+    if (!invite) throw new DomainError('NOT_FOUND');
+    await this.#invitationRevoked(actorId, invite);
+  }
+
+  /** Someone who is no longer a server admin must not bring people in with links made earlier. */
+  async #revokeInvitationsOf(actorId: Id, userId: Id): Promise<void> {
+    for (const invite of await this.#invites.removeByInviter(userId)) await this.#invitationRevoked(actorId, invite);
+  }
+
+  #invitationRevoked(actorId: Id, { id, email }: InviteRecord): Promise<void> {
+    return this.vault.recordAuditEvent({ actorId, action: 'user.invitation_revoked', targetId: id, meta: { email } });
+  }
+
   async register(input: { inviteToken: string; name: string; password: string }): Promise<{ userId: Id }> {
     const digest = hashToken(input.inviteToken);
     if (!await this.#invites.peek(digest, this.now())) throw new DomainError('INVALID_INPUT');
     const passwordHash = await hashPassword(input.password);
     return this.#invites.consumeAndRun(digest, this.now(), async (invite) => {
+      // Covers an invitation saved while its author was being disabled.
+      if (invite.invitedBy !== undefined && !isAdmin(await this.vault.getUser(invite.invitedBy))) {
+        throw new DomainError('INVALID_INPUT');
+      }
       const { userId } = await this.vault.registerUser({
         email: invite.email, name: input.name, passwordHash, canCreateProjects: this.config.newUsersCanCreateProjects,
         invitedBy: invite.invitedBy, invitedAt: invite.invitedAt,
@@ -97,10 +136,10 @@ export class AuthService {
     input: { email: string; password: string; clientType: ClientType; code?: string }, clientIp: string,
   ): Promise<IssuedTokens & { user: PublicUser }> {
     const email = input.email.trim().toLowerCase();
-    // Enforce independent per-IP, per-(IP,email), and distributed per-email limits before any DB lookup or scrypt work.
+    // Enforce per-IP and per-(IP,email) limits and the account lock before any user lookup or scrypt work.
     await this.limiter.consume(`login:ip:${clientIp}`, this.config.loginIpLimit);
     await this.limiter.consume(`login:${clientIp}:${email}`, this.config.loginLimit);
-    await this.limiter.consume(`login:email:${email}`, this.config.loginEmailLimit);
+    const attempt = await this.guard.begin(email, clientIp);
     const meta = auditIp(clientIp, input.clientType);
     const user = await this.vault.getUserByEmail(email);
     const epochBefore = user?.revocationEpoch ?? 0;
@@ -110,14 +149,20 @@ export class AuthService {
       await this.vault.recordAuditEvent({
         actorId: null, action: 'auth.login_failed', targetId: user?.id ?? 'unknown', meta,
       });
+      await attempt.fail(user?.status === 'active' && !agentAccount ? user.id : undefined);
       unauthenticated();
     }
     // Only after the password: a stranger cannot learn who uses two-factor or burn their attempts.
     try {
       await this.totp.verify(user.id, input.code);
     } catch (error) {
+      // The password was right; wrong codes have a limit of their own.
+      await attempt.release();
       if (error instanceof DomainError && error.code === 'TOTP_INVALID') {
         await this.vault.recordAuditEvent({ actorId: null, action: 'auth.login_failed', targetId: user.id, meta });
+      } else if (error instanceof DomainError && error.code === 'TOTP_REQUIRED') {
+        // Without a later sign-in this means that someone else knows the password.
+        await this.vault.recordAuditEvent({ actorId: null, action: 'auth.password_accepted', targetId: user.id, meta });
       }
       throw error;
     }
@@ -137,6 +182,7 @@ export class AuthService {
       await this.sessions.revoke(issued.sessionId);
       throw error;
     }
+    await attempt.succeed();
     return { ...issued, user: toPublicUser(live) };
   }
 
@@ -186,11 +232,17 @@ export class AuthService {
     await this.vault.recordAuditEvent({ actorId: session.userId, action: 'auth.logout', targetId: session.userId });
   }
 
-  /** Issues a short-lived single-use connect code for pairing an extension or desktop client. */
-  async createConnectCode(actorId: Id): Promise<{ code: string; expiresAt: string }> {
-    await this.limiter.consume(`connect-create:${actorId}`, this.config.loginLimit);
+  /**
+   * Issues a short-lived single-use connect code for pairing an extension or the phone app. It starts a
+   * full session of its own, so it needs what a sign-in needs: a stolen session alone must not outlive
+   * its sign-out or its maximum age this way.
+   */
+  async createConnectCode(actorId: Id, input: { password: string; code?: string }): Promise<{ code: string; expiresAt: string }> {
+    await this.limiter.consume(`password:${actorId}`, this.config.loginLimit);
     const user = await this.vault.getUser(actorId);
     if (user?.status !== 'active') unauthenticated();
+    if (!await verifyPassword(input.password, user.passwordHash)) throw new DomainError('FORBIDDEN');
+    await this.totp.verify(user.id, input.code);
     const epochBefore = user.revocationEpoch ?? 0;
     const nowMs = this.now();
     const code = newToken();
@@ -281,6 +333,7 @@ export class AuthService {
     if (updated.status !== 'active') {
       const epoch = updated.revocationEpoch!;
       await this.#onUserDisabled(userId, epoch);
+      await this.#revokeInvitationsOf(actorId, userId);
       await this.#connectCodes.revokeUser(userId, epoch);
       await this.sessions.revokeUser(userId, epoch);
     }
@@ -292,7 +345,9 @@ export class AuthService {
   }
 
   async setUserRole(actorId: Id, userId: Id, systemRole: 'admin' | 'user'): Promise<PublicUser> {
-    return toPublicUser(await this.vault.setUserRole(actorId, userId, systemRole));
+    const updated = await this.vault.setUserRole(actorId, userId, systemRole);
+    if (systemRole === 'user') await this.#revokeInvitationsOf(actorId, userId);
+    return toPublicUser(updated);
   }
 
   /** Destroys the personal vault and memberships, then cuts every credential the user still holds. */
@@ -300,6 +355,7 @@ export class AuthService {
     await this.vault.deleteUser(actorId, userId);
     const epoch = (await this.vault.getUser(userId))?.revocationEpoch ?? 2147483647;
     await this.#onUserDisabled(userId, epoch);
+    await this.#revokeInvitationsOf(actorId, userId);
     await this.#connectCodes.revokeUser(userId, epoch);
     await this.sessions.revokeUser(userId, epoch);
     await this.totp.forget(userId);

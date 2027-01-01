@@ -296,6 +296,22 @@ export interface AuditEvent {
   meta: Readonly<Record<string, unknown>>;
 }
 
+export interface PendingInvitation {
+  id: Id;
+  email: string;
+  expiresAt: string;
+  invitedByName?: string;
+}
+
+/** Wrong passwords closed sign-in to this account for a while. */
+export interface LoginLock {
+  userId: Id;
+  name: string;
+  email: string;
+  lockedAt: string;
+  lockedUntil: string;
+}
+
 export interface Invitation {
   inviteToken: string;
   expiresAt: string;

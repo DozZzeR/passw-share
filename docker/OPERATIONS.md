@@ -36,7 +36,7 @@ Sessions extend while they are used: the web interface signs out after 1 hour wi
 
 ## Two-factor authentication (TOTP)
 
-Each user turns it on for themselves under **Two-factor sign-in** in the web interface (scan the QR code, confirm with a code): a 6-digit code from an authenticator app (Google Authenticator and alike) is then required after the password at sign-in and when changing the password. Connect codes and agent keys are not affected. The web sign-in and the extension ask for the code after the password; reload or reinstall an already installed extension after the server update, older builds cannot enter it. Turning it on does not end other sessions, change the password for that. Enabling returns 10 one-time recovery codes; store them away from the phone. Codes depend on time, so keep NTP running on the server.
+Each user turns it on for themselves under **Two-factor sign-in** in the web interface (scan the QR code, confirm with a code): a 6-digit code from an authenticator app (Google Authenticator and alike) is then required after the password at sign-in, when changing the password, when making a connect code, and when downloading or restoring an encrypted backup. Agent keys are not affected. The web sign-in and the extension ask for the code after the password; reload or reinstall an already installed extension after the server update, older builds cannot enter it. Turning it on does not end other sessions, change the password for that. Enabling returns 10 one-time recovery codes; store them away from the phone. Codes depend on time, so keep NTP running on the server.
 
 If the phone and the recovery codes are both lost, turn it off from the server:
 
@@ -58,6 +58,12 @@ docker compose -f docker/docker-compose.yml --env-file docker/.env exec api \
 The command asks for the password twice without showing it, and signs that user out everywhere.
 
 ---
+
+## Wrong passwords
+
+Five wrong passwords in a row close sign-in to the account for an hour; each next five close it for a day. A successful sign-in, or a day without attempts, starts the count again. Addresses the person has signed in from during the last 90 days have their own count, so a stranger who knows an email cannot lock its owner out of their usual places. The web interface shows a notice to server admins, to the admins of the person's projects and to the person, and the audit log records `auth.login_locked`. `auth.password_accepted` without a later `auth.login` means that someone gave the right password but no two-factor code: change that password.
+
+To let a locked-out person in before the time is up, set a new password with the `reset-password` command; it also clears the lock.
 
 ## Portable vault backups
 
@@ -154,7 +160,7 @@ API instances load `KEK_V*` at startup. Caddy discovers every `api` replica thro
 All shared state lives in PostgreSQL, so `docker compose ... up -d --scale api=3` is safe:
 
 - Sessions, refresh rotation, invites and connect codes are row-locked in the database.
-- Rate limits (login, reveal, connect codes) are counted in the `rate_limits` table with one atomic upsert per attempt, so the limits hold across all replicas, not per process. Keys are stored as SHA-256 digests.
+- Wrong sign-in attempts are counted in `login_guards` and other rate limits (login, reveal, connect codes) are counted in the `rate_limits` table with one atomic upsert per attempt, so the limits hold across all replicas, not per process. Keys are stored as SHA-256 digests.
 - Vault writes take PostgreSQL advisory locks; `DB_LOCK_TIMEOUT_MS` (default 5000) and `DB_STATEMENT_TIMEOUT_MS` (default 15000) make a stuck lock or query fail fast with `503 BUSY` + `Retry-After: 1` instead of pinning pool connections. Migrations ignore these limits, so replicas starting together simply wait for the first one.
 - Every replica prunes expired sessions, tokens, invitations, connect codes and rate-limit windows every 10 minutes; a try-lock lets only one replica do it per round.
 

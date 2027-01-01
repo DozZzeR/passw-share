@@ -9,7 +9,10 @@ import { PostgresRoleRequestStore } from '../src/db/postgres-role-request-store.
 import { PostgresProjectTransferStore } from '../src/db/postgres-project-transfer-store.js';
 import { MemoryProjectTransferStore, ProjectTransferService } from '../src/services/project-transfers.js';
 import { PostgresVaultStore } from '../src/db/postgres-vault-store.js';
+import { PostgresInviteStore } from '../src/db/postgres-auth-stores.js';
+import { PostgresLoginGuardStore } from '../src/db/postgres-login-guard-store.js';
 import { PostgresTotpStore } from '../src/db/postgres-totp-store.js';
+import { MemoryLoginGuardStore } from '../src/services/login-guard.js';
 import { MemoryTotpStore } from '../src/services/totp-store.js';
 import type { ApiConfig } from '../src/config.js';
 import { hashPassword } from '../src/security/auth-crypto.js';
@@ -43,7 +46,7 @@ const PG_SUITE_URL = process.env.PG_SUITE_URL;
 let schemaSeq = 0;
 
 async function vaultStore(root: User) {
-  if (!PG_SUITE_URL) return { store: new InMemoryVaultStore({ users: [root] }), transferStore: new MemoryProjectTransferStore(), totpStore: new MemoryTotpStore() };
+  if (!PG_SUITE_URL) return { pg: { loginGuard: new MemoryLoginGuardStore() }, store: new InMemoryVaultStore({ users: [root] }), transferStore: new MemoryProjectTransferStore(), totpStore: new MemoryTotpStore() };
   const schema = `t_${process.pid}_${Date.now()}_${schemaSeq += 1}`;
   const admin = new Pool({ connectionString: PG_SUITE_URL, max: 1 });
   await admin.query(`CREATE SCHEMA ${schema}`);
@@ -52,17 +55,17 @@ async function vaultStore(root: User) {
   await runMigrations(pool);
   const store = new PostgresVaultStore(pool);
   await store.commit({ users: [root], audit: [] });
-  return { store, roleRequests: new PostgresRoleRequestStore(pool), transferStore: new PostgresProjectTransferStore(pool), totpStore: new PostgresTotpStore(pool) };
+  return { store, pg: { invites: new PostgresInviteStore(pool, store), loginGuard: new PostgresLoginGuardStore(pool) }, roleRequests: new PostgresRoleRequestStore(pool), transferStore: new PostgresProjectTransferStore(pool), totpStore: new PostgresTotpStore(pool) };
 }
 
 export async function setup(config: Partial<ApiConfig> = {}, now?: () => number) {
-  const { store, roleRequests, transferStore, totpStore } = await vaultStore({
+  const { store, pg, roleRequests, transferStore, totpStore } = await vaultStore({
     id: ROOT.id, email: ROOT.email, name: 'Root', passwordHash: await hashPassword(ROOT.password),
     systemRole: 'super_admin', status: 'active',
   });
   const crypto = createVaultCrypto(new KeyRing({ 1: Buffer.alloc(32, 7) }, 1));
   const app = buildApp({
-    store, crypto, totp: totpStore, transfers: transferStore, ...(roleRequests ? { roleRequests } : {}), ...(now ? { now } : {}),
+    store, crypto, totp: totpStore, transfers: transferStore, ...(roleRequests ? { roleRequests } : {}), ...pg, ...(now ? { now } : {}),
     config: { allowedOrigins: [ORIGIN], secureCookies: false, ...config },
   });
 
@@ -120,7 +123,7 @@ export async function setup(config: Partial<ApiConfig> = {}, now?: () => number)
   /** What the server's timer runs. */
   const completeTransfers = () => new ProjectTransferService(new VaultService(store, crypto), transferStore, now).completeDue();
   const root = () => login(ROOT.email, ROOT.password);
-  return { app, store, crypto, totpStore, call, login, invite, onboard, root, personalProject, createSecret, completeTransfers };
+  return { app, store, crypto, totpStore, call, login, invite, onboard, root, personalProject, createSecret, completeTransfers, loginGuard: pg.loginGuard };
 }
 
 export function cookieFrom(response: LightMyRequestResponse): string {

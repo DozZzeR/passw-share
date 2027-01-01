@@ -224,10 +224,14 @@ export interface AuditMeta {
   'agent.key_revoked': { keyId?: Id; agentId?: Id };
   'auth.login': { ip?: string; clientType?: 'web' | 'extension' | 'connect_code' };
   'auth.login_failed': { ip?: string; clientType?: 'web' | 'extension' | 'connect_code' };
+  /** The password was right; the two-factor code was not given. */
+  'auth.password_accepted': { ip?: string; clientType?: 'web' | 'extension' | 'connect_code' };
+  'auth.login_locked': { until: string };
   'auth.logout': Record<string, never>;
   'auth.connect_code_issued': Record<string, never>;
   'auth.refresh_replayed': Record<string, never>;
   'user.invited': { email: string };
+  'user.invitation_revoked': { email: string };
   'user.permissions_changed': { canCreateProjects: boolean };
   'user.password_changed': { revocationEpoch: number; via: 'self' | 'server' };
   'user.totp_enabled': Record<string, never>;

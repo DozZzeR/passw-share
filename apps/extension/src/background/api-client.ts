@@ -583,10 +583,10 @@ export class BackgroundApiClient {
     });
   }
 
-  backup(input: { projectId: Id; action: 'import' | 'export'; password: string; archive?: unknown }, profileId?: Id) {
-    const { projectId, action, password, archive } = input;
+  backup(input: { projectId: Id; action: 'import' | 'export'; password: string; code?: string; archive?: unknown }, profileId?: Id) {
+    const { projectId, action, password, code, archive } = input;
     return this.#authedRequest('/projects/' + encodeURIComponent(projectId) + '/backup/' + (action === 'import' ? 'import' : 'export'), {
-      profileId, method: 'POST', body: { password, archive },
+      profileId, method: 'POST', body: { password, code, archive },
     });
   }
 

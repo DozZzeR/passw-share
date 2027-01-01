@@ -81,6 +81,28 @@ export class PostgresInviteStore implements InviteStore {
       return run(toInvite(row));
     });
   }
+
+  async listActive(nowMs: number): Promise<InviteRecord[]> {
+    const { rows } = await this.pool.query<InviteRow>(
+      'SELECT id, email, expires_at, invited_by, invited_at FROM invitations WHERE expires_at > $1 ORDER BY expires_at', [nowMs],
+    );
+    return rows.map(toInvite);
+  }
+
+  async remove(id: Id): Promise<InviteRecord | null> {
+    return (await this.#delete('id', id))[0] ?? null;
+  }
+
+  async removeByInviter(userId: Id): Promise<InviteRecord[]> {
+    return this.#delete('invited_by', userId);
+  }
+
+  async #delete(column: 'id' | 'invited_by', value: string): Promise<InviteRecord[]> {
+    const { rows } = await this.pool.query<InviteRow>(
+      `DELETE FROM invitations WHERE ${column} = $1 RETURNING id, email, expires_at, invited_by, invited_at`, [value],
+    );
+    return rows.map(toInvite);
+  }
 }
 
 const SLIDE_STEP_MS = 60 * 1000;

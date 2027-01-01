@@ -127,6 +127,8 @@ export function sessionRoutes(user: PublicUser): Record<string, Route> {
   return {
     'GET /me': reply(user),
     'GET /me/personal-layout': reply({ version: 0, sort: 'title-asc', folders: [] }),
+    'GET /me/login-locks': reply([]),
+    'GET /auth/invitations': reply([]),
     'GET /workspaces': reply(workspaces),
     'GET /admin/agents': reply([]),
     'GET /projects': reply(projects),

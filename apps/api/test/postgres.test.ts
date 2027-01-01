@@ -342,18 +342,18 @@ describe.skipIf(!PG_TEST_URL)('PostgreSQL integration, persistence & concurrency
         if (result.status === 'rejected') expect(result.reason).toMatchObject({ name: 'RateLimitedError' });
       }
 
-      // Default loginLimit is 10 per (ip, email): 11th request across alternating API replicas returns 429.
+      // Five wrong passwords close sign-in, counted across alternating API replicas.
       const replies = [];
-      for (let i = 0; i < 11; i += 1) {
+      for (let i = 0; i < 6; i += 1) {
         const target = i % 2 === 0 ? replicaA : replicaB;
         replies.push(await target.app.inject({
           method: 'POST', url: '/auth/login',
           payload: { email: 'replica-limit@pg.test', password: 'wrong-password' },
         }));
       }
-      expect(replies.slice(0, 10).every((r) => r.statusCode === 401)).toBe(true);
-      expect(replies[10]?.statusCode).toBe(429);
-      expect(Number(replies[10]?.headers['retry-after'])).toBeGreaterThan(0);
+      expect(replies.slice(0, 5).every((r) => r.statusCode === 401)).toBe(true);
+      expect(replies[5]?.statusCode).toBe(429);
+      expect(Number(replies[5]?.headers['retry-after'])).toBeGreaterThan(0);
     } finally {
       await replicaA.close();
       await replicaB.close();
@@ -742,7 +742,7 @@ describe.skipIf(!PG_TEST_URL)('PostgreSQL integration, persistence & concurrency
 
       const issued = await server.app.inject({
         method: 'POST', url: '/auth/connect-codes',
-        headers: { cookie, origin: ORIGIN },
+        headers: { cookie, origin: ORIGIN }, payload: { password: env.BOOTSTRAP_ADMIN_PASSWORD },
       });
       expect(issued.statusCode).toBe(201);
       const { code } = issued.json<{ code: string }>();
@@ -795,6 +795,9 @@ describe.skipIf(!PG_TEST_URL)('PostgreSQL integration, persistence & concurrency
     const now = Date.now();
     await pool.query("INSERT INTO invitations (token_hash, id, email, expires_at) VALUES ('h1', 'i1', 'x@pg.test', $1), ('h2', 'i2', 'y@pg.test', $2)", [now - 1, now + 60_000]);
     await pool.query("INSERT INTO rate_limits (key_hash, count, reset_at) VALUES ('old', 3, $1), ('live', 1, $2)", [now - 1, now + 60_000]);
+    const day = 24 * 60 * 60 * 1000;
+    await pool.query(`INSERT INTO login_guards (key_hash, email_hash, last_attempt_at, trusted_until)
+      VALUES ('stale', 'e', $1, 0), ('fresh', 'e', $2, 0), ('known', 'e', $1, $3)`, [now - day - 1, now, now + day]);
     await pool.query("UPDATE session_tokens SET expires_at = $1 WHERE kind = 'access'", [now - 1]);
 
     // Two replicas at once: either one skips the round (try-lock) or the second finds nothing left.
@@ -802,6 +805,8 @@ describe.skipIf(!PG_TEST_URL)('PostgreSQL integration, persistence & concurrency
     const total = (key: 'sessions' | 'sessionTokens' | 'invitations' | 'rateLimits') =>
       runs.reduce((sum, run) => sum + run[key], 0);
     expect([total('sessions'), total('sessionTokens'), total('invitations'), total('rateLimits')]).toEqual([0, 1, 1, 1]);
+    const guards = await pool.query<{ key_hash: string }>("SELECT key_hash FROM login_guards WHERE email_hash = 'e' ORDER BY 1");
+    expect(guards.rows.map((row) => row.key_hash)).toEqual(['fresh', 'known']);
     const left = await pool.query<{ kind: string }>('SELECT kind FROM session_tokens');
     expect(left.rows.map(({ kind }) => kind)).toEqual(['refresh']);
 

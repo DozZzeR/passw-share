@@ -1,9 +1,13 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { downloadExists, resolvePublicApiBaseUrl } from '../../shared/api/client';
+import type { FormEvent } from 'react';
+import { ApiError, downloadExists, resolvePublicApiBaseUrl } from '../../shared/api/client';
 import { authApi } from '../../shared/api/endpoints';
 import { Button } from '../../shared/ui/Button';
 import { ErrorBanner } from '../../shared/ui/ErrorBanner';
+import { Field } from '../../shared/ui/Field';
 import { QrCode } from '../../shared/ui/QrCode';
+import { CodeField } from './CodeField';
+import { isTotpError } from './totp-errors';
 
 interface ActiveConnectString {
   value: string;
@@ -38,6 +42,10 @@ export function ConnectClientPanel() {
   const [copiedTarget, setCopiedTarget] = useState<'url' | 'connect' | null>(null);
   const [error, setError] = useState<unknown>(null);
 
+  const [password, setPassword] = useState('');
+  const [code, setCode] = useState('');
+  const [needsCode, setNeedsCode] = useState(false);
+  const wrongPassword = error instanceof ApiError && error.code === 'FORBIDDEN';
   const [apkOffered, setApkOffered] = useState(false);
 
   useEffect(() => {
@@ -62,15 +70,18 @@ export function ConnectClientPanel() {
 
   useEffect(() => () => clearIssued(), [clearIssued]);
 
-  const generate = async () => {
+  const generate = async (event: FormEvent) => {
+    event.preventDefault();
     clearIssued();
     const mine = gen.current;
     setError(null);
     setCopiedTarget(null);
     setPending(true);
     try {
-      const res = await authApi.createConnectCode();
+      const res = await authApi.createConnectCode(password, needsCode ? code.trim() : undefined);
       if (mine !== gen.current) return;
+      setPassword('');
+      setNeedsCode(false);
       const connectString = `passwshare://connect?api=${encodeURIComponent(apiBaseUrl)}&code=${encodeURIComponent(res.code)}`;
       const remainingMs = Math.max(0, Date.parse(res.expiresAt) - Date.now());
       if (remainingMs === 0) {
@@ -80,8 +91,11 @@ export function ConnectClientPanel() {
       setIssued({ value: connectString, expiresAt: res.expiresAt });
       hideTimer.current = setTimeout(clearIssued, remainingMs);
     } catch (caught) {
-      if (mine === gen.current) setError(caught);
+      if (mine !== gen.current) return;
+      if (isTotpError(caught, 'TOTP_REQUIRED')) setNeedsCode(true);
+      else setError(caught);
     } finally {
+      setCode('');
       if (mine === gen.current) setPending(false);
     }
   };
@@ -151,11 +165,16 @@ export function ConnectClientPanel() {
         </Button>
       </div>
 
-      <div className="pws-actions">
-        <Button variant="primary" disabled={pending} onClick={() => void generate()}>
+      <form aria-label="Connect a client" onSubmit={(event) => void generate(event)}>
+        <Field
+          label="Current password" type="password" autoComplete="current-password" required
+          value={password} onValueChange={setPassword} error={wrongPassword ? 'Current password is incorrect.' : undefined}
+        />
+        {needsCode ? <CodeField value={code} onValueChange={setCode} /> : null}
+        <Button type="submit" variant="primary" disabled={pending}>
           {pending ? 'Generating…' : 'Show QR code to connect (60 s)'}
         </Button>
-      </div>
+      </form>
 
       {issued ? (
         <div role="status" className="pws-issued">
@@ -172,7 +191,7 @@ export function ConnectClientPanel() {
         </div>
       ) : null}
 
-      <ErrorBanner error={error} />
+      {wrongPassword ? null : <ErrorBanner error={error} />}
     </section>
   );
 }

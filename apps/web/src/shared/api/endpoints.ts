@@ -1,7 +1,7 @@
 import type { SavedLayout } from '../../../../shared/layout.js';
 import type {
   AccessGrant, AuditEvent, Category, ConnectCode, CopySecretInput, CreateSecretInput, EligiblePrincipals,
-  GrantRequest, Id, Invitation, IssuedAgentKey, ManagedProject, MemberCandidate, ProjectTransfer, ProjectTransferView, MoveSecretInput, Project,
+  GrantRequest, Id, Invitation, IssuedAgentKey, LoginLock, PendingInvitation, ManagedProject, MemberCandidate, ProjectTransfer, ProjectTransferView, MoveSecretInput, Project,
   ProjectAccessReport, ProjectMember, ProjectRole, PublicAgent, RoleRequest, RoleRequestList, PublicAgentKey, PublicUser,
   SecretPayload, SecretSummary, TargetType, UpdateSecretInput, UserStatus, Workspace, WorkspaceKind,
 } from '../model/types';
@@ -28,11 +28,17 @@ export const authApi = {
     apiRequest<{ recoveryCodes: string[] }>('/me/totp/enable', { method: 'POST', body: { code } }),
   totpDisable: (password: string, code: string) =>
     apiRequest<void>('/me/totp/disable', { method: 'POST', body: { password, code } }),
-  createConnectCode: () => apiRequest<ConnectCode>('/auth/connect-codes', { method: 'POST' }),
+  createConnectCode: (password: string, code?: string) =>
+    apiRequest<ConnectCode>('/auth/connect-codes', { method: 'POST', body: { password, ...(code ? { code } : {}) } }),
+  loginLocks: () => apiRequest<LoginLock[]>('/me/login-locks'),
+  dismissLoginLocks: (lockedAt: string) =>
+    apiRequest<void>('/me/login-locks/seen', { method: 'POST', body: { lockedAt } }),
 };
 
 export const adminApi = {
   invite: (email: string) => apiRequest<Invitation>('/auth/invitations', { method: 'POST', body: { email } }),
+  listInvitations: () => apiRequest<PendingInvitation[]>('/auth/invitations'),
+  revokeInvitation: (id: Id) => apiRequest<void>(`/auth/invitations/${seg(id)}`, { method: 'DELETE' }),
   listUsers: (signal?: AbortSignal) => apiRequest<PublicUser[]>('/admin/users', { signal }),
   setUserStatus: (userId: Id, status: Extract<UserStatus, 'active' | 'disabled'>) =>
     apiRequest<PublicUser>(`/admin/users/${seg(userId)}/status`, { method: 'PATCH', body: { status } }),

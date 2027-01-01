@@ -350,6 +350,7 @@ td:first-child { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .pws-shell__brand h1 svg { width: 20px; height: 20px; color: var(--accent); }
 .pws-shell__menu { display: none; }
 .pws-shell__main { grid-area: main; min-width: 0; padding: clamp(1rem, 2.5vw, 1.75rem); }
+.pws-shell__main > .pws-banner { margin-bottom: var(--gap); }
 
 .pws-nav {
   grid-area: nav;

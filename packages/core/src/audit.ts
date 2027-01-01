@@ -79,10 +79,13 @@ const schemas: {
   'user.totp_recovery_used': { target: 'user', fields: { remaining: (value) => Number.isSafeInteger(value) && (value as number) >= 0 } },
   'auth.login': { target: 'user', fields: authMeta },
   'auth.login_failed': { target: 'user', fields: authMeta },
+  'auth.password_accepted': { target: 'user', fields: authMeta },
+  'auth.login_locked': { target: 'user', fields: { until: isoDate } },
   'auth.logout': { target: 'user', fields: {} },
   'auth.connect_code_issued': { target: 'user', fields: {} },
   'auth.refresh_replayed': { target: 'user', fields: {} },
   'user.invited': { target: 'user', fields: { email } },
+  'user.invitation_revoked': { target: 'user', fields: { email } },
   'user.permissions_changed': { target: 'user', fields: { canCreateProjects: bool } },
   'user.role_changed': { target: 'user', fields: { previous: systemRole, current: systemRole } },
   'user.deleted': { target: 'user', fields: { personalProjectId: nullableId, secretsDestroyed: epoch } },
@@ -98,7 +101,9 @@ const schemas: {
 };
 
 /** Events that may have no authenticated actor (the credential itself is what failed). */
-const anonymousActions = new Set<AuditAction>(['auth.login_failed', 'auth.refresh_replayed']);
+const anonymousActions = new Set<AuditAction>([
+  'auth.login_failed', 'auth.password_accepted', 'auth.login_locked', 'auth.refresh_replayed',
+]);
 
 interface AuditInput {
   id: Id;

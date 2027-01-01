@@ -29,6 +29,8 @@ import { InMemoryAgentStore } from './services/agent-stores.js';
 import type { AgentStore } from './services/agent-stores.js';
 import { AuditService } from './services/audit-service.js';
 import type { AuditReader } from './services/audit-service.js';
+import { LoginGuard, MemoryLoginGuardStore } from './services/login-guard.js';
+import type { LoginGuardStore } from './services/login-guard.js';
 import { AuthService } from './services/auth-service.js';
 import type { ConnectCodeStore, InviteStore, SessionStore } from './services/auth-stores.js';
 import type { RequestLimiter } from './services/rate-limiter.js';
@@ -51,6 +53,7 @@ export interface AppDeps {
   connectCodes?: ConnectCodeStore;
   agents?: AgentStore;
   totp?: TotpStore;
+  loginGuard?: LoginGuardStore;
   /** Shared counters (PostgreSQL) so limits hold across replicas; defaults to process memory. */
   rateLimits?: RateLimitStore;
   healthCheck?: () => Promise<void>;
@@ -66,6 +69,7 @@ export interface Services {
   vault: VaultService;
   auth: AuthService;
   totp: TotpService;
+  loginGuard: LoginGuard;
   agents: AgentService;
   audit: AuditService;
   limiter: RequestLimiter;
@@ -90,12 +94,13 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   const agentStore = deps.agents ?? new InMemoryAgentStore((event) => deps.store.commit({ audit: [event] }));
   const agents = new AgentService(vault, now, agentStore);
   const totp = new TotpService(vault, deps.totp ?? new MemoryTotpStore(), deps.crypto, limiter, config, now);
-  const auth = new AuthService(vault, sessions, limiter, config, totp, now, deps.invites, deps.connectCodes, {
+  const loginGuard = new LoginGuard(vault, deps.loginGuard ?? new MemoryLoginGuardStore(), config.loginLock, now);
+  const auth = new AuthService(vault, sessions, limiter, config, totp, loginGuard, now, deps.invites, deps.connectCodes, {
     isAgentUser: (userId) => agents.isAgentUser(userId),
     onUserDisabled: (userId, epoch) => agents.revokeAllKeysForUser(userId, epoch),
   });
   const services: Services = {
-    config, vault, limiter, auth, totp, agents,
+    config, vault, limiter, auth, totp, loginGuard, agents,
     audit: new AuditService(vault, deps.store),
     roleRequests: new RoleRequestService(vault, deps.roleRequests ?? new MemoryRoleRequestStore(), () => deps.crypto.generateId(), now),
     transfers: new ProjectTransferService(vault, deps.transfers ?? new MemoryProjectTransferStore(), now),

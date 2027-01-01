@@ -48,6 +48,11 @@ export interface InviteStore {
    * Throws DomainError('INVALID_INPUT') if the invite is absent or expired.
    */
   consumeAndRun<T>(tokenHash: string, nowMs: number, run: (invite: InviteRecord) => Promise<T>): Promise<T>;
+  listActive(nowMs: number): Promise<InviteRecord[]>;
+  /** Removes one invitation; null when it was already used or gone. */
+  remove(id: Id): Promise<InviteRecord | null>;
+  /** Removes every invitation this person made. */
+  removeByInviter(userId: Id): Promise<InviteRecord[]>;
 }
 
 /** In-memory invite store; check-and-delete runs synchronously before any await. */
@@ -74,6 +79,24 @@ export class InMemoryInviteStore implements InviteStore {
       if (!dup && invite.expiresAt > nowMs) this.#invites.set(tokenHash, invite);
       throw error;
     }
+  }
+
+  async listActive(nowMs: number): Promise<InviteRecord[]> {
+    return [...this.#invites.values()].filter((invite) => invite.expiresAt > nowMs);
+  }
+
+  async remove(id: Id): Promise<InviteRecord | null> {
+    return this.#take((invite) => invite.id === id)[0] ?? null;
+  }
+
+  async removeByInviter(userId: Id): Promise<InviteRecord[]> {
+    return this.#take((invite) => invite.invitedBy === userId);
+  }
+
+  #take(wanted: (invite: InviteRecord) => boolean): InviteRecord[] {
+    const taken = [...this.#invites].filter(([, invite]) => wanted(invite));
+    for (const [hash] of taken) this.#invites.delete(hash);
+    return taken.map(([, invite]) => invite);
   }
 }
 

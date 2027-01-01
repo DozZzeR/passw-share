@@ -12,7 +12,7 @@ describe('password change', () => {
     const t = await setup();
     const tab = await t.login(ROOT.email, ROOT.password);
     const other = await t.login(ROOT.email, ROOT.password);
-    const code = (await t.call({ method: 'POST', url: '/auth/connect-codes', cookie: tab.cookie })).json<{ code: string }>().code;
+    const code = (await t.call({ method: 'POST', url: '/auth/connect-codes', cookie: tab.cookie, payload: { password: ROOT.password } })).json<{ code: string }>().code;
 
     const response = await t.call({
       method: 'POST', url: '/me/password', cookie: tab.cookie, payload: change(ROOT.password, NEXT),

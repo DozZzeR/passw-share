@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { totpCode } from '../src/security/auth-crypto.js';
 import { PASSWORD, ROOT, setup } from './helpers.js';
 
 afterEach(() => vi.unstubAllEnvs());
@@ -49,6 +50,27 @@ describe('portable backups', { timeout: 30_000 }, () => {
       const audit = JSON.stringify(await t.store.readAudit());
       expect(audit).not.toContain('sample archive password');
       expect(audit).toContain('secret.created');
+    } finally { await t.app.close(); }
+  });
+
+  it('asks for a two-factor code on export and import when the account has one', async () => {
+    let time = 1_800_000_000_000;
+    const t = await setup({}, () => time);
+    try {
+      const root = await t.root();
+      const project = await teamProject(t, root, []);
+      const post = (url: string, payload: unknown) => t.call({ method: 'POST', url, cookie: root.cookie, payload });
+      const { secret } = (await post('/me/totp/setup', { password: ROOT.password })).json<{ secret: string }>();
+      const nextCode = () => totpCode(secret, Math.floor((time += 30_000) / 30_000));
+      expect((await post('/me/totp/enable', { code: nextCode() })).statusCode).toBe(200);
+
+      const path = `/projects/${project}/backup`;
+      expect((await post(`${path}/export`, { password: ROOT.password })).json()).toEqual({ error: 'TOTP_REQUIRED' });
+      const exported = await post(`${path}/export`, { password: ROOT.password, code: nextCode() });
+      expect(exported.statusCode).toBe(200);
+      const body = { password: ROOT.password, archive: exported.json<unknown>() };
+      expect((await post(`${path}/import`, body)).json()).toEqual({ error: 'TOTP_REQUIRED' });
+      expect((await post(`${path}/import`, { ...body, code: nextCode() })).statusCode).toBe(200);
     } finally { await t.app.close(); }
   });
 

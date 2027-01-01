@@ -403,4 +403,30 @@ export const migrations: readonly Migration[] = Object.freeze([
       WHERE l.action = 'user.invited' AND l.target_id = v.id;
     `,
   },
+  {
+    // Times are epoch milliseconds, as in rate_limits; 0 means never. Keys are SHA-256 digests.
+    version: '018_login_locks',
+    sql: `
+      CREATE TABLE login_guards (
+        key_hash TEXT PRIMARY KEY,
+        email_hash TEXT NOT NULL,
+        failures INTEGER NOT NULL DEFAULT 0,
+        locked_until BIGINT NOT NULL DEFAULT 0,
+        last_attempt_at BIGINT NOT NULL,
+        trusted_until BIGINT NOT NULL DEFAULT 0
+      );
+      CREATE INDEX login_guards_email_idx ON login_guards (email_hash);
+      CREATE TABLE login_locks (
+        id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        locked_at BIGINT NOT NULL,
+        locked_until BIGINT NOT NULL
+      );
+      CREATE INDEX login_locks_time_idx ON login_locks (locked_at);
+      CREATE TABLE login_lock_views (
+        user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+        seen_up_to BIGINT NOT NULL
+      );
+    `,
+  },
 ]);

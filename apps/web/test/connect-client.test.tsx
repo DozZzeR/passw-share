@@ -29,6 +29,7 @@ describe('Connect client panel', () => {
     const downloadLink = screen.getByRole('link', { name: 'Download Chrome extension (.zip)' });
     expect(downloadLink).toHaveAttribute('href', '/downloads/passwshare-extension.zip');
 
+    await user.type(screen.getByLabelText('Current password'), 'my-password');
     await user.click(screen.getByRole('button', { name: 'Show QR code to connect (60 s)' }));
     const connectEl = await screen.findByTestId('connect-string');
     const expectedString = `passwshare://connect?api=${encodeURIComponent(expectedApi)}&code=${encodeURIComponent('connect-code-1234567890abcdef')}`;

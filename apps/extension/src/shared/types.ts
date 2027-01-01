@@ -120,7 +120,7 @@ export interface SessionStatus {
 
 export type ExtRequest =
   | { type: 'GET_BACKUP_RIGHTS'; projectId: Id; profileId?: Id }
-  | { type: 'VAULT_BACKUP'; action: 'import' | 'export'; projectId: Id; password: string; archive?: unknown; profileId?: Id }
+  | { type: 'VAULT_BACKUP'; action: 'import' | 'export'; projectId: Id; password: string; code?: string; archive?: unknown; profileId?: Id }
   | { type: 'GET_PERSONAL_LAYOUT'; profileId?: Id }
   | { type: 'SAVE_PERSONAL_LAYOUT'; layout: SavedLayout; profileId?: Id }
   | { type: 'GET_WEB_APP_URL'; profileId: Id }

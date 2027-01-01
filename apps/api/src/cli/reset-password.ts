@@ -3,10 +3,12 @@ import { Writable } from 'node:stream';
 import { pathToFileURL } from 'node:url';
 import { createVaultCrypto, DomainError, VaultService } from '@passw-share/core';
 import { Pool } from 'pg';
+import { PostgresLoginGuardStore } from '../db/postgres-login-guard-store.js';
 import { PostgresVaultStore } from '../db/postgres-vault-store.js';
 import { parseServerEnv } from '../env.js';
 import { hashPassword } from '../security/auth-crypto.js';
 import { AGENT_EMAIL_DOMAIN } from '../services/agent-service.js';
+import { forgetLoginFailures } from '../services/login-guard.js';
 
 const MIN_PASSWORD = 12;
 const MAX_PASSWORD = 1024;
@@ -55,6 +57,7 @@ if (isEntrypoint) {
     const settings = parseServerEnv(process.env);
     pool = new Pool({ connectionString: settings.databaseUrl });
     await resetPassword(new VaultService(new PostgresVaultStore(pool), createVaultCrypto(settings.keyRing)), email, password);
+    await forgetLoginFailures(new PostgresLoginGuardStore(pool), email);
     process.stdout.write('Password changed. All sessions of this user are signed out.\n');
   } catch (error) {
     const message = error instanceof DomainError ? error.code : (error instanceof Error ? error.message : 'RESET_FAILED');

@@ -2,11 +2,11 @@ import type { FastifyInstance, FastifyReply } from 'fastify';
 import type { Services } from '../app.js';
 import { requireHumanAuth } from '../http/auth-plugin.js';
 import { clearedCookie, sessionCookie } from '../http/cookies.js';
-import { changePasswordBody, connectCodeExchangeBody, inviteBody, loginBody, refreshBody, registerBody,
+import { changePasswordBody, connectCodeBody, connectCodeExchangeBody, idParams, loginLocksSeenBody, inviteBody, loginBody, refreshBody, registerBody,
   totpDisableBody, totpEnableBody, totpSetupBody,
 } from './schemas.js';
 
-export function authRoutes(app: FastifyInstance, { auth, config, totp }: Services): void {
+export function authRoutes(app: FastifyInstance, { auth, config, loginGuard, totp }: Services): void {
   const clearCookie = (reply: FastifyReply) =>
     reply.header('Set-Cookie', clearedCookie(config.cookieName, config.secureCookies));
 
@@ -14,6 +14,27 @@ export function authRoutes(app: FastifyInstance, { auth, config, totp }: Service
     const { user } = requireHumanAuth(request);
     const { email } = inviteBody.parse(request.body);
     return reply.status(201).send(await auth.invite(user.id, email));
+  });
+
+  app.get('/auth/invitations', async (request) => auth.listInvitations(requireHumanAuth(request).userId));
+
+  app.delete('/auth/invitations/:id', async (request, reply) => {
+    const { userId } = requireHumanAuth(request);
+    await auth.revokeInvitation(userId, idParams.parse(request.params).id);
+    return reply.status(204).send();
+  });
+
+  app.get('/me/login-locks', async (request) => {
+    const notices = await loginGuard.notices(requireHumanAuth(request).userId);
+    return notices.map(({ lockedAt, lockedUntil, ...who }) => ({
+      ...who, lockedAt: new Date(lockedAt).toISOString(), lockedUntil: new Date(lockedUntil).toISOString(),
+    }));
+  });
+
+  app.post('/me/login-locks/seen', async (request, reply) => {
+    const { userId } = requireHumanAuth(request);
+    await loginGuard.dismiss(userId, Date.parse(loginLocksSeenBody.parse(request.body).lockedAt));
+    return reply.status(204).send();
   });
 
   app.post('/auth/register', async (request, reply) => {
@@ -77,7 +98,7 @@ export function authRoutes(app: FastifyInstance, { auth, config, totp }: Service
 
   app.post('/auth/connect-codes', async (request, reply) => {
     const session = requireHumanAuth(request);
-    return reply.status(201).send(await auth.createConnectCode(session.userId));
+    return reply.status(201).send(await auth.createConnectCode(session.userId, connectCodeBody.parse(request.body)));
   });
 
   app.post('/auth/connect-codes/exchange', async (request) => {

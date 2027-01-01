@@ -34,7 +34,7 @@ function normalizeSlug(value: string) {
   return value.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
 }
 
-export function createBackupService(store: VaultStore, crypto: VaultCrypto, { vault, limiter, config }: Services, layouts: LayoutStore) {
+export function createBackupService(store: VaultStore, crypto: VaultCrypto, { vault, limiter, config, totp }: Services, layouts: LayoutStore) {
   return {
     async authorizeServer(user: { id: string; systemRole: string }, action: 'backup' | 'restore') {
       await limiter.consume('server-backup:' + user.id, config.loginLimit);
@@ -60,10 +60,12 @@ export function createBackupService(store: VaultStore, crypto: VaultCrypto, { va
       password: string,
       archive?: z.infer<typeof archiveBody>,
       prechecked = false,
+      code?: string,
     ) {
       if (!prechecked) await limiter.consume('backup:' + userId, config.loginLimit);
       const actor = await vault.getUser(userId);
       if (!actor || actor.status !== 'active' || !await verifyPassword(password, actor.passwordHash)) throw new DomainError('FORBIDDEN');
+      await totp.verify(userId, code);
       return store.withLocks([`project:${projectId}`], async () => {
         const permission = rights(await store.read({ projects: [projectId] }), projectId, userId, personalOnly, config.allowPersonalVaults);
         if (!permission[action]) throw new DomainError('FORBIDDEN');

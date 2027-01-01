@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { SharedIcon } from '../../../shared/icons.jsx';
 import { AdminPanel } from '../features/audit';
-import { AuthProvider, AuthScreen, ChangePasswordForm, ConnectClientPanel, TwoFactorPanel, useAuth } from '../features/auth';
+import { AuthProvider, AuthScreen, ChangePasswordForm, ConnectClientPanel, LoginLockNotice, TwoFactorPanel, useAuth } from '../features/auth';
 import { PendingTransferNotice, ProjectAgents, VaultAccessPanel } from '../features/sharing';
 import { ALL_SECRETS_ID, NewVaultDialog, VaultView } from '../features/vault';
 import type { Project, PublicUser } from '../shared/model/types';
@@ -111,6 +111,7 @@ function Workspace({ user, onLogout }: { user: PublicUser; onLogout: () => void 
         onLogout={onLogout}
       />
       <main className="pws-shell__main">
+        <LoginLockNotice userId={user.id} />
         {/* Keyed by path: moving elsewhere also clears a crashed page. */}
         <ErrorBoundary key={route.page === 'vault' ? `vault:${route.id}` : path}>{page(route)}</ErrorBoundary>
       </main>

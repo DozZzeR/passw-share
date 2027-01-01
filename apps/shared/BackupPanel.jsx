@@ -12,6 +12,13 @@ export function summarizeImport(result) {
   return parts.join('; ') + '.';
 }
 
+/** Codes of the web app's and the extension's errors; any other error shows its own message. */
+const refusals = {
+  FORBIDDEN: 'Current account password is incorrect.',
+  TOTP_REQUIRED: 'Two-factor sign-in is on: enter a code as well.',
+  TOTP_INVALID: 'That code is wrong or already used. Wait for the next one and retry.',
+};
+
 /**
  * The account password only authorizes the request on the server. The file is always sealed with a
  * separate backup passphrase that never leaves the browser. Download and Restore are two tabs; a tab
@@ -28,6 +35,8 @@ export function BackupForm({ run, allowExport, allowImport, onRestore }) {
     const form = event.currentTarget;
     const fields = new FormData(form);
     const password = String(fields.get('password') || '');
+    const code = String(fields.get('code') || '').trim();
+    const proof = { password, ...(code ? { code } : {}) };
     const passphrase = String(fields.get('archivePassword') || '');
     setBusy(true);
     setMessage('');
@@ -36,7 +45,7 @@ export function BackupForm({ run, allowExport, allowImport, onRestore }) {
         const file = fields.get('file');
         if (!file?.size) throw new Error('Select a backup file.');
         const archive = await openArchive(file, passphrase);
-        const result = await run('import', { password, archive });
+        const result = await run('import', { ...proof, archive });
         setMessage(summarizeImport(result));
         onRestore();
       } else {
@@ -44,7 +53,7 @@ export function BackupForm({ run, allowExport, allowImport, onRestore }) {
           throw new Error('Use at least ' + MIN_BACKUP_PASSPHRASE + ' characters for the backup passphrase.');
         }
         if (passphrase === password) throw new Error('The backup passphrase must differ from your account password.');
-        const archive = await run('export', { password });
+        const archive = await run('export', proof);
         const url = URL.createObjectURL(await sealArchive(archive, passphrase));
         try {
           const a = globalThis.document.createElement('a');
@@ -56,7 +65,7 @@ export function BackupForm({ run, allowExport, allowImport, onRestore }) {
       }
       form.reset();
       setFileName('');
-    } catch (error) { setMessage(error instanceof Error ? error.message : 'Backup failed.'); }
+    } catch (error) { setMessage(refusals[error?.code] ?? (error instanceof Error ? error.message : 'Backup failed.')); }
     finally { setBusy(false); }
   }
   if (!allowExport && !allowImport) return null;
@@ -74,6 +83,8 @@ export function BackupForm({ run, allowExport, allowImport, onRestore }) {
     </label>}
     <label className="pws-field"><span className="pws-field__label">Current account password</span>
       <input className="pws-input" name="password" type="password" autoComplete="current-password" required /></label>
+    <label className="pws-field"><span className="pws-field__label">Two-factor code, if you use one</span>
+      <input className="pws-input" name="code" type="text" autoComplete="one-time-code" maxLength={64} spellCheck={false} /></label>
     <label className="pws-field"><span className="pws-field__label">Backup passphrase</span>
       <input className="pws-input" name="archivePassword" type="password" autoComplete="off" required
         placeholder={restoring ? 'Passphrase of the file' : 'At least ' + MIN_BACKUP_PASSPHRASE + ' characters'} /></label>

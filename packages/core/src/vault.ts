@@ -112,8 +112,8 @@ export interface AddProjectMember {
 
 /** Audit actions that callers outside the vault (the auth layer) may record. */
 export type ExternalAuditAction =
-  | 'auth.login' | 'auth.login_failed' | 'auth.logout' | 'auth.connect_code_issued' | 'auth.refresh_replayed'
-  | 'user.invited' | 'user.totp_enabled' | 'user.totp_disabled' | 'user.totp_recovery_used'
+  | 'auth.login' | 'auth.login_failed' | 'auth.password_accepted' | 'auth.login_locked' | 'auth.logout' | 'auth.connect_code_issued' | 'auth.refresh_replayed'
+  | 'user.invited' | 'user.invitation_revoked' | 'user.totp_enabled' | 'user.totp_disabled' | 'user.totp_recovery_used'
   | 'project.role_requested' | 'project.role_request_approved' | 'project.role_request_rejected'
   | 'project.transfer_requested' | 'project.transfer_cancelled'
   | 'server.backup_requested' | 'server.restore_requested'
@@ -229,7 +229,7 @@ function isAdmin(user: User | undefined): user is User {
 }
 
 const externalAuditActions: readonly AuditAction[] = [
-  'auth.login', 'auth.login_failed', 'auth.logout', 'auth.connect_code_issued', 'auth.refresh_replayed',
+  'auth.login', 'auth.login_failed', 'auth.password_accepted', 'auth.login_locked', 'auth.logout', 'user.invitation_revoked', 'auth.connect_code_issued', 'auth.refresh_replayed',
   'server.backup_requested', 'server.restore_requested', 'user.invited', 'user.totp_enabled', 'user.totp_disabled', 'user.totp_recovery_used', 'agent.created', 'agent.status_changed', 'agent.key_created', 'agent.key_revoked',
   'project.role_requested', 'project.role_request_approved', 'project.role_request_rejected',
   'project.transfer_requested', 'project.transfer_cancelled',
@@ -561,6 +561,19 @@ export class VaultService {
   /** Deleted accounts are tombstones for the audit trail and are not listed. */
   async listUsers(actorId: Id): Promise<User[]> {
     return queryUsers(await this.store.read({ projects: [] }), actorId).filter((user) => user.status !== 'deleted');
+  }
+
+  /** People whose sign-in trouble concerns the actor: all for a server admin, else own members and the actor. */
+  async listSupervisedUsers(actorId: Id): Promise<User[]> {
+    const snapshot = await this.store.read({ projects: 'all', secrets: {}, envelopes: false });
+    const actor = snapshot.users.get(actorId);
+    if (actor?.status !== 'active') return [];
+    const managed = new Set(snapshot.projectMembers
+      .filter((member) => member.userId === actorId && member.role === 'project_admin').map((member) => member.projectId));
+    const ids = new Set([actorId, ...snapshot.projectMembers
+      .filter((member) => managed.has(member.projectId)).map((member) => member.userId)]);
+    return [...snapshot.users.values()]
+      .filter((user) => user.status !== 'deleted' && (isAdmin(actor) || ids.has(user.id)));
   }
 
   /** Admins and super admins: grant or withdraw the right to create shared projects. */

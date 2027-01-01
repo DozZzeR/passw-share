@@ -1,7 +1,7 @@
 import type { ReactElement } from 'react';
 export interface ImportResult { imported: number; skipped: number; foldersSkipped?: number }
 export interface BackupProps {
-  run(action: 'export' | 'import', body: { password: string; archive?: unknown }): Promise<unknown>;
+  run(action: 'export' | 'import', body: { password: string; code?: string; archive?: unknown }): Promise<unknown>;
   allowExport: boolean;
   allowImport: boolean;
   onRestore(): void;

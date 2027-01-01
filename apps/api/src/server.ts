@@ -12,6 +12,7 @@ import { runMigrations } from './db/migrate.js';
 import { PostgresAgentStore } from './db/postgres-agent-store.js';
 import { PostgresConnectCodeStore, PostgresInviteStore, PostgresSessionStore } from './db/postgres-auth-stores.js';
 import { PostgresVaultStore } from './db/postgres-vault-store.js';
+import { PostgresLoginGuardStore } from './db/postgres-login-guard-store.js';
 import { PostgresTotpStore } from './db/postgres-totp-store.js';
 import { pruneExpired } from './db/maintenance.js';
 import { PostgresRateLimitStore } from './db/postgres-rate-limit-store.js';
@@ -77,6 +78,7 @@ export async function startServer(options: StartServerOptions = {}): Promise<Run
       store, crypto, sessions, invites, connectCodes, agents, config: settings.apiConfig,
       rateLimits: new PostgresRateLimitStore(pool),
       totp: new PostgresTotpStore(pool),
+      loginGuard: new PostgresLoginGuardStore(pool),
       healthCheck: () => store.ping(),
       logger: options.logger ?? true,
       trustProxy: toFastifyTrustProxy(settings.trustProxy),

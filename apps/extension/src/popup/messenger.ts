@@ -1,3 +1,4 @@
+import { formatWait } from '../../../shared/wait.mjs';
 import type { ExtRequest, ExtResponse } from '../shared/types.js';
 import { extractFillableHostname, extractSafeTabOrigin, originPermissionPattern } from '../shared/url.js';
 
@@ -85,7 +86,7 @@ export function formatPopupError(error: unknown): string {
     if (error.code === 'FORBIDDEN') return 'You do not have permission for this action.';
     if (error.code === 'RATE_LIMITED') {
       return error.retryAfterSeconds
-        ? `Too many requests. Retry in ${error.retryAfterSeconds} s.`
+        ? `Too many requests. Retry in ${formatWait(error.retryAfterSeconds)}.`
         : 'Too many requests. Please wait.';
     }
     return `Error: ${error.code}`;
