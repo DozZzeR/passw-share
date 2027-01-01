@@ -124,6 +124,9 @@ export function initContentScript(doc: Document, sendMessage: SendMessage): Cont
   };
 
   const onSubmit = (event: Event) => {
+    // A page script must not be able to plant a login to save with a synthetic event. It can still call
+    // requestSubmit(), so the save form always shows the site and the login.
+    if (!event.isTrusted) return;
     const form = event.target;
     if (!(form instanceof HTMLFormElement)) return;
     const creds = findSubmitCredentials(form, seenPasswordInputs);

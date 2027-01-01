@@ -118,6 +118,9 @@ export interface SessionStatus {
   neverSaveDomains?: string[];
 }
 
+/** Same minimum as the account password: the encrypted vault can be guessed offline. */
+export const MASTER_PASSWORD_MIN_LENGTH = 12;
+
 export type ExtRequest =
   | { type: 'GET_BACKUP_RIGHTS'; projectId: Id; profileId?: Id }
   | { type: 'VAULT_BACKUP'; action: 'import' | 'export'; projectId: Id; password: string; code?: string; archive?: unknown; profileId?: Id }

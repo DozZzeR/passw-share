@@ -85,6 +85,22 @@ export type { RateLimitStore } from './services/rate-limiter.js';
 export type { ConnectCodeStore, InviteStore, SessionStore } from './services/auth-stores.js';
 
 /** Builds a fully wired app without listening; callers decide whether to `listen()` or `inject()`. */
+/** Request lines keep the path only: a query names the sites people look up passwords for. */
+function withoutQueryStrings(logger: NonNullable<FastifyServerOptions['logger']>): NonNullable<FastifyServerOptions['logger']> {
+  if (logger === false) return false;
+  const options = logger === true ? {} : logger;
+  return {
+    ...options,
+    serializers: {
+      ...options.serializers,
+      req: (request) => ({
+        method: request.method, url: request.url.split('?', 1)[0]!, host: request.host,
+        remoteAddress: request.ip, remotePort: request.socket.remotePort ?? 0,
+      }),
+    },
+  };
+}
+
 export function buildApp(deps: AppDeps): FastifyInstance {
   const config = resolveConfig(deps.config);
   const now = deps.now ?? Date.now;
@@ -107,7 +123,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   };
 
   const app = Fastify({
-    logger: deps.logger ?? false,
+    logger: withoutQueryStrings(deps.logger ?? false),
     bodyLimit: 64 * 1024,
     trustProxy: deps.trustProxy ?? false,
   });

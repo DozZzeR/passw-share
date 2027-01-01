@@ -616,6 +616,42 @@ describe('Background Service Worker isolation, refresh mutex & domain binding', 
     await expect(restartedClient.listProjects()).rejects.toMatchObject({ code: 'AUTHENTICATION_FAILED' });
   }, 15_000);
 
+  it('requires a 12-character master password and re-encrypts an older vault at the next unlock', async () => {
+    const settingsStore = createSettingsStore(memoryStorage());
+    const sessionStore = createSessionStore(memoryStorage());
+    const lock = createVaultLockManager(settingsStore, sessionStore);
+    await expect(lock.setUnlockMode('master_password', { masterPassword: 'elevenchars' }, {})).rejects.toThrow('WEAK_MASTER_PASSWORD');
+    expect((await settingsStore.load()).unlockMode).toBe('session');
+
+    // A vault as the previous version wrote it: 210,000 iterations, a password of 8 characters.
+    const entries = [{ profileId: DEFAULT_PROFILE_ID, apiBaseUrl: 'https://vault.test/api', refreshToken: 'rt', user: sampleUser }];
+    const b64 = (bytes: Uint8Array) => Buffer.from(bytes).toString('base64');
+    const salt = crypto.getRandomValues(new Uint8Array(16));
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const encode = (text: string) => new TextEncoder().encode(text);
+    const base = await crypto.subtle.importKey('raw', encode('12345678'), 'PBKDF2', false, ['deriveKey']);
+    const key = await crypto.subtle.deriveKey(
+      { name: 'PBKDF2', hash: 'SHA-256', salt, iterations: 210_000 }, base, { name: 'AES-GCM', length: 256 }, false, ['encrypt'],
+    );
+    const ciphertext = new Uint8Array(await crypto.subtle.encrypt(
+      { name: 'AES-GCM', iv, additionalData: encode('passwshare-ext-vault-v1') }, key, encode(JSON.stringify({ entries })),
+    ));
+    const old = { v: 1 as const, saltB64: b64(salt), ivB64: b64(iv), ciphertextB64: b64(ciphertext) };
+    await settingsStore.setUnlockSettings({ unlockMode: 'master_password', encryptedVault: old });
+
+    await expect(lock.unlockWithMasterPassword('87654321', lock.generation())).rejects.toThrow('INVALID_MASTER_PASSWORD');
+    expect((await settingsStore.load()).encryptedVault).toEqual(old);
+    expect(await lock.unlockWithMasterPassword('12345678', lock.generation())).toEqual(entries);
+    const upgraded = (await settingsStore.load()).encryptedVault!;
+    expect(upgraded.v).toBe(2);
+    expect(upgraded.saltB64).not.toBe(old.saltB64);
+
+    // What is saved after the upgrade opens with the same password.
+    await lock.persistRefreshEntries([{ ...entries[0]!, refreshToken: 'rt-2' }]);
+    await lock.lockNow();
+    expect((await lock.unlockWithMasterPassword('12345678', lock.generation()))[0]!.refreshToken).toBe('rt-2');
+  }, 15_000);
+
   it('rejects REVEAL_FOR_FILL if the active profile switches during the final post-reveal domain verification', async () => {
     const local = memoryStorage();
     const session = memoryStorage();

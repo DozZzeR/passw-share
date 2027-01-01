@@ -4,6 +4,7 @@ import { Pool } from 'pg';
 import type { FastifyInstance, LightMyRequestResponse } from 'fastify';
 import { expect } from 'vitest';
 import { buildApp } from '../src/app.js';
+import type { AppDeps } from '../src/app.js';
 import { runMigrations } from '../src/db/migrate.js';
 import { PostgresRoleRequestStore } from '../src/db/postgres-role-request-store.js';
 import { PostgresProjectTransferStore } from '../src/db/postgres-project-transfer-store.js';
@@ -58,14 +59,14 @@ async function vaultStore(root: User) {
   return { store, pg: { invites: new PostgresInviteStore(pool, store), loginGuard: new PostgresLoginGuardStore(pool) }, roleRequests: new PostgresRoleRequestStore(pool), transferStore: new PostgresProjectTransferStore(pool), totpStore: new PostgresTotpStore(pool) };
 }
 
-export async function setup(config: Partial<ApiConfig> = {}, now?: () => number) {
+export async function setup(config: Partial<ApiConfig> = {}, now?: () => number, logger?: AppDeps['logger']) {
   const { store, pg, roleRequests, transferStore, totpStore } = await vaultStore({
     id: ROOT.id, email: ROOT.email, name: 'Root', passwordHash: await hashPassword(ROOT.password),
     systemRole: 'super_admin', status: 'active',
   });
   const crypto = createVaultCrypto(new KeyRing({ 1: Buffer.alloc(32, 7) }, 1));
   const app = buildApp({
-    store, crypto, totp: totpStore, transfers: transferStore, ...(roleRequests ? { roleRequests } : {}), ...pg, ...(now ? { now } : {}),
+    store, crypto, totp: totpStore, transfers: transferStore, ...(roleRequests ? { roleRequests } : {}), ...pg, ...(now ? { now } : {}), ...(logger ? { logger } : {}),
     config: { allowedOrigins: [ORIGIN], secureCookies: false, ...config },
   });
 

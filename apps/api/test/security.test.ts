@@ -185,3 +185,17 @@ describe('rate limiting', () => {
     expect((await call({ method: 'POST', url: '/auth/connect-codes/exchange', payload: { code } })).statusCode).toBe(401);
   }, 30_000);
 });
+
+describe('request log', () => {
+  it('keeps the path and drops the query, which names the site looked up', async () => {
+    let log = '';
+    const { call, root } = await setup({}, undefined, { stream: { write: (line: string) => { log += line; } } });
+    const admin = await root();
+    expect((await call({ method: 'GET', url: '/secrets?domain=private-host.example', bearer: admin.bearer })).statusCode).toBe(200);
+    await call({ method: 'GET', url: '/no-such-page?domain=private-host.example' });
+    expect(log).toContain('"url":"/secrets"');
+    expect(log).toContain('"url":"/no-such-page"');
+    expect(log).toContain('"remoteAddress"');
+    expect(log).not.toContain('private-host');
+  });
+});

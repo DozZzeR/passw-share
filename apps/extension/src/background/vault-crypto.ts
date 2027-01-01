@@ -1,10 +1,12 @@
 import type { Id, PublicUser } from '../shared/types.js';
 
-const PBKDF2_ITERATIONS = 210_000;
+/** PBKDF2-SHA256 iterations by vault version. Version 1 is only read, and re-encrypted at the next unlock. */
+const PBKDF2_ITERATIONS = { 1: 210_000, 2: 600_000 } as const;
+export const VAULT_VERSION = 2;
 const VAULT_AAD = 'passwshare-ext-vault-v1';
 
 export interface EncryptedTokenVault {
-  v: 1;
+  v: 1 | 2;
   saltB64: string;
   ivB64: string;
   ciphertextB64: string;
@@ -43,13 +45,15 @@ function fromBase64(b64: string): Uint8Array<ArrayBuffer> {
   return out;
 }
 
-export async function deriveVaultKey(masterPassword: string, salt: Uint8Array<ArrayBuffer>): Promise<CryptoKey> {
+export async function deriveVaultKey(
+  masterPassword: string, salt: Uint8Array<ArrayBuffer>, version: EncryptedTokenVault['v'] = VAULT_VERSION,
+): Promise<CryptoKey> {
   const subtle = globalThis.crypto?.subtle;
   if (!subtle) throw new Error('CRYPTO_UNAVAILABLE');
   const encoded = new TextEncoder().encode(masterPassword);
   const baseKey = await subtle.importKey('raw', encoded, 'PBKDF2', false, ['deriveKey']);
   return subtle.deriveKey(
-    { name: 'PBKDF2', hash: 'SHA-256', salt, iterations: PBKDF2_ITERATIONS },
+    { name: 'PBKDF2', hash: 'SHA-256', salt, iterations: PBKDF2_ITERATIONS[version] },
     baseKey,
     { name: 'AES-GCM', length: 256 },
     false,
@@ -70,18 +74,18 @@ export async function encryptWithKey(
   const aad = new TextEncoder().encode(VAULT_AAD);
   const ciphertext = new Uint8Array(await subtle.encrypt({ name: 'AES-GCM', iv, additionalData: aad }, key, plaintext));
   return {
-    v: 1,
+    v: VAULT_VERSION,
     saltB64: toBase64(salt),
     ivB64: toBase64(iv),
     ciphertextB64: toBase64(ciphertext),
   };
 }
 
+/** Does not judge the password: a vault made under an older, shorter minimum must stay upgradable. */
 export async function encryptTokenBundle(
   masterPassword: string,
   bundle: PersistedTokenBundle,
 ): Promise<{ vault: EncryptedTokenVault; key: CryptoKey; salt: Uint8Array<ArrayBuffer> }> {
-  if (masterPassword.length < 8) throw new Error('WEAK_MASTER_PASSWORD');
   const salt = new Uint8Array(new ArrayBuffer(16));
   globalThis.crypto.getRandomValues(salt);
   const key = await deriveVaultKey(masterPassword, salt);
@@ -99,7 +103,7 @@ export async function decryptTokenBundle(
     const salt = fromBase64(vault.saltB64);
     const iv = fromBase64(vault.ivB64);
     const ciphertext = fromBase64(vault.ciphertextB64);
-    const key = await deriveVaultKey(masterPassword, salt);
+    const key = await deriveVaultKey(masterPassword, salt, vault.v);
     const aad = new TextEncoder().encode(VAULT_AAD);
     const plainBuf = await subtle.decrypt({ name: 'AES-GCM', iv, additionalData: aad }, key, ciphertext);
     const parsed = JSON.parse(new TextDecoder().decode(plainBuf)) as Partial<PersistedTokenBundle>;
@@ -113,7 +117,7 @@ export async function decryptTokenBundle(
 export function isEncryptedTokenVault(value: unknown): value is EncryptedTokenVault {
   if (typeof value !== 'object' || value === null) return false;
   const v = value as Record<string, unknown>;
-  return v.v === 1 &&
+  return (v.v === 1 || v.v === 2) &&
     typeof v.saltB64 === 'string' &&
     typeof v.ivB64 === 'string' &&
     typeof v.ciphertextB64 === 'string';

@@ -243,7 +243,12 @@ describe('Content script closed Shadow DOM, green corner trigger & explicit-only
     // Simulate user clicking show-password eye toggle on both current and new password fields before submit.
     (document.getElementById('p-cur') as HTMLInputElement).type = 'text';
     (document.getElementById('p-new') as HTMLInputElement).type = 'text';
-    document.getElementById('f-change')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    const change = document.getElementById('f-change') as HTMLFormElement;
+    change.addEventListener('submit', (event) => event.preventDefault());
+    // An event made by a page script stages nothing, a real submit does.
+    change.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+    expect(staged).toEqual([]);
+    change.requestSubmit();
     expect(staged).toEqual([{ type: 'STAGE_PENDING_SAVE', username: '', password: 'brand-new-pw' }]);
     c1.destroy();
 
@@ -291,8 +296,9 @@ describe('Content script closed Shadow DOM, green corner trigger & explicit-only
       return { ok: true, data: null as T };
     };
     const form = document.getElementById('f-auto') as HTMLFormElement;
+    form.addEventListener('submit', (event) => event.preventDefault());
     document.getElementById('p-a')!.addEventListener('input', () => {
-      form.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+      form.requestSubmit();
     });
     const c2 = initContentScript(document, sendAuto);
     await new Promise((r) => setTimeout(r, 10));

@@ -1,4 +1,5 @@
 import { formatWait } from '../../../shared/wait.mjs';
+import { MASTER_PASSWORD_MIN_LENGTH } from '../shared/types.js';
 import type { ExtRequest, ExtResponse } from '../shared/types.js';
 import { extractFillableHostname, extractSafeTabOrigin, originPermissionPattern } from '../shared/url.js';
 
@@ -75,7 +76,7 @@ export function formatPopupError(error: unknown): string {
     if (error.code === 'INVALID_SECRET_URL') return 'Enter a valid HTTP(S) URL without embedded credentials.';
     if (error.code === 'INVALID_CONNECT_STRING') return 'Paste a valid connect string starting with passwshare://connect?...';
     if (error.code === 'INVALID_MASTER_PASSWORD') return 'Incorrect master password.';
-    if (error.code === 'WEAK_MASTER_PASSWORD') return 'Master password must be at least 8 characters.';
+    if (error.code === 'WEAK_MASTER_PASSWORD') return `Master password must be at least ${MASTER_PASSWORD_MIN_LENGTH} characters.`;
     if (error.code === 'LOCKED') return 'Vault is locked. Unlock with your master password or sign in again.';
     if (error.code === 'PROFILE_CHANGED') return 'Active server changed. Re-open the menu to fill.';
     if (error.code === 'PENDING_SAVE_EXPIRED') return 'Pending login expired or changed. Please re-enter the password if you still want to save it.';
