@@ -1,5 +1,20 @@
+import type { VaultStore } from '@passw-share/core';
 import { describe, expect, it, vi } from 'vitest';
 import { ROOT, setup } from './helpers.js';
+
+/** Counts the vault snapshots `run` takes. Postgres lists secrets with a query of its own instead of `read`. */
+async function countSnapshots<T>(store: VaultStore, run: () => Promise<T>): Promise<{ result: T; snapshots: number }> {
+  const spies = [
+    vi.spyOn(store, 'read'),
+    ...(store.readSecretDirectory ? [vi.spyOn(store as Required<VaultStore>, 'readSecretDirectory')] : []),
+  ];
+  try {
+    const result = await run();
+    return { result, snapshots: spies.reduce((count, spy) => count + spy.mock.calls.length, 0) };
+  } finally {
+    for (const spy of spies) spy.mockRestore();
+  }
+}
 
 describe('AI Agent accounts, scoped API keys & read-only route ceiling', () => {
   it('enforces grant whitelist, read-only ceiling, audit trail, key revoke and disable->enable Kill Switch', async () => {
@@ -82,10 +97,9 @@ describe('AI Agent accounts, scoped API keys & read-only route ceiling', () => {
       },
     })).json<{ id: string }>();
 
-    const reads = vi.spyOn(t.store, 'read');
-    const listedSee = await t.call({ method: 'GET', url: '/secrets', bearer: apiKey });
-    expect(reads).toHaveBeenCalledTimes(1);
-    reads.mockRestore();
+    const { result: listedSee, snapshots } = await countSnapshots(t.store, () =>
+      t.call({ method: 'GET', url: '/secrets', bearer: apiKey }));
+    expect(snapshots).toBe(1);
     expect(listedSee.json<{ id: string }[]>().map((s) => s.id)).toEqual([allowedSecret.id]);
     expect((await t.call({ method: 'POST', url: `/secrets/${allowedSecret.id}/reveal`, bearer: apiKey })).statusCode).toBe(403);
     expect((await t.call({ method: 'POST', url: `/secrets/${hiddenSecret.id}/reveal`, bearer: apiKey })).statusCode).toBe(403);
@@ -194,11 +208,10 @@ describe('AI Agent accounts, scoped API keys & read-only route ceiling', () => {
         payload: { targetType: 'secret', targetId: extra.id, principalType: 'user', principalId: agent.userId, level: 'see' },
       });
     }
-    const multiReads = vi.spyOn(t.store, 'read');
-    const multiListed = await t.call({ method: 'GET', url: '/secrets', bearer: extraKey });
+    const { result: multiListed, snapshots: multiSnapshots } = await countSnapshots(t.store, () =>
+      t.call({ method: 'GET', url: '/secrets', bearer: extraKey }));
     expect(multiListed.json<unknown[]>()).toHaveLength(5);
-    expect(multiReads).toHaveBeenCalledTimes(1);
-    multiReads.mockRestore();
+    expect(multiSnapshots).toBe(1);
   }, 15_000);
 
   it('enforces dedicated agentRevealLimit with 429 and Retry-After', async () => {
