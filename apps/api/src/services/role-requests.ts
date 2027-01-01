@@ -2,8 +2,8 @@ import { DomainError } from '@passw-share/core';
 import type { AddProjectMember, Id, ProjectMember, ProjectRole, VaultService } from '@passw-share/core';
 
 /**
- * A member manager's request to put someone into a role that carries data grants. A project admin
- * (or super admin) approves it, which adds the member, or rejects it; the requester may withdraw it.
+ * A member manager's request to add someone to the project. A project admin approves it, which adds
+ * the member, or rejects it; the requester may withdraw it.
  */
 export interface RoleRequest {
   id: Id;
@@ -42,12 +42,13 @@ export interface RoleRequestView extends RoleRequest {
   name?: string;
   email?: string;
   requestedByName?: string;
+  /** For the project admin who decides: who invited this person to the server and when. */
+  invitedByName?: string;
+  invitedAt?: string;
 }
 
 export interface RoleRequestList {
-  /** Roles that carry data grants in this project: a member manager requests these. */
-  grantedRoles: ProjectRole[];
-  /** Whether the caller approves and rejects requests (project admin or super admin). */
+  /** Whether the caller approves and rejects requests (project admin). */
   canApprove: boolean;
   requests: RoleRequestView[];
 }
@@ -65,10 +66,12 @@ export class RoleRequestService {
     const requests = await this.store.list(projectId);
     const named = await Promise.all(requests.map(async (request) => {
       const [user, by] = await Promise.all([this.vault.getUser(request.userId), this.vault.getUser(request.requestedBy)]);
+      const inviter = policy.canApprove && user?.invitedBy ? await this.vault.getUser(user.invitedBy) : undefined;
       return {
         ...request,
         ...(user ? { name: user.name, email: user.email } : {}),
         ...(by ? { requestedByName: by.name } : {}),
+        ...(inviter ? { invitedByName: inviter.name, invitedAt: user?.invitedAt } : {}),
       };
     }));
     return { ...policy, requests: named };

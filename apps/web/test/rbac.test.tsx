@@ -99,7 +99,7 @@ describe('RBAC / admin isolation', () => {
     expect(screen.queryByText('inv_once_abcdef0123456789')).not.toBeInTheDocument();
   });
 
-  it('lists directory users with role/self guards, explicit invited actions, and lets admin manage workspaces & groups', async () => {
+  it('lists directory users with role/self guards, explicit invited actions, and lets admin manage workspaces', async () => {
     const api = mockApi({
       ...sessionRoutes(adminUser),
       'GET /admin/users': reply([adminUser, otherAdmin, regularUser, invitedUser]),
@@ -111,9 +111,6 @@ describe('RBAC / admin isolation', () => {
         return reply({ ...base, status: (call.body as { status: PublicUser['status'] }).status });
       },
       'POST /workspaces': reply({ id: 'w9', kind: 'client', name: 'Globex' }, 201),
-      'POST /groups': reply({ id: 'grp2', name: 'Security', memberUserIds: [] }, 201),
-      'POST /groups/:id/members': reply({ id: 'grp1', name: 'DevOps', memberUserIds: ['u1', 'u2'] }),
-      'DELETE /groups/:id/members/:userId': reply({ id: 'grp1', name: 'DevOps', memberUserIds: ['u2'] }),
     });
     const user = userEvent.setup();
     render(<App />);
@@ -144,21 +141,7 @@ describe('RBAC / admin isolation', () => {
     await user.click(screen.getByRole('button', { name: 'Create workspace' }));
     expect(await screen.findByTestId('workspace-w9')).toHaveTextContent('Globex');
     expect(api.callsTo('POST', '/workspaces')[0]?.body).toEqual({ name: 'Globex', kind: 'client' });
-
-    // Create group & add/remove member (DELETE returns updated Group)
-    await user.click(navLink('Groups'));
-    await user.type(await screen.findByLabelText('Group name'), 'Security');
-    await user.click(screen.getByRole('button', { name: 'Create group' }));
-    expect(await screen.findByTestId('group-grp2')).toHaveTextContent('Security');
-
-    const devops = screen.getByTestId('group-grp1');
-    await user.type(within(devops).getByLabelText('Add user ID to DevOps'), 'u2');
-    await user.click(within(devops).getByRole('button', { name: 'Add to group' }));
-    expect(await within(devops).findByText('u2')).toBeInTheDocument();
-
-    await user.click(within(devops).getAllByRole('button', { name: 'Remove' })[0]!);
-    await waitFor(() => expect(within(devops).queryByText('u1')).not.toBeInTheDocument());
-    expect(api.callsTo('DELETE', '/groups/grp1/members/u1')).toHaveLength(1);
+    expect(screen.queryByRole('link', { name: 'Groups' })).not.toBeInTheDocument();
   });
 
   it('lets super_admin promote and demote user roles via PATCH /admin/users/:id/role', async () => {

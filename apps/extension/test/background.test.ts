@@ -359,17 +359,19 @@ describe('Background Service Worker isolation, refresh mutex & domain binding', 
     expect(await clearClipboardIfMatching(expected, salt, dummyDoc, navDenied)).toBe(false);
   });
 
-  it('parses connect strings safely, preserves prior session on failed exchange, and blocks content-script CONNECT_WITH_CODE', async () => {
-    expect(parseConnectString('passwshare://connect?api=https%3A%2F%2Fvault.example.test%2Fapi&code=0123456789abcdef')).toEqual({
+  it('parses connect strings safely, preserves prior session on a failed sign-in to another server, and blocks content-script LOGIN', async () => {
+    expect(parseConnectString('passwshare://connect?api=https%3A%2F%2Fvault.example.test%2Fapi&email=dana%40example.test')).toEqual({
       apiBaseUrl: 'https://vault.example.test/api',
-      code: '0123456789abcdef',
+      email: 'dana@example.test',
     });
+    // A phone's one-time code is not read, only the address is used.
     expect(parseConnectString('passwshare://connect?api=http%3A%2F%2Flocalhost%3A8080%2Fapi&code=0123456789abcdef')).toEqual({
       apiBaseUrl: 'http://localhost:8080/api',
-      code: '0123456789abcdef',
+      email: '',
     });
-    expect(() => parseConnectString('passwshare://connect?api=http%3A%2F%2Fevil.test%2Fapi&code=0123456789abcdef')).toThrow('HTTPS_REQUIRED');
-    expect(() => parseConnectString('passwshare://connect?api=https%3A%2F%2Fvault.test%2Fapi&code=short')).toThrow('INVALID_CONNECT_STRING');
+    expect(() => parseConnectString('passwshare://connect?api=http%3A%2F%2Fevil.test%2Fapi&email=a%40b.test')).toThrow('HTTPS_REQUIRED');
+    expect(() => parseConnectString('passwshare://connect?email=a%40b.test')).toThrow('INVALID_CONNECT_STRING');
+    expect(() => parseConnectString('https://vault.test/api')).toThrow('INVALID_CONNECT_STRING');
 
     const local = memoryStorage();
     const session = memoryStorage();
@@ -381,14 +383,14 @@ describe('Background Service Worker isolation, refresh mutex & domain binding', 
 
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
+      if (url === 'https://vault-b.example.test/api/auth/login') {
+        const body = JSON.parse(String(init?.body)) as { password: string };
+        if (body.password === 'wrong-pw') return jsonResponse({ error: 'AUTHENTICATION_FAILED' }, 401);
+        if (body.password === 'malformed-pw') return jsonResponse({}, 200);
+        return jsonResponse({ user: sampleUser, accessToken: 'new-at', refreshToken: 'new-rt' });
+      }
       if (url.endsWith('/auth/login')) {
         return jsonResponse({ user: sampleUser, accessToken: 'old-at', refreshToken: 'old-rt' });
-      }
-      if (url === 'https://vault-b.example.test/api/auth/connect-codes/exchange') {
-        const body = JSON.parse(String(init?.body)) as { code: string };
-        if (body.code === 'expired-code-123456') return jsonResponse({ error: 'AUTHENTICATION_FAILED' }, 401);
-        if (body.code === 'malformed-200-12345') return jsonResponse({}, 200);
-        return jsonResponse({ user: sampleUser, accessToken: 'new-at', refreshToken: 'new-rt' });
       }
       return jsonResponse({ error: 'NOT_FOUND' }, 404);
     }));
@@ -399,27 +401,27 @@ describe('Background Service Worker isolation, refresh mutex & domain binding', 
     await router({ type: 'SET_API_BASE_URL', url: 'https://vault-a.example.test/api' }, popupSender);
     await router({ type: 'LOGIN', email: 'alice@example.test', password: 'pw' }, popupSender);
 
-    // Content script cannot call CONNECT_WITH_CODE.
+    // Content script cannot sign in.
     expect(await router({
-      type: 'CONNECT_WITH_CODE', url: 'https://vault-b.example.test/api', code: 'valid-code-12345678',
+      type: 'LOGIN', url: 'https://vault-b.example.test/api', email: 'alice@example.test', password: 'right-pw',
     }, tabSender)).toEqual({ ok: false, error: 'FORBIDDEN' });
 
-    // Failed connect-code exchange (401 or malformed 200 {}) must preserve the previous valid session on vault-a.
+    // A failed sign-in (401 or malformed 200 {}) must preserve the previous valid session on vault-a.
     const failed = await router({
-      type: 'CONNECT_WITH_CODE', url: 'https://vault-b.example.test/api', code: 'expired-code-123456',
+      type: 'LOGIN', url: 'https://vault-b.example.test/api', email: 'alice@example.test', password: 'wrong-pw',
     }, popupSender);
     expect(failed).toEqual({ ok: false, error: 'AUTHENTICATION_FAILED', status: 401 });
     expect(await client.getStatus()).toMatchObject({ apiBaseUrl: 'https://vault-a.example.test/api', user: sampleUser });
 
     const malformed = await router({
-      type: 'CONNECT_WITH_CODE', url: 'https://vault-b.example.test/api', code: 'malformed-200-12345',
+      type: 'LOGIN', url: 'https://vault-b.example.test/api', email: 'alice@example.test', password: 'malformed-pw',
     }, popupSender);
     expect(malformed).toEqual({ ok: false, error: 'INTERNAL_ERROR', status: 200 });
     expect(await client.getStatus()).toMatchObject({ apiBaseUrl: 'https://vault-a.example.test/api', user: sampleUser });
 
-    // Successful exchange adds vault-b as a second profile while preserving vault-a's session.
+    // A successful one adds vault-b as a second profile while preserving vault-a's session.
     const ok = await router({
-      type: 'CONNECT_WITH_CODE', url: 'https://vault-b.example.test/api', code: 'valid-code-12345678',
+      type: 'LOGIN', url: 'https://vault-b.example.test/api', email: 'alice@example.test', password: 'right-pw',
     }, popupSender);
     expect(ok).toMatchObject({ ok: true, data: { apiBaseUrl: 'https://vault-b.example.test/api', user: sampleUser } });
     const status = await client.getStatus();
@@ -447,9 +449,7 @@ describe('Background Service Worker isolation, refresh mutex & domain binding', 
       const auth = (init?.headers as Record<string, string> | undefined)?.Authorization;
       if (
         url === 'http://localhost:8080/auth/login' ||
-        url === 'http://localhost:8080/auth/connect-codes/exchange' ||
-        url === 'https://vault.example.test/passwshare/auth/login' ||
-        url === 'https://vault.example.test/passwshare/auth/connect-codes/exchange'
+        url === 'https://vault.example.test/passwshare/auth/login'
       ) {
         return new Response('<!doctype html><html><body>SPA</body></html>', {
           status: 200,
@@ -476,18 +476,12 @@ describe('Background Service Worker isolation, refresh mutex & domain binding', 
     const popupSender = { id: RUNTIME_ID, url: 'chrome-extension://ext-runtime-1/popup.html' };
     const tabSender = { id: RUNTIME_ID, url: 'https://github.com/login', tab: { id: 7, url: 'https://github.com/login' } };
 
-    // Missing /api prefix (root or nested subpath) returns API_PATH_HINT for both login and connectWithCode.
+    // Missing /api prefix (root or nested subpath) returns API_PATH_HINT.
     expect(await router({
       type: 'LOGIN', url: 'http://localhost:8080', email: 'a@b.test', password: 'pw',
     }, popupSender)).toEqual({ ok: false, error: 'API_PATH_HINT', status: 200 });
     expect(await router({
-      type: 'CONNECT_WITH_CODE', url: 'http://localhost:8080', code: '0123456789abcdef',
-    }, popupSender)).toEqual({ ok: false, error: 'API_PATH_HINT', status: 200 });
-    expect(await router({
       type: 'LOGIN', url: 'https://vault.example.test/passwshare', email: 'a@b.test', password: 'pw',
-    }, popupSender)).toEqual({ ok: false, error: 'API_PATH_HINT', status: 200 });
-    expect(await router({
-      type: 'CONNECT_WITH_CODE', url: 'https://vault.example.test/passwshare', code: '0123456789abcdef',
     }, popupSender)).toEqual({ ok: false, error: 'API_PATH_HINT', status: 200 });
 
     // Sign into two independent servers.
@@ -620,6 +614,42 @@ describe('Background Service Worker isolation, refresh mutex & domain binding', 
     expect(resetStatus).toMatchObject({ unlockMode: 'session', locked: false, hasEncryptedVault: false, user: null });
     expect(await sessionStore.getAll()).toEqual({});
     await expect(restartedClient.listProjects()).rejects.toMatchObject({ code: 'AUTHENTICATION_FAILED' });
+  }, 15_000);
+
+  it('requires a 12-character master password and re-encrypts an older vault at the next unlock', async () => {
+    const settingsStore = createSettingsStore(memoryStorage());
+    const sessionStore = createSessionStore(memoryStorage());
+    const lock = createVaultLockManager(settingsStore, sessionStore);
+    await expect(lock.setUnlockMode('master_password', { masterPassword: 'elevenchars' }, {})).rejects.toThrow('WEAK_MASTER_PASSWORD');
+    expect((await settingsStore.load()).unlockMode).toBe('session');
+
+    // A vault as the previous version wrote it: 210,000 iterations, a password of 8 characters.
+    const entries = [{ profileId: DEFAULT_PROFILE_ID, apiBaseUrl: 'https://vault.test/api', refreshToken: 'rt', user: sampleUser }];
+    const b64 = (bytes: Uint8Array) => Buffer.from(bytes).toString('base64');
+    const salt = crypto.getRandomValues(new Uint8Array(16));
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const encode = (text: string) => new TextEncoder().encode(text);
+    const base = await crypto.subtle.importKey('raw', encode('12345678'), 'PBKDF2', false, ['deriveKey']);
+    const key = await crypto.subtle.deriveKey(
+      { name: 'PBKDF2', hash: 'SHA-256', salt, iterations: 210_000 }, base, { name: 'AES-GCM', length: 256 }, false, ['encrypt'],
+    );
+    const ciphertext = new Uint8Array(await crypto.subtle.encrypt(
+      { name: 'AES-GCM', iv, additionalData: encode('passwshare-ext-vault-v1') }, key, encode(JSON.stringify({ entries })),
+    ));
+    const old = { v: 1 as const, saltB64: b64(salt), ivB64: b64(iv), ciphertextB64: b64(ciphertext) };
+    await settingsStore.setUnlockSettings({ unlockMode: 'master_password', encryptedVault: old });
+
+    await expect(lock.unlockWithMasterPassword('87654321', lock.generation())).rejects.toThrow('INVALID_MASTER_PASSWORD');
+    expect((await settingsStore.load()).encryptedVault).toEqual(old);
+    expect(await lock.unlockWithMasterPassword('12345678', lock.generation())).toEqual(entries);
+    const upgraded = (await settingsStore.load()).encryptedVault!;
+    expect(upgraded.v).toBe(2);
+    expect(upgraded.saltB64).not.toBe(old.saltB64);
+
+    // What is saved after the upgrade opens with the same password.
+    await lock.persistRefreshEntries([{ ...entries[0]!, refreshToken: 'rt-2' }]);
+    await lock.lockNow();
+    expect((await lock.unlockWithMasterPassword('12345678', lock.generation()))[0]!.refreshToken).toBe('rt-2');
   }, 15_000);
 
   it('rejects REVEAL_FOR_FILL if the active profile switches during the final post-reveal domain verification', async () => {

@@ -118,16 +118,18 @@ export interface SessionStatus {
   neverSaveDomains?: string[];
 }
 
+/** Same minimum as the account password: the encrypted vault can be guessed offline. */
+export const MASTER_PASSWORD_MIN_LENGTH = 12;
+
 export type ExtRequest =
   | { type: 'GET_BACKUP_RIGHTS'; projectId: Id; profileId?: Id }
-  | { type: 'VAULT_BACKUP'; action: 'import' | 'export'; projectId: Id; password: string; archive?: unknown; profileId?: Id }
+  | { type: 'VAULT_BACKUP'; action: 'import' | 'export'; projectId: Id; password: string; code?: string; archive?: unknown; profileId?: Id }
   | { type: 'GET_PERSONAL_LAYOUT'; profileId?: Id }
   | { type: 'SAVE_PERSONAL_LAYOUT'; layout: SavedLayout; profileId?: Id }
   | { type: 'GET_WEB_APP_URL'; profileId: Id }
   | { type: 'GET_STATUS' }
   | { type: 'SET_API_BASE_URL'; url: string; label?: string; description?: string; profileId?: Id }
   | { type: 'LOGIN'; email: string; password: string; code?: string; url?: string; label?: string; description?: string; profileId?: Id }
-  | { type: 'CONNECT_WITH_CODE'; url: string; code: string; label?: string; description?: string; profileId?: Id }
   | { type: 'LOGOUT'; profileId?: Id }
   | { type: 'SWITCH_PROFILE'; profileId: Id }
   | { type: 'REMOVE_PROFILE'; profileId: Id }

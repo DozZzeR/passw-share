@@ -22,7 +22,7 @@ interface ProjectHeaderProps {
 
 /**
  * The page title over a vault: name, description, the viewer's role, and the page actions. The owner of
- * a personal vault edits its description; a vault admin (or a super admin) edits name and description.
+ * a personal vault edits its description; a vault admin edits name and description.
  */
 export function ProjectHeader({ user, project, onSave, children }: ProjectHeaderProps) {
   const [editing, setEditing] = useState(false);

@@ -127,15 +127,6 @@ export function createMessageRouter(
           await clipboard.flushNow();
           return { ok: true, data: result };
         }
-        case 'CONNECT_WITH_CODE': {
-          const result = await client.connectWithCode(message.url, message.code, {
-            ...(message.label ? { label: message.label } : {}),
-            ...(typeof message.description === 'string' ? { description: message.description } : {}),
-            ...(message.profileId ? { profileId: message.profileId } : {}),
-          });
-          await clipboard.flushNow();
-          return { ok: true, data: result };
-        }
         case 'LOGOUT':
           await clipboard.flushNow();
           await client.logout(message.profileId);

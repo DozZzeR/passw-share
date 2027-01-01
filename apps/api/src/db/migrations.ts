@@ -281,4 +281,152 @@ export const migrations: readonly Migration[] = Object.freeze([
       recovery_hashes TEXT[] NOT NULL DEFAULT '{}'
     )`,
   },
+  {
+    // One project_admin per project: its owner (the creator) if still an active admin, else another
+    // active admin. The others become lead, as after a transfer.
+    version: '013_single_project_admin',
+    sql: `
+      UPDATE project_members m SET role = 'lead'
+      FROM (
+        SELECT pm.project_id, pm.user_id, row_number() OVER (
+          PARTITION BY pm.project_id
+          ORDER BY (u.status = 'active') DESC, (pm.user_id = p.created_by) DESC, pm.user_id
+        ) AS place
+        FROM project_members pm
+        JOIN projects p ON p.id = pm.project_id
+        JOIN users u ON u.id = pm.user_id
+        WHERE pm.role = 'project_admin'
+      ) ranked
+      WHERE ranked.place > 1 AND m.project_id = ranked.project_id AND m.user_id = ranked.user_id;
+      CREATE UNIQUE INDEX project_members_single_admin_idx ON project_members (project_id) WHERE role = 'project_admin';
+    `,
+  },
+  {
+    // A super admin's transfer waits here until due_at, visible to the project's members.
+    version: '014_project_transfers',
+    sql: `CREATE TABLE project_transfers (
+      project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+      to_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      requested_by TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      created_at TIMESTAMPTZ NOT NULL,
+      due_at TIMESTAMPTZ NOT NULL
+    )`,
+  },
+  {
+    // Server groups are gone: a server admin could open secrets by filling a group. Each active group
+    // grant becomes a personal one for the group's people who are members of that project. The groups and
+    // a copy of their grants stay for reference until a later version; nothing reads them.
+    version: '015_groups_to_personal_grants',
+    sql: `
+      INSERT INTO access_grants (id, target_type, target_id, principal_type, principal_id, level, granted_by, created_at)
+      SELECT gen_random_uuid()::text, g.target_type, g.target_id, 'user', pm.user_id, g.level, g.granted_by, g.created_at
+      FROM access_grants g
+      JOIN group_members gm ON gm.group_id = g.principal_id
+      LEFT JOIN categories c ON g.target_type = 'category' AND c.id = g.target_id
+      LEFT JOIN secrets s ON g.target_type = 'secret' AND s.id = g.target_id
+      JOIN projects p ON p.id = CASE g.target_type
+        WHEN 'project' THEN g.target_id WHEN 'category' THEN c.project_id ELSE s.project_id END
+      JOIN project_members pm ON pm.project_id = p.id AND pm.user_id = gm.user_id
+      WHERE g.principal_type = 'group' AND g.revoked_at IS NULL AND NOT p.is_personal;
+      CREATE TABLE group_grants_archive AS SELECT * FROM access_grants WHERE principal_type = 'group';
+      DELETE FROM access_grants WHERE principal_type = 'group';
+      ALTER TABLE access_grants DROP CONSTRAINT IF EXISTS access_grants_principal_type_check;
+      ALTER TABLE access_grants ADD CONSTRAINT access_grants_principal_type_check
+        CHECK (principal_type IN ('user', 'project_role'));
+    `,
+  },
+  {
+    // An agent belongs to one project. One with grants in several becomes a separate agent in each, one
+    // with none is disabled. Grants on whole projects and categories end: its admin picks secrets one by
+    // one. Every key is revoked, since server admins could have kept the old ones.
+    version: '016_project_agents',
+    sql: `
+      ALTER TABLE users ADD COLUMN agent_project_id TEXT REFERENCES projects(id) ON DELETE SET NULL;
+      CREATE INDEX users_agent_project_idx ON users (agent_project_id) WHERE agent_project_id IS NOT NULL;
+
+      UPDATE agent_keys SET revoked_at = (extract(epoch FROM now()) * 1000)::bigint WHERE revoked_at IS NULL;
+      UPDATE users u SET revocation_epoch = u.revocation_epoch + 1 FROM agent_accounts a WHERE a.user_id = u.id;
+
+      CREATE TABLE agent_split AS
+      SELECT user_id, project_id, row_number() OVER (PARTITION BY user_id ORDER BY project_id) AS n,
+        gen_random_uuid()::text AS new_user_id, gen_random_uuid()::text AS new_agent_id
+      FROM (
+        SELECT DISTINCT a.user_id, p.id AS project_id
+        FROM agent_accounts a
+        JOIN users u ON u.id = a.user_id AND u.status <> 'deleted'
+        JOIN access_grants g ON g.principal_type = 'user' AND g.principal_id = a.user_id AND g.revoked_at IS NULL
+        LEFT JOIN categories c ON g.target_type = 'category' AND c.id = g.target_id
+        LEFT JOIN secrets s ON g.target_type = 'secret' AND s.id = g.target_id
+        JOIN projects p ON NOT p.is_personal AND p.id = CASE g.target_type
+          WHEN 'project' THEN g.target_id WHEN 'category' THEN c.project_id ELSE s.project_id END
+      ) granted;
+
+      UPDATE users u SET agent_project_id = a.project_id FROM agent_split a WHERE a.n = 1 AND a.user_id = u.id;
+      UPDATE users u SET status = 'disabled' FROM agent_accounts a
+        WHERE a.user_id = u.id AND u.status = 'active' AND u.agent_project_id IS NULL;
+      INSERT INTO users (id, email, name, password_hash, system_role, status, revocation_epoch, can_create_projects, agent_project_id)
+        SELECT a.new_user_id, 'agent+' || a.new_agent_id || '@agents.passwshare.local', u.name, u.password_hash,
+          'user', u.status, 0, false, a.project_id
+        FROM agent_split a JOIN users u ON u.id = a.user_id WHERE a.n > 1;
+      INSERT INTO agent_accounts (id, user_id, name, description, created_by, created_at)
+        SELECT a.new_agent_id, a.new_user_id, old.name, old.description, old.created_by, old.created_at
+        FROM agent_split a JOIN agent_accounts old ON old.user_id = a.user_id WHERE a.n > 1;
+      UPDATE access_grants g SET principal_id = a.new_user_id FROM agent_split a, secrets s
+        WHERE a.n > 1 AND g.principal_type = 'user' AND g.principal_id = a.user_id AND g.revoked_at IS NULL
+          AND g.target_type = 'secret' AND s.id = g.target_id AND s.project_id = a.project_id;
+      DROP TABLE agent_split;
+
+      UPDATE access_grants g SET revoked_at = now() FROM agent_accounts a
+        WHERE g.principal_type = 'user' AND g.principal_id = a.user_id AND g.revoked_at IS NULL AND g.target_type <> 'secret';
+      UPDATE access_grants g SET level = 'read' FROM agent_accounts a
+        WHERE g.principal_type = 'user' AND g.principal_id = a.user_id AND g.revoked_at IS NULL AND g.level IN ('write', 'share');
+    `,
+  },
+  {
+    // Shown to a project admin before they let a person in. Past invitations come from the journal.
+    version: '017_invited_by',
+    sql: `
+      ALTER TABLE users ADD COLUMN invited_by TEXT REFERENCES users(id), ADD COLUMN invited_at TIMESTAMPTZ;
+      ALTER TABLE invitations ADD COLUMN invited_by TEXT REFERENCES users(id), ADD COLUMN invited_at TIMESTAMPTZ;
+      UPDATE users u SET invited_by = i.actor_id, invited_at = i.occurred_at
+      FROM (
+        SELECT DISTINCT ON (r.target_id) r.target_id AS user_id, l.actor_id, l.occurred_at
+        FROM audit_logs r
+        JOIN users reg ON reg.id = r.target_id
+        JOIN audit_logs l ON l.action = 'user.invited' AND l.seq < r.seq AND l.meta->>'email' = lower(reg.email)
+        JOIN users inviter ON inviter.id = l.actor_id
+        WHERE r.action = 'user.registered'
+        ORDER BY r.target_id, l.seq DESC
+      ) i WHERE i.user_id = u.id;
+      UPDATE invitations v SET invited_by = l.actor_id, invited_at = l.occurred_at
+      FROM audit_logs l JOIN users inviter ON inviter.id = l.actor_id
+      WHERE l.action = 'user.invited' AND l.target_id = v.id;
+    `,
+  },
+  {
+    // Times are epoch milliseconds, as in rate_limits; 0 means never. Keys are SHA-256 digests.
+    version: '018_login_locks',
+    sql: `
+      CREATE TABLE login_guards (
+        key_hash TEXT PRIMARY KEY,
+        email_hash TEXT NOT NULL,
+        failures INTEGER NOT NULL DEFAULT 0,
+        locked_until BIGINT NOT NULL DEFAULT 0,
+        last_attempt_at BIGINT NOT NULL,
+        trusted_until BIGINT NOT NULL DEFAULT 0
+      );
+      CREATE INDEX login_guards_email_idx ON login_guards (email_hash);
+      CREATE TABLE login_locks (
+        id BIGINT GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+        user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+        locked_at BIGINT NOT NULL,
+        locked_until BIGINT NOT NULL
+      );
+      CREATE INDEX login_locks_time_idx ON login_locks (locked_at);
+      CREATE TABLE login_lock_views (
+        user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+        seen_up_to BIGINT NOT NULL
+      );
+    `,
+  },
 ]);

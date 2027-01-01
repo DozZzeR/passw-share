@@ -3,7 +3,7 @@ import { layoutBody } from './personal-layout.js';
 import { createSecretBody, idParams } from './schemas.js';
 
 const id = idParams.shape.id;
-export const passwordBody = z.object({ password: z.string().min(1).max(1024) }).strict();
+export const passwordBody = z.object({ password: z.string().min(1).max(1024), code: z.string().max(64).optional() }).strict();
 const entry = createSecretBody.omit({ projectId: true }).extend({ id });
 export const archiveBody = z.object({
   // sourceId names the exported vault; archives made before it existed fall back to archiveId.

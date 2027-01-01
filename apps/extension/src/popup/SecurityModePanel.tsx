@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import type { FormEvent } from 'react';
+import { MASTER_PASSWORD_MIN_LENGTH } from '../shared/types.js';
 import type { SessionStatus, UnlockMode } from '../shared/types.js';
 import { formatPopupError } from './messenger.js';
 import type { PopupTransport } from './messenger.js';
@@ -99,9 +100,9 @@ export function SecurityModePanel({
       ) : null}
       {mode === 'master_password' ? (
         <label className="pws-field">
-          <span>New master password (min 8 chars)</span>
+          <span>New master password (min {MASTER_PASSWORD_MIN_LENGTH} chars)</span>
           <PasswordInput
-            minLength={8}
+            minLength={MASTER_PASSWORD_MIN_LENGTH}
             required
             autoComplete="new-password"
             value={masterPassword}

@@ -1,7 +1,7 @@
 import { InMemoryVaultStore, KeyRing, createVaultCrypto } from '@passw-share/core';
 import { describe, expect, it } from 'vitest';
 import { buildApp } from '../src/app.js';
-import { hashPassword } from '../src/security/auth-crypto.js';
+import { hashPassword, totpCode } from '../src/security/auth-crypto.js';
 import { FOREIGN, ORIGIN, PASSWORD, ROOT, cookieFrom, setup, statuses } from './helpers.js';
 
 describe('Client connect codes (one-time 60s handoff)', () => {
@@ -16,7 +16,7 @@ describe('Client connect codes (one-time 60s handoff)', () => {
     });
     expect(csrfBlocked.statusCode).toBe(403);
 
-    const issued = await t.call({ method: 'POST', url: '/auth/connect-codes', cookie: alice.cookie });
+    const issued = await t.call({ method: 'POST', url: '/auth/connect-codes', cookie: alice.cookie, payload: { password: PASSWORD } });
     expect(issued.statusCode).toBe(201);
     expect(issued.headers['cache-control']).toBe('no-store');
     expect(issued.headers['set-cookie']).toBeUndefined();
@@ -91,7 +91,7 @@ describe('Client connect codes (one-time 60s handoff)', () => {
     // 1. Exact boundary: expiresAt === now must fail.
     const c1 = (await app.inject({
       method: 'POST', url: '/auth/connect-codes',
-      headers: { cookie: bobCookie, origin: ORIGIN },
+      headers: { cookie: bobCookie, origin: ORIGIN }, payload: { password: PASSWORD },
     })).json<{ code: string }>().code;
     clock += 60_000;
     const expired = await app.inject({
@@ -102,7 +102,7 @@ describe('Client connect codes (one-time 60s handoff)', () => {
     // 2. Disable -> enable must not resurrect a previously issued connect code.
     const c2 = (await app.inject({
       method: 'POST', url: '/auth/connect-codes',
-      headers: { cookie: bobCookie, origin: ORIGIN },
+      headers: { cookie: bobCookie, origin: ORIGIN }, payload: { password: PASSWORD },
     })).json<{ code: string }>().code;
     await app.inject({
       method: 'PATCH', url: `/admin/users/${bobId}/status`,
@@ -118,6 +118,22 @@ describe('Client connect codes (one-time 60s handoff)', () => {
       method: 'POST', url: '/auth/connect-codes/exchange', payload: { code: c2 },
     });
     expect(afterReenable.statusCode).toBe(401);
+  }, 15_000);
+
+  it('needs the password and, when it is on, a two-factor code: a stolen session is not enough', async () => {
+    let time = 1_800_000_000_000;
+    const t = await setup({}, () => time);
+    const me = await t.root();
+    const post = (url: string, payload?: unknown) => t.call({ method: 'POST', url, cookie: me.cookie, payload });
+    expect((await post('/auth/connect-codes')).statusCode).toBe(400);
+    expect((await post('/auth/connect-codes', { password: 'wrong' })).json()).toEqual({ error: 'FORBIDDEN' });
+
+    const { secret } = (await post('/me/totp/setup', { password: ROOT.password })).json<{ secret: string }>();
+    const code = () => totpCode(secret, Math.floor(time / 30_000));
+    expect((await post('/me/totp/enable', { code: code() })).statusCode).toBe(200);
+    time += 30_000;
+    expect((await post('/auth/connect-codes', { password: ROOT.password })).json()).toEqual({ error: 'TOTP_REQUIRED' });
+    expect((await post('/auth/connect-codes', { password: ROOT.password, code: code() })).statusCode).toBe(201);
   }, 15_000);
 
   it('rate-limits connect code guessing with 429 and Retry-After', async () => {

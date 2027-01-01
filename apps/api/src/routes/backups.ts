@@ -30,9 +30,9 @@ export function backupRoutes(app: FastifyInstance, backups: ReturnType<typeof cr
     }, async req => {
       const { user, via } = requireHumanAuth(req);
       const { id: projectId } = idParams.parse(req.params);
-      const { password, archive } = (action === 'import'
+      const { password, code, archive } = (action === 'import'
         ? passwordBody.extend({ archive: archiveBody }) : passwordBody.transform(body => ({ ...body, archive: undefined }))).parse(req.body);
-      return backups.transfer(action, projectId, user.id, via !== 'cookie', password, archive, true);
+      return backups.transfer(action, projectId, user.id, via !== 'cookie', password, archive, true, code);
     });
   }
 }

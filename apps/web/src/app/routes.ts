@@ -1,7 +1,7 @@
 import type { Id } from '../shared/model/types';
 
-export type VaultTab = 'secrets' | 'members' | 'access' | 'settings';
-export type AdminSection = 'users' | 'projects' | 'groups' | 'agents' | 'audit';
+export type VaultTab = 'secrets' | 'members' | 'access' | 'agents' | 'settings';
+export type AdminSection = 'users' | 'projects' | 'agents' | 'audit';
 
 export type Route =
   | { page: 'all' }
@@ -13,8 +13,8 @@ export type Route =
   | { page: 'admin'; section: AdminSection }
   | { page: 'home' };
 
-const vaultTabs: readonly VaultTab[] = ['secrets', 'members', 'access', 'settings'];
-const adminSections: readonly AdminSection[] = ['users', 'projects', 'groups', 'agents', 'audit'];
+const vaultTabs: readonly VaultTab[] = ['secrets', 'members', 'access', 'agents', 'settings'];
+const adminSections: readonly AdminSection[] = ['users', 'projects', 'agents', 'audit'];
 
 export function parseRoute(path: string): Route {
   const parts = path.split('/').filter(Boolean).map((part) => decodeURIComponent(part));

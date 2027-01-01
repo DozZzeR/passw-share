@@ -3,7 +3,7 @@ import {
 } from './access.js';
 import { DomainError } from './types.js';
 import type {
-  AccessGrant, Category, GrantFilter, Group, Id, ProjectMember, User, VaultSnapshot, Workspace,
+  AccessGrant, Category, GrantFilter, Id, ProjectMember, User, VaultSnapshot, Workspace,
 } from './types.js';
 
 function isActiveAdmin(user: User | undefined): user is User {
@@ -63,14 +63,6 @@ export function queryGrants(snapshot: VaultSnapshot, actorId: Id, filter: GrantF
     // Only actors allowed to manage grants on the exact target (share + personal-vault wall) may enumerate them.
     return canRevokeAccess(snapshot, actorId, grant);
   });
-}
-
-export function queryGroups(snapshot: VaultSnapshot, actorId: Id): Group[] {
-  const actor = snapshot.users.get(actorId);
-  if (actor?.status !== 'active') return [];
-  const groups = [...snapshot.groups.values()];
-  if (isActiveAdmin(actor)) return groups;
-  return groups.filter((group) => group.memberUserIds.includes(actorId));
 }
 
 export function queryUsers(snapshot: VaultSnapshot, actorId: Id): User[] {

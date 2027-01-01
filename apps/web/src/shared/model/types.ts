@@ -13,7 +13,7 @@ export type GrantLevel = (typeof grantLevels)[number];
 export type AccessLevel = 'none' | GrantLevel;
 export const targetTypes = ['project', 'category', 'secret'] as const;
 export type TargetType = (typeof targetTypes)[number];
-export const principalTypes = ['user', 'group', 'project_role'] as const;
+export const principalTypes = ['user', 'project_role'] as const;
 export type PrincipalType = (typeof principalTypes)[number];
 
 export interface AccountCapabilities {
@@ -22,7 +22,6 @@ export interface AccountCapabilities {
   vaultCreate: boolean;
   serverUsersManage: boolean;
   serverVaultsManage: boolean;
-  serverGroupsManage: boolean;
   serverAgentsManage: boolean;
   serverAuditRead: boolean;
   serverRolesManage: boolean;
@@ -72,6 +71,10 @@ export interface PublicAgent {
   name: string;
   description: string;
   status: UserStatus;
+  /** Null once its project is deleted. */
+  projectId: Id | null;
+  /** Sent to server admins only. */
+  projectName?: string;
   createdBy: Id;
   createdAt: string;
 }
@@ -84,6 +87,8 @@ export interface PublicAgentKey {
   expiresAt: string;
   createdAt: string;
   revokedAt: string | null;
+  /** False once revoked, expired, or voided by disabling the agent or handing the project over. */
+  usable: boolean;
 }
 
 export interface IssuedAgentKey {
@@ -96,12 +101,6 @@ export interface Workspace {
   kind: WorkspaceKind;
   name: string;
   ownerUserId?: Id;
-}
-
-export interface Group {
-  id: Id;
-  name: string;
-  memberUserIds: readonly Id[];
 }
 
 export interface Project {
@@ -132,6 +131,15 @@ export interface ProjectMember {
 }
 
 /** A member manager's pending request for a role that carries data grants (G06). */
+/** Whom an add would let in, shown to the project admin before they confirm. */
+export interface MemberCandidate {
+  userId: Id;
+  name: string;
+  email: string;
+  invitedByName?: string;
+  invitedAt?: string;
+}
+
 export interface RoleRequest {
   id: Id;
   projectId: Id;
@@ -142,25 +150,25 @@ export interface RoleRequest {
   name?: string;
   email?: string;
   requestedByName?: string;
+  /** Sent to the project admin only. */
+  invitedByName?: string;
+  invitedAt?: string;
 }
 
 export interface RoleRequestList {
-  /** Roles that carry data grants here: a member manager requests them instead of adding directly. */
-  grantedRoles: ProjectRole[];
-  /** The caller approves and rejects requests (project admin or super admin). */
+  /** The caller approves and rejects requests (project admin). */
   canApprove: boolean;
   requests: RoleRequest[];
 }
 
 export interface EligiblePrincipals {
   members: { id: Id; name: string; email: string; role: ProjectRole }[];
-  groups: { id: Id; name: string }[];
   roles: { id: Id; role: ProjectRole; label: string }[];
   agents: { id: Id; agentId: Id; name: string }[];
 }
 
 export interface AccessSource {
-  kind: 'project_admin' | 'direct' | 'group' | 'project_role';
+  kind: 'project_admin' | 'direct' | 'project_role';
   grantId?: Id;
   label: string;
   scope: TargetType;
@@ -186,6 +194,23 @@ export interface ProjectAccessReport {
 /** A shared project as server admins see it: metadata and members, never secrets. */
 export interface ManagedProject extends Project {
   members: ProjectMember[];
+  transfer?: ProjectTransfer;
+}
+
+/** A super admin's transfer that takes effect at `dueAt` unless it is cancelled. */
+export interface ProjectTransfer {
+  projectId: Id;
+  toUserId: Id;
+  requestedBy: Id;
+  createdAt: string;
+  dueAt: string;
+}
+
+export interface ProjectTransferView extends ProjectTransfer {
+  toName?: string;
+  toEmail?: string;
+  requestedByName?: string;
+  canCancel: boolean;
 }
 
 export interface SecretSummary {
@@ -269,6 +294,22 @@ export interface AuditEvent {
   targetType: 'user' | 'project' | 'category' | 'secret' | 'grant' | 'workspace' | 'group' | 'agent';
   targetId: Id;
   meta: Readonly<Record<string, unknown>>;
+}
+
+export interface PendingInvitation {
+  id: Id;
+  email: string;
+  expiresAt: string;
+  invitedByName?: string;
+}
+
+/** Wrong passwords closed sign-in to this account for a while. */
+export interface LoginLock {
+  userId: Id;
+  name: string;
+  email: string;
+  lockedAt: string;
+  lockedUntil: string;
 }
 
 export interface Invitation {

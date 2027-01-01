@@ -2,7 +2,8 @@ import type { ChromeApi } from '../shared/chrome.d.ts';
 import type { Id, UnlockMode } from '../shared/types.js';
 import type { SessionStore, StoredSession } from './session-store.js';
 import type { SettingsStore } from './settings-store.js';
-import { decryptTokenBundle, encryptTokenBundle, encryptWithKey } from './vault-crypto.js';
+import { MASTER_PASSWORD_MIN_LENGTH } from '../shared/types.js';
+import { decryptTokenBundle, encryptTokenBundle, encryptWithKey, VAULT_VERSION } from './vault-crypto.js';
 import type { PersistedRefreshEntry } from './vault-crypto.js';
 
 export const IDLE_LOCK_ALARM_NAME = 'passwshare_idle_lock';
@@ -142,6 +143,7 @@ export function createVaultLockManager(
     async setUnlockMode(mode, options, currentSessions): Promise<void> {
       if (mode === 'master_password') {
         const masterPassword = options.masterPassword ?? '';
+        if (masterPassword.length < MASTER_PASSWORD_MIN_LENGTH) throw new Error('WEAK_MASTER_PASSWORD');
         const { vault, key, salt } = await encryptTokenBundle(masterPassword, toBundle(currentSessions));
         ramKey = { key, salt };
         await deps.alarms?.clear(IDLE_LOCK_ALARM_NAME);
@@ -168,10 +170,18 @@ export function createVaultLockManager(
     async unlockWithMasterPassword(masterPassword: string, expectedLockGen: number): Promise<PersistedRefreshEntry[]> {
       const state = await settings.load();
       if (!state.encryptedVault) throw new Error('NO_ENCRYPTED_VAULT');
-      const { bundle, key, salt } = await decryptTokenBundle(masterPassword, state.encryptedVault);
+      const opened = await decryptTokenBundle(masterPassword, state.encryptedVault);
+      const upgraded = state.encryptedVault.v === VAULT_VERSION
+        ? null
+        : await encryptTokenBundle(masterPassword, opened.bundle);
       if (lockGeneration !== expectedLockGen) throw new Error('LOCKED');
+      if (upgraded) {
+        await settings.setEncryptedVault(upgraded.vault);
+        if (lockGeneration !== expectedLockGen) throw new Error('LOCKED');
+      }
+      const { key, salt } = upgraded ?? opened;
       ramKey = { key, salt };
-      return bundle.entries;
+      return opened.bundle.entries;
     },
 
     lockNow,

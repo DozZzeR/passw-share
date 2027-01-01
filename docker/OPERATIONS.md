@@ -36,7 +36,7 @@ Sessions extend while they are used: the web interface signs out after 1 hour wi
 
 ## Two-factor authentication (TOTP)
 
-Each user turns it on for themselves under **Two-factor sign-in** in the web interface (scan the QR code, confirm with a code): a 6-digit code from an authenticator app (Google Authenticator and alike) is then required after the password at sign-in and when changing the password. Connect codes and agent keys are not affected. The web sign-in and the extension ask for the code after the password; reload or reinstall an already installed extension after the server update, older builds cannot enter it. Turning it on does not end other sessions, change the password for that. Enabling returns 10 one-time recovery codes; store them away from the phone. Codes depend on time, so keep NTP running on the server.
+Each user turns it on for themselves under **Two-factor sign-in** in the web interface (scan the QR code, confirm with a code): a 6-digit code from an authenticator app (Google Authenticator and alike) is then required after the password at sign-in, when changing the password, when showing the QR code that signs a phone in, and when downloading or restoring an encrypted backup. Agent keys are not affected. The web sign-in and the extension ask for the code after the password; reload or reinstall an already installed extension after the server update, older builds cannot enter it. Turning it on does not end other sessions, change the password for that. Enabling returns 10 one-time recovery codes; store them away from the phone. Codes depend on time, so keep NTP running on the server.
 
 If the phone and the recovery codes are both lost, turn it off from the server:
 
@@ -59,13 +59,19 @@ The command asks for the password twice without showing it, and signs that user 
 
 ---
 
+## Wrong passwords
+
+Five wrong passwords in a row close sign-in to the account for an hour; each next five close it for a day. A successful sign-in, or a day without attempts, starts the count again. Addresses the person has signed in from during the last 90 days have their own count, so a stranger who knows an email cannot lock its owner out of their usual places. The web interface shows a notice to server admins, to the admins of the person's projects and to the person, and the audit log records `auth.login_locked`. `auth.password_accepted` without a later `auth.login` means that someone gave the right password but no two-factor code: change that password.
+
+To let a locked-out person in before the time is up, set a new password with the `reset-password` command; it also clears the lock.
+
 ## Portable vault backups
 
 Open **Encrypted backup** in Personal in the extension or the web vault. Enter your current account password and a separate backup passphrase of at least 12 characters. The account password only authorizes the operation on the server. The browser encrypts the file with the passphrase (AES-256-GCM, key from PBKDF2-SHA256 with 600,000 iterations), and the passphrase is never sent to the server. Store the passphrase apart from the file. Files made before this change were encrypted with the account password of that time: enter that password as the backup passphrase to open them. To transfer accounts or servers, sign into the destination, select its Personal vault and restore the file. The source account email is not required.
 
 Restore never overwrites or deletes anything. It adds the entries that are missing and skips the ones already present: entries whose original ID is still in the vault (restoring into the vault the file came from), and entries a previous restore of the same file created, even if they were moved since. The result reports how many entries were added and skipped. Personal folders are matched to the folder they came from or to the one an earlier restore created; restored entries that are already filed elsewhere stay where they are. Folders that would exceed the limit of 100 are left out and reported. Categories are matched by slug.
 
-A project can be exported and restored from the web vault only by a current project administrator who created the project, or one delegated in `PROJECT_BACKUP_ADMINS` (export) or `PROJECT_RESTORE_ADMINS` (restore) as comma-separated `projectId:userId` pairs; recreate the API container after changing them. Creating a project grants nothing after its creator stops being its project administrator, for example after a transfer. A new owner after a transfer needs a delegation entry. Server admin roles grant nothing here. Existing shares and memberships belong to the target server. The limit per file is 5,000 entries and 15 MiB of unencrypted JSON.
+A project can be exported and restored from the web vault only by its current project administrator. The right moves with the project: after a transfer the new administrator has it and the previous one does not. Server admin roles grant nothing here. Existing shares and memberships belong to the target server. The limit per file is 5,000 entries and 15 MiB of unencrypted JSON.
 
 On a trusted Compose host, use the operator console for a full PostgreSQL backup or an isolated recovery drill:
 
@@ -75,6 +81,21 @@ python3 docker/server-backup.py restore /secure/backups/passwshare-example.dump
 ```
 
 The console requires local Compose access and prompts for an application account. Superadmins may run both operations. Delegate them independently to active server admins using comma-separated user IDs in `SERVER_BACKUP_ADMINS` and `SERVER_RESTORE_ADMINS`. The console authenticates against the running API. Operators with host-level Docker access already control the database and can use the offline recovery procedure below. Restore trusted server dumps only. Restore creates a new database and prints its name. Verify it with the matching KEKs, rerun runtime-role provisioning for that database, and invalidate recovered sessions and agent keys before promoting it. PostgreSQL dumps also contain account and session metadata and require protected backup storage.
+
+## Upgrading to one admin per project
+
+This upgrade leaves every project with exactly one admin, replaces server groups with personal access, and moves AI agents into projects. The changes cannot be undone except from a database backup.
+
+1. Build the new images, but do not start them yet. See what will change, without changing anything:
+   ```bash
+   docker compose -f docker/docker-compose.yml --env-file docker/.env run --rm --no-deps api node apps/api/dist/cli/check-upgrade.js
+   ```
+   It lists projects with several admins (the owner stays, the others become lead), projects with a single member, server admins inside projects, groups with access, and agents.
+2. Ask the project admins to remove people who do not belong there and to grant access to those who will become lead.
+3. Back up the database, then start the new version.
+4. Every agent key is revoked. Project admins issue new ones on the project's **Agents** tab and pick the secrets each agent may read, one by one.
+
+The old groups and their grants stay in the `groups`, `group_members` and `group_grants_archive` tables for reference; nothing reads them.
 
 ## 2. Backup Strategy (Strict Separation of DB and KEK)
 
@@ -139,7 +160,7 @@ API instances load `KEK_V*` at startup. Caddy discovers every `api` replica thro
 All shared state lives in PostgreSQL, so `docker compose ... up -d --scale api=3` is safe:
 
 - Sessions, refresh rotation, invites and connect codes are row-locked in the database.
-- Rate limits (login, reveal, connect codes) are counted in the `rate_limits` table with one atomic upsert per attempt, so the limits hold across all replicas, not per process. Keys are stored as SHA-256 digests.
+- Wrong sign-in attempts are counted in `login_guards` and other rate limits (login, reveal, connect codes) are counted in the `rate_limits` table with one atomic upsert per attempt, so the limits hold across all replicas, not per process. Keys are stored as SHA-256 digests.
 - Vault writes take PostgreSQL advisory locks; `DB_LOCK_TIMEOUT_MS` (default 5000) and `DB_STATEMENT_TIMEOUT_MS` (default 15000) make a stuck lock or query fail fast with `503 BUSY` + `Retry-After: 1` instead of pinning pool connections. Migrations ignore these limits, so replicas starting together simply wait for the first one.
 - Every replica prunes expired sessions, tokens, invitations, connect codes and rate-limit windows every 10 minutes; a try-lock lets only one replica do it per round.
 

@@ -1,7 +1,7 @@
 import type { SavedLayout } from '../../../../shared/layout.js';
 import type {
   AccessGrant, AuditEvent, Category, ConnectCode, CopySecretInput, CreateSecretInput, EligiblePrincipals,
-  GrantRequest, Group, Id, Invitation, IssuedAgentKey, ManagedProject, MoveSecretInput, Project,
+  GrantRequest, Id, Invitation, IssuedAgentKey, LoginLock, PendingInvitation, ManagedProject, MemberCandidate, ProjectTransfer, ProjectTransferView, MoveSecretInput, Project,
   ProjectAccessReport, ProjectMember, ProjectRole, PublicAgent, RoleRequest, RoleRequestList, PublicAgentKey, PublicUser,
   SecretPayload, SecretSummary, TargetType, UpdateSecretInput, UserStatus, Workspace, WorkspaceKind,
 } from '../model/types';
@@ -28,11 +28,17 @@ export const authApi = {
     apiRequest<{ recoveryCodes: string[] }>('/me/totp/enable', { method: 'POST', body: { code } }),
   totpDisable: (password: string, code: string) =>
     apiRequest<void>('/me/totp/disable', { method: 'POST', body: { password, code } }),
-  createConnectCode: () => apiRequest<ConnectCode>('/auth/connect-codes', { method: 'POST' }),
+  createConnectCode: (password: string, code?: string) =>
+    apiRequest<ConnectCode>('/auth/connect-codes', { method: 'POST', body: { password, ...(code ? { code } : {}) } }),
+  loginLocks: () => apiRequest<LoginLock[]>('/me/login-locks'),
+  dismissLoginLocks: (lockedAt: string) =>
+    apiRequest<void>('/me/login-locks/seen', { method: 'POST', body: { lockedAt } }),
 };
 
 export const adminApi = {
   invite: (email: string) => apiRequest<Invitation>('/auth/invitations', { method: 'POST', body: { email } }),
+  listInvitations: () => apiRequest<PendingInvitation[]>('/auth/invitations'),
+  revokeInvitation: (id: Id) => apiRequest<void>(`/auth/invitations/${seg(id)}`, { method: 'DELETE' }),
   listUsers: (signal?: AbortSignal) => apiRequest<PublicUser[]>('/admin/users', { signal }),
   setUserStatus: (userId: Id, status: Extract<UserStatus, 'active' | 'disabled'>) =>
     apiRequest<PublicUser>(`/admin/users/${seg(userId)}/status`, { method: 'PATCH', body: { status } }),
@@ -43,26 +49,34 @@ export const adminApi = {
   deleteUser: (userId: Id) => apiRequest<void>(`/admin/users/${seg(userId)}`, { method: 'DELETE' }),
   listProjects: (signal?: AbortSignal) => apiRequest<ManagedProject[]>('/admin/projects', { signal }),
   transferProject: (projectId: Id, userId: Id) =>
-    apiRequest<ManagedProject>(`/admin/projects/${seg(projectId)}/transfer`, { method: 'POST', body: { userId } }),
+    apiRequest<ProjectTransfer>(`/admin/projects/${seg(projectId)}/transfer`, { method: 'POST', body: { userId } }),
   deleteProject: (projectId: Id) => apiRequest<void>(`/admin/projects/${seg(projectId)}`, { method: 'DELETE' }),
   auditLogs: (limit = 200) => apiRequest<AuditEvent[]>('/audit-logs', { query: { limit } }),
 };
 
 export const agentApi = {
   list: (signal?: AbortSignal) => apiRequest<PublicAgent[]>('/admin/agents', { signal }),
-  create: (name: string, description?: string) =>
-    apiRequest<PublicAgent>('/admin/agents', { method: 'POST', body: description ? { name, description } : { name } }),
-  setStatus: (agentId: Id, status: Extract<UserStatus, 'active' | 'disabled'>) =>
-    apiRequest<PublicAgent>(`/admin/agents/${seg(agentId)}/status`, { method: 'PATCH', body: { status } }),
-  listKeys: (agentId: Id, signal?: AbortSignal) =>
-    apiRequest<PublicAgentKey[]>(`/admin/agents/${seg(agentId)}/keys`, { signal }),
-  createKey: (agentId: Id, label: string, ttlDays?: number) =>
-    apiRequest<IssuedAgentKey>(`/admin/agents/${seg(agentId)}/keys`, {
+  /** Server admins may only switch an agent off. */
+  disable: (agentId: Id) =>
+    apiRequest<PublicAgent>(`/admin/agents/${seg(agentId)}/status`, { method: 'PATCH', body: { status: 'disabled' } }),
+};
+
+/** A project's own agents, for its admin. */
+export const projectAgentApi = {
+  list: (projectId: Id, signal?: AbortSignal) => apiRequest<PublicAgent[]>(`/projects/${seg(projectId)}/agents`, { signal }),
+  create: (projectId: Id, name: string, description?: string) =>
+    apiRequest<PublicAgent>(`/projects/${seg(projectId)}/agents`, { method: 'POST', body: description ? { name, description } : { name } }),
+  setStatus: (projectId: Id, agentId: Id, status: Extract<UserStatus, 'active' | 'disabled'>) =>
+    apiRequest<PublicAgent>(`/projects/${seg(projectId)}/agents/${seg(agentId)}/status`, { method: 'PATCH', body: { status } }),
+  listKeys: (projectId: Id, agentId: Id, signal?: AbortSignal) =>
+    apiRequest<PublicAgentKey[]>(`/projects/${seg(projectId)}/agents/${seg(agentId)}/keys`, { signal }),
+  createKey: (projectId: Id, agentId: Id, label: string, ttlDays?: number) =>
+    apiRequest<IssuedAgentKey>(`/projects/${seg(projectId)}/agents/${seg(agentId)}/keys`, {
       method: 'POST',
       body: ttlDays !== undefined ? { label, ttlDays } : { label },
     }),
-  revokeKey: (agentId: Id, keyId: Id) =>
-    apiRequest<{ revoked: boolean }>(`/admin/agents/${seg(agentId)}/keys/${seg(keyId)}`, { method: 'DELETE' }),
+  revokeKey: (projectId: Id, agentId: Id, keyId: Id) =>
+    apiRequest<{ revoked: boolean }>(`/projects/${seg(projectId)}/agents/${seg(agentId)}/keys/${seg(keyId)}`, { method: 'DELETE' }),
 };
 
 export const workspaceApi = {
@@ -91,6 +105,12 @@ export const projectApi = {
     const body = trimmed.includes('@') ? { email: trimmed, role } : { userId: trimmed, role };
     return apiRequest<ProjectMember>(`/projects/${seg(projectId)}/members`, { method: 'POST', body });
   },
+  checkMember: (projectId: Id, userIdOrEmail: Id) => {
+    const trimmed = userIdOrEmail.trim();
+    return apiRequest<MemberCandidate>(`/projects/${seg(projectId)}/members/check`, {
+      method: 'POST', body: trimmed.includes('@') ? { email: trimmed } : { userId: trimmed },
+    });
+  },
   roleRequests: (projectId: Id, signal?: AbortSignal) =>
     apiRequest<RoleRequestList>(`/projects/${seg(projectId)}/role-requests`, { signal }),
   requestRole: (projectId: Id, userIdOrEmail: Id, role: ProjectRole) => {
@@ -104,19 +124,15 @@ export const projectApi = {
     apiRequest<void>(`/projects/${seg(projectId)}/role-requests/${seg(requestId)}`, { method: 'DELETE' }),
   removeMember: (projectId: Id, userId: Id) =>
     apiRequest<void>(`/projects/${seg(projectId)}/members/${seg(userId)}`, { method: 'DELETE' }),
+  pendingTransfer: (projectId: Id, signal?: AbortSignal) =>
+    apiRequest<{ transfer: ProjectTransferView | null }>(`/projects/${seg(projectId)}/transfer`, { signal }),
+  cancelTransfer: (projectId: Id) => apiRequest<void>(`/projects/${seg(projectId)}/transfer`, { method: 'DELETE' }),
+  transfer: (projectId: Id, userId: Id) =>
+    apiRequest<void>(`/projects/${seg(projectId)}/transfer`, { method: 'POST', body: { userId } }),
   eligiblePrincipals: (projectId: Id, signal?: AbortSignal) =>
     apiRequest<EligiblePrincipals>(`/projects/${seg(projectId)}/eligible-principals`, { signal }),
   accessReport: (projectId: Id, signal?: AbortSignal) =>
     apiRequest<ProjectAccessReport>(`/projects/${seg(projectId)}/access`, { signal }),
-};
-
-export const groupApi = {
-  list: (signal?: AbortSignal) => apiRequest<Group[]>('/groups', { signal }),
-  create: (name: string) => apiRequest<Group>('/groups', { method: 'POST', body: { name } }),
-  addMember: (groupId: Id, userId: Id) =>
-    apiRequest<Group>(`/groups/${seg(groupId)}/members`, { method: 'POST', body: { userId } }),
-  removeMember: (groupId: Id, userId: Id) =>
-    apiRequest<Group>(`/groups/${seg(groupId)}/members/${seg(userId)}`, { method: 'DELETE' }),
 };
 
 export const secretApi = {

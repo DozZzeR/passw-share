@@ -7,11 +7,13 @@ import { useAsyncAction } from '../../shared/model/useAsyncAction';
 import { Button } from '../../shared/ui/Button';
 import { ErrorBanner } from '../../shared/ui/ErrorBanner';
 import { Field } from '../../shared/ui/Field';
+import { PendingInvitations } from './PendingInvitations';
 
 /** The invite token is shown exactly once and lives only in this component's state. */
 export function InviteForm() {
   const [email, setEmail] = useState('');
   const [invitation, setInvitation] = useState<(Invitation & { email: string }) | null>(null);
+  const [version, setVersion] = useState(0);
   const { run, pending, error } = useAsyncAction();
   const fields = describeError(error).fieldErrors;
 
@@ -23,6 +25,7 @@ export function InviteForm() {
       const issued = await adminApi.invite(target);
       setInvitation({ ...issued, email: target });
       setEmail('');
+      setVersion((value) => value + 1);
     });
   };
 
@@ -43,6 +46,7 @@ export function InviteForm() {
           <Button onClick={() => setInvitation(null)}>Done</Button>
         </div>
       ) : null}
+      <PendingInvitations version={version} />
     </section>
   );
 }

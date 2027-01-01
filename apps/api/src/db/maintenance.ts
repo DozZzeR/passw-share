@@ -1,4 +1,5 @@
 import type { Pool } from 'pg';
+import { LOGIN_FAILURES_FORGET_MS } from '../services/login-guard.js';
 
 const MAINTENANCE_LOCK_KEY = 'passwshare:maintenance';
 
@@ -8,11 +9,14 @@ export interface PruneResult {
   invitations: number;
   connectCodes: number;
   rateLimits: number;
+  loginGuards: number;
+  loginLocks: number;
 }
 
 /**
  * Deletes rows that can never be used again: expired sessions (their tokens cascade), expired
- * tokens of live sessions, expired invitations and connect codes, and finished rate-limit windows.
+ * tokens of live sessions, expired invitations and connect codes, and finished rate-limit windows,
+ * and sign-in counters and lock notices past their use.
  * With several replicas only one runs it at a time (try-lock); the others skip that round.
  */
 export async function pruneExpired(pool: Pool, nowMs: number): Promise<PruneResult | null> {
@@ -34,6 +38,9 @@ export async function pruneExpired(pool: Pool, nowMs: number): Promise<PruneResu
       invitations: await count('DELETE FROM invitations WHERE expires_at <= $1'),
       connectCodes: await count('DELETE FROM connect_codes WHERE expires_at <= $1'),
       rateLimits: await count('DELETE FROM rate_limits WHERE reset_at <= $1'),
+      loginGuards: await count(`DELETE FROM login_guards WHERE trusted_until <= $1
+        AND greatest(last_attempt_at, locked_until) + ${LOGIN_FAILURES_FORGET_MS} <= $1`),
+      loginLocks: await count(`DELETE FROM login_locks WHERE locked_at + ${30 * 24 * 60 * 60 * 1000} <= $1`),
     };
     await client.query('COMMIT');
     return result;

@@ -1,3 +1,4 @@
+import { formatWait } from '../../../../shared/wait.mjs';
 import { ApiError } from '../api/client';
 
 export type ErrorKind = 'conflict' | 'rate_limited' | 'unauthorized' | 'forbidden' | 'invalid' | 'not_found' | 'generic';
@@ -59,7 +60,7 @@ export function describeError(error: unknown): UiError {
       const wait = error.retryAfterSeconds;
       const message = wait === undefined
         ? 'Too many requests. Please wait and try again.'
-        : `Too many requests. Retry in ${wait} s.`;
+        : `Too many requests. Retry in ${formatWait(wait)}.`;
       return { kind: 'rate_limited', message, retryAfterSeconds: wait, fieldErrors };
     }
     case 0:

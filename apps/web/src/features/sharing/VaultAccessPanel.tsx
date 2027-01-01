@@ -26,7 +26,11 @@ function secretFromQuery(): Id | undefined {
 }
 
 /** One section of a shared vault's administration; the vault page shows it under its tab. */
-export function VaultAccessPanel({ projectId, section }: { projectId: Id; section: SharingSection }) {
+export function VaultAccessPanel({ projectId, section, onTransferred }: {
+  projectId: Id; section: SharingSection;
+  /** The viewer handed the project over: their own rights in it changed. */
+  onTransferred?: () => void;
+}) {
   const sharing = useSharing(projectId);
   const project = sharing.selectedProject;
   const isPersonal = project?.isPersonal === true;
@@ -43,10 +47,15 @@ export function VaultAccessPanel({ projectId, section }: { projectId: Id; sectio
             isPersonal={isPersonal}
             forbidden={sharing.membersForbidden}
             canManage={!project || canProject(project, 'membersManage')}
-            // `update` is vault admin or super admin: the actors that may hand out privileged roles.
-            canManagePrivileged={!project || canProject(project, 'update')}
+            // `update` is the project admin: the only one who adds members and hands out privileged roles.
+            isProjectAdmin={!project || canProject(project, 'update')}
+            onCheck={sharing.checkMember}
             onAdd={sharing.addMember}
             onRemove={sharing.removeMember}
+            onTransfer={async (userId) => {
+              await sharing.transferProject(userId);
+              onTransferred?.();
+            }}
             roleRequests={sharing.roleRequests}
             onRequest={sharing.requestRole}
             onApprove={sharing.approveRoleRequest}
@@ -78,7 +87,6 @@ export function VaultAccessPanel({ projectId, section }: { projectId: Id; sectio
             projectId={projectId}
             isPersonal={isPersonal}
             categories={sharing.categories}
-            groups={sharing.groups}
             secrets={sharing.secrets}
             eligiblePrincipals={sharing.eligiblePrincipals}
             initialSecretId={secretFromQuery()}
@@ -89,9 +97,9 @@ export function VaultAccessPanel({ projectId, section }: { projectId: Id; sectio
             onRevoke={sharing.revokeGrant}
             projectName={project ? projectLabel(project) : undefined}
             members={sharing.members}
-            groups={sharing.groups}
             categories={sharing.categories}
             accessReport={sharing.accessReport}
+            agents={sharing.eligiblePrincipals?.agents}
           />
           {!isPersonal ? <AccessExplain report={sharing.accessReport} /> : null}
         </>

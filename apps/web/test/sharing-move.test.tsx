@@ -129,15 +129,14 @@ describe('Sharing & moves', () => {
     });
   });
 
-  it('adds and removes team project members (by email or user ID) and surfaces 409 for the last project_admin', async () => {
+  it('adds and removes team project members (by email or user ID) and offers no removal of the project admin', async () => {
     const { api, user } = await openSharing({
       'GET /projects/:id/members': (call) => call.path.includes('/p2/')
         ? reply([{ projectId: 'p2', userId: 'u1', name: 'Dana Dev', email: 'dev@example.test', role: 'project_admin' }])
         : reply([]),
+      'POST /projects/:id/members/check': reply({ userId: 'u5', name: 'Quinn QA', email: 'qa@example.test', invitedByName: 'Sam Super', invitedAt: '2026-12-01T10:00:00.000Z' }),
       'POST /projects/:id/members': reply({ projectId: 'p2', userId: 'u5', name: 'Quinn QA', email: 'qa@example.test', role: 'qa' }, 201),
-      'DELETE /projects/:id/members/:userId': (call) => call.path.endsWith('/u1')
-        ? fail(409, 'CONFLICT')
-        : { status: 204 },
+      'DELETE /projects/:id/members/:userId': { status: 204 },
     }, 'Members');
 
     await screen.findByTestId('member-u1');
@@ -145,23 +144,44 @@ describe('Sharing & moves', () => {
     await user.type(screen.getByLabelText('Member email or user ID'), 'qa@example.test');
     await user.selectOptions(screen.getByLabelText('Project role'), 'qa');
     await user.click(screen.getByRole('button', { name: 'Add member' }));
+    const confirm = within(await screen.findByRole('group', { name: 'Confirm new member' }));
+    expect(confirm.getByText(/Invited to this server by Sam Super/)).toBeInTheDocument();
+    expect(api.callsTo('POST', '/projects/p2/members').map((call) => call.path)).toEqual(['/projects/p2/members/check']);
+    await user.click(confirm.getByRole('button', { name: /^Add as/ }));
     const added = await screen.findByTestId('member-u5');
     expect(added).toHaveTextContent('Quinn QA');
     expect(added).toHaveTextContent('qa@example.test');
     expect(added).toHaveTextContent('qa');
-    expect(api.callsTo('POST', '/projects/p2/members')[0]?.body).toEqual({ email: 'qa@example.test', role: 'qa' });
+    expect(api.callsTo('POST', '/projects/p2/members').map((call) => call.body)).toEqual([{ email: 'qa@example.test' }, { userId: 'u5', role: 'qa' }]);
 
     // Remove u5 -> 204 removes from list
     await user.click(within(screen.getByTestId('member-u5')).getByRole('button', { name: 'Remove' }));
     await waitFor(() => expect(screen.queryByTestId('member-u5')).not.toBeInTheDocument());
     expect(api.callsTo('DELETE', '/projects/p2/members/u5')).toHaveLength(1);
 
-    // Removing sole project_admin u1 -> 409 error banner, member stays
-    await user.click(within(screen.getByTestId('member-u1')).getByRole('button', { name: 'Remove' }));
-    expect(await screen.findByRole('alert')).toBeInTheDocument();
-    expect(screen.getByTestId('member-u1')).toBeInTheDocument();
+    expect(within(screen.getByTestId('member-u1')).queryByRole('button', { name: 'Remove' })).toBeNull();
+    expect(screen.getByText(/you are the only member/i)).toBeInTheDocument();
 
     await expectPersonalVaultHasNoSharing(user);
+  });
+
+  it('reloads the project with the new rights after handing it over', async () => {
+    const { api, user } = await openSharing({
+      'GET /projects/:id/members': reply([
+        { projectId: 'p2', userId: 'u1', name: 'Dana Dev', email: 'dev@example.test', role: 'project_admin' },
+        { projectId: 'p2', userId: 'u2', name: 'Bob Dev', email: 'bob@example.test', role: 'dev' },
+      ]),
+      'POST /projects/:id/transfer': { status: 204 },
+    }, 'Members');
+    const bob = within(await screen.findByTestId('member-u2'));
+    const loads = () => api.callsTo('GET', '/projects').filter((call) => call.path === '/projects').length;
+    const before = loads();
+    await user.click(bob.getByRole('button', { name: 'Make project admin' }));
+    await user.click(bob.getByRole('button', { name: 'Confirm transfer' }));
+    await waitFor(() => expect(loads()).toBeGreaterThan(before));
+    expect(api.callsTo('POST', '/projects/p2/transfer')[0]?.body).toEqual({ userId: 'u2' });
+    // The page is rebuilt, so no half-finished confirmation is left behind.
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Confirm transfer' })).not.toBeInTheDocument());
   });
 
   it('picks grant principals and secrets by name, and opens a secret preselected from its card', async () => {
@@ -175,7 +195,7 @@ describe('Sharing & moves', () => {
         : Object.values(secretsByProject).flat()),
       'GET /projects/:id/eligible-principals': reply({
         members: [{ id: 'u2', name: 'Bob Dev', email: 'bob@example.test', role: 'dev' }],
-        groups: [], roles: [{ id: 'p2:dev', role: 'dev', label: 'dev' }], agents: [],
+        roles: [{ id: 'p2:dev', role: 'dev', label: 'dev' }], agents: [],
       }),
       'POST /grants': (call) => reply({ ...teamGrant, id: 'g3', ...(call.body as object) }, 201),
     });
@@ -206,6 +226,7 @@ describe('Sharing & moves', () => {
     let listed = [{ projectId: 'p2', userId: 'u1', name: 'Dana Dev', email: 'dev@example.test', role: 'project_admin' }];
     const { user } = await openSharing({
       'GET /projects/:id/members': () => reply(listed),
+      'POST /projects/:id/members/check': reply({ userId: 'u5', name: 'Quinn QA', email: 'qa@example.test' }),
       'POST /projects/:id/members': () => {
         listed = [...listed, { projectId: 'p2', userId: 'u5', name: 'Quinn QA', email: 'qa@example.test', role: 'qa' }];
         return reply({ projectId: 'p2', userId: 'u5', role: 'qa' }, 201);
@@ -215,6 +236,7 @@ describe('Sharing & moves', () => {
     await user.type(screen.getByLabelText('Member email or user ID'), 'qa@example.test');
     await user.selectOptions(screen.getByLabelText('Project role'), 'qa');
     await user.click(screen.getByRole('button', { name: 'Add member' }));
+    await user.click(await screen.findByRole('button', { name: /^Add as/ }));
     await waitFor(() => expect(screen.getByTestId('member-u5')).toHaveTextContent('Quinn QA'));
     expect(screen.getByTestId('member-u5')).toHaveTextContent('qa@example.test');
   });

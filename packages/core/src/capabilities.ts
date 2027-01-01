@@ -1,7 +1,7 @@
 import {
-  canCreateProject, canCreateSecret, canManageCategories, canManageProjectMembers,
+  canAdministerProject, canCreateProject, canCreateSecret, canManageCategories, canManageProjectMembers,
   evaluateCategoryAccess, evaluateProjectAccess, evaluateSecretAccess, hasAccess,
-  isPrivateProject, isProjectAdmin, isProjectMember, matchesPrincipal,
+  isPrivateProject, isProjectMember, matchesPrincipal,
 } from './access.js';
 import { DomainError, projectRoles } from './types.js';
 import type {
@@ -18,7 +18,6 @@ export interface AccountCapabilities {
   vaultCreate: boolean;
   serverUsersManage: boolean;
   serverVaultsManage: boolean;
-  serverGroupsManage: boolean;
   serverAgentsManage: boolean;
   serverAuditRead: boolean;
   serverRolesManage: boolean;
@@ -53,12 +52,11 @@ export interface ProjectMemberDetail extends ProjectMember {
 
 export interface EligiblePrincipals {
   members: { id: Id; name: string; email: string; role: ProjectRole }[];
-  groups: { id: Id; name: string }[];
   roles: { id: Id; role: ProjectRole; label: string }[];
 }
 
 export interface AccessSource {
-  kind: 'project_admin' | 'direct' | 'group' | 'project_role';
+  kind: 'project_admin' | 'direct' | 'project_role';
   grantId?: Id;
   label: string;
   scope: TargetType;
@@ -90,7 +88,7 @@ export function evaluateAccountCapabilities(
   if (actor?.status !== 'active') {
     return {
       personalVaultUse: false, personalVaultWrite: false, vaultCreate: false,
-      serverUsersManage: false, serverVaultsManage: false, serverGroupsManage: false,
+      serverUsersManage: false, serverVaultsManage: false,
       serverAgentsManage: false, serverAuditRead: false, serverRolesManage: false,
       serverMaintenance: false,
     };
@@ -105,7 +103,6 @@ export function evaluateAccountCapabilities(
     vaultCreate: canCreateProject(snapshot, actorId),
     serverUsersManage: admin,
     serverVaultsManage: admin,
-    serverGroupsManage: admin,
     serverAgentsManage: admin,
     serverAuditRead: admin,
     serverRolesManage: superAdmin,
@@ -145,7 +142,7 @@ export function evaluateProjectCapabilities(
     view,
     secretsBrowse: hasCategoryOrSecretRead,
     secretsCreate: canCreateAny,
-    update: !personal && (isProjectAdmin(snapshot, actorId, projectId) || actor.systemRole === 'super_admin'),
+    update: canAdministerProject(snapshot, actorId, projectId),
     membersRead: !personal && view,
     membersManage: !personal && canManageProjectMembers(snapshot, actorId, projectId),
     categoriesManage: allowWrite && canManageCategories(snapshot, actorId, projectId),
@@ -235,18 +232,11 @@ export function queryEligiblePrincipals(
     })
     .sort((a, b) => a.name.localeCompare(b.name));
 
-  const memberIds = new Set(members.map((m) => m.id));
-  const groups = [...snapshot.groups.values()]
-    .filter((g) => g.memberUserIds.some((uid) => memberIds.has(uid)) ||
-      snapshot.users.get(actorId)?.systemRole !== 'user')
-    .map((g) => ({ id: g.id, name: g.name }))
-    .sort((a, b) => a.name.localeCompare(b.name));
-
   const roles = projectRoles
     .filter((r) => r !== 'project_admin')
     .map((role) => ({ id: `${projectId}:${role}`, role, label: role }));
 
-  return { members, groups, roles };
+  return { members, roles };
 }
 
 export function explainProjectAccess(
@@ -302,14 +292,10 @@ export function explainProjectAccess(
               : secrets.get(grant.targetId)?.title;
           const kind = grant.principalType === 'user'
             ? 'direct'
-            : grant.principalType === 'group'
-              ? 'group'
-              : 'project_role';
+            : 'project_role';
           const label = grant.principalType === 'user'
             ? 'Direct grant'
-            : grant.principalType === 'group'
-              ? `Group: ${snapshot.groups.get(grant.principalId)?.name ?? grant.principalId}`
-              : `Role: ${grant.principalId.split(':')[1] ?? grant.principalId}`;
+            : `Role: ${grant.principalId.split(':')[1] ?? grant.principalId}`;
           sources.push({
             kind,
             grantId: grant.id,

@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { DomainError, makeAuditEvent } from '@passw-share/core';
 import type {
-  AccessGrant, AuditEvent, Category, Group, Id, Project, ProjectMember, Secret, User, VaultChange,
+  AccessGrant, AuditEvent, Category, Id, Project, ProjectMember, Secret, User, VaultChange,
   GrantTarget, SnapshotScope, VaultLock, VaultSnapshot, VaultStore, Workspace,
 } from '@passw-share/core';
 import type { SecretDirectory, SecretSummary } from '@passw-share/core';
@@ -17,6 +17,9 @@ interface UserRow {
   status: User['status'];
   revocation_epoch: number;
   can_create_projects: boolean;
+  agent_project_id: string | null;
+  invited_by: string | null;
+  invited_at: Date | null;
 }
 
 interface WorkspaceRow {
@@ -63,16 +66,6 @@ interface SecretRow {
   envelope_revision: number;
 }
 
-interface GroupRow {
-  id: string;
-  name: string;
-}
-
-interface GroupMemberRow {
-  group_id: string;
-  user_id: string;
-}
-
 interface ProjectMemberRow {
   project_id: string;
   user_id: string;
@@ -110,6 +103,8 @@ function toUser(row: UserRow): User {
     id: row.id, email: row.email, name: row.name, passwordHash: row.password_hash,
     systemRole: row.system_role, status: row.status, revocationEpoch: row.revocation_epoch,
     canCreateProjects: row.can_create_projects,
+    ...(row.agent_project_id ? { agentProjectId: row.agent_project_id } : {}),
+    ...(row.invited_by && row.invited_at ? { invitedBy: row.invited_by, invitedAt: row.invited_at.toISOString() } : {}),
   };
 }
 
@@ -118,8 +113,6 @@ async function readRelations(client: PoolClient) {
   const workspacesRes = await client.query<WorkspaceRow>('SELECT id, kind, name, owner_user_id FROM workspaces');
   const projectsRes = await client.query<ProjectRow>('SELECT id, workspace_id, name, created_by, is_personal, description FROM projects');
   const categoriesRes = await client.query<CategoryRow>('SELECT id, project_id, name, slug FROM categories');
-  const groupsRes = await client.query<GroupRow>('SELECT id, name FROM groups');
-  const groupMembersRes = await client.query<GroupMemberRow>('SELECT group_id, user_id FROM group_members ORDER BY group_id, user_id');
   const membersRes = await client.query<ProjectMemberRow>('SELECT project_id, user_id, role FROM project_members');
   const grantsRes = await client.query<GrantRow>(`
     SELECT id, target_type, target_id, principal_type, principal_id, level, granted_by, created_at, revoked_at
@@ -136,15 +129,6 @@ async function readRelations(client: PoolClient) {
   const categories = new Map<Id, Category>(categoriesRes.rows.map((row) => [row.id, {
     id: row.id, projectId: row.project_id, name: row.name, slug: row.slug,
   }]));
-  const membersByGroup = new Map<Id, Id[]>();
-  for (const row of groupMembersRes.rows) {
-    const list = membersByGroup.get(row.group_id) ?? [];
-    list.push(row.user_id);
-    membersByGroup.set(row.group_id, list);
-  }
-  const groups = new Map<Id, Group>(groupsRes.rows.map((row) => [row.id, {
-    id: row.id, name: row.name, memberUserIds: membersByGroup.get(row.id) ?? [],
-  }]));
   const projectMembers: ProjectMember[] = membersRes.rows.map((row) => ({
     projectId: row.project_id, userId: row.user_id, role: row.role,
   }));
@@ -154,7 +138,7 @@ async function readRelations(client: PoolClient) {
     createdAt: toIso(row.created_at), revokedAt: row.revoked_at ? toIso(row.revoked_at) : null,
   }]));
 
-  return { workspaces, projects, categories, groups, projectMembers, grants };
+  return { workspaces, projects, categories, projectMembers, grants };
 }
 
 function toSecret(row: SecretRow): Secret {
@@ -200,7 +184,7 @@ async function readSnapshot(client: PoolClient, scope?: SnapshotScope): Promise<
 
   // Single PoolClient executes queries sequentially on one connection (pg@9 deprecates concurrent client.query calls).
   const usersRes = await client.query<Omit<UserRow, 'password_hash'>>(
-    'SELECT id, email, name, system_role, status, revocation_epoch, can_create_projects FROM users',
+    'SELECT id, email, name, system_role, status, revocation_epoch, can_create_projects, agent_project_id, invited_by, invited_at FROM users',
   );
   const projectsRes = pids
     ? await client.query<ProjectRow>(
@@ -250,9 +234,6 @@ async function readSnapshot(client: PoolClient, scope?: SnapshotScope): Promise<
            OR (target_type = 'secret' AND target_id = ANY($4))
       `, [pids === null, pids ?? [], categoriesRes.rows.map((row) => row.id), secretRows.map((row) => row.id)]);
 
-  const groupsRes = await client.query<GroupRow>('SELECT id, name FROM groups');
-  const groupMembersRes = await client.query<GroupMemberRow>('SELECT group_id, user_id FROM group_members ORDER BY group_id, user_id');
-
   const users = new Map<Id, User>(usersRes.rows.map((row) => [row.id, toUser({ ...row, password_hash: '' })]));
   const workspaces = new Map<Id, Workspace>(workspacesRes.rows.map((row) => [row.id, {
     id: row.id, kind: row.kind, name: row.name, ...(row.owner_user_id ? { ownerUserId: row.owner_user_id } : {}),
@@ -278,37 +259,31 @@ async function readSnapshot(client: PoolClient, scope?: SnapshotScope): Promise<
     createdBy: row.created_by, updatedBy: row.updated_by, version: row.version, envelopeRevision: row.envelope_revision,
   }]));
 
-  const membersByGroup = new Map<Id, Id[]>();
-  for (const row of groupMembersRes.rows) {
-    const list = membersByGroup.get(row.group_id) ?? [];
-    list.push(row.user_id);
-    membersByGroup.set(row.group_id, list);
-  }
-  const groups = new Map<Id, Group>(groupsRes.rows.map((row) => [row.id, {
-    id: row.id, name: row.name, memberUserIds: membersByGroup.get(row.id) ?? [],
-  }]));
   const projectMembers: ProjectMember[] = membersRes.rows.map((row) => ({
     projectId: row.project_id, userId: row.user_id, role: row.role,
   }));
   const grants = new Map<Id, AccessGrant>(grantsRes.rows.map((row) => [row.id, toGrant(row)]));
 
-  return { users, workspaces, projects, categories, secrets, groups, projectMembers, grants };
+  return { users, workspaces, projects, categories, secrets, projectMembers, grants };
 }
 
 async function applyChange(client: PoolClient, change: VaultChange, audit: readonly AuditEvent[]): Promise<void> {
   for (const user of change.users ?? []) {
     await client.query(`
-      INSERT INTO users (id, email, name, password_hash, system_role, status, revocation_epoch, can_create_projects)
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+      INSERT INTO users (id, email, name, password_hash, system_role, status, revocation_epoch, can_create_projects, agent_project_id, invited_by, invited_at)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
       ON CONFLICT (id) DO UPDATE SET
         -- password_hash is deliberately absent: snapshots carry none, so a commit never changes it.
+        -- So are invited_by and invited_at: they are history, written once.
         email = EXCLUDED.email, name = EXCLUDED.name,
         system_role = EXCLUDED.system_role, status = EXCLUDED.status,
         revocation_epoch = GREATEST(users.revocation_epoch, EXCLUDED.revocation_epoch),
-        can_create_projects = EXCLUDED.can_create_projects
+        can_create_projects = EXCLUDED.can_create_projects,
+        agent_project_id = EXCLUDED.agent_project_id
     `, [
       user.id, user.email, user.name, user.passwordHash, user.systemRole, user.status, user.revocationEpoch ?? 0,
-      user.canCreateProjects === true,
+      user.canCreateProjects === true, user.agentProjectId ?? null,
+      user.invitedBy ?? null, user.invitedAt ?? null,
     ]);
   }
   // The only statement that may replace a stored hash.
@@ -335,16 +310,6 @@ async function applyChange(client: PoolClient, change: VaultChange, audit: reado
       VALUES ($1, $2, $3, $4)
       ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, slug = EXCLUDED.slug
     `, [category.id, category.projectId, category.name, category.slug]);
-  }
-  for (const group of change.groups ?? []) {
-    await client.query(`
-      INSERT INTO groups (id, name) VALUES ($1, $2)
-      ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name
-    `, [group.id, group.name]);
-    await client.query('DELETE FROM group_members WHERE group_id = $1', [group.id]);
-    for (const userId of group.memberUserIds) {
-      await client.query('INSERT INTO group_members (group_id, user_id) VALUES ($1, $2)', [group.id, userId]);
-    }
   }
   for (const key of change.removedProjectMembers ?? []) {
     await client.query('DELETE FROM project_members WHERE project_id = $1 AND user_id = $2', [key.projectId, key.userId]);
@@ -455,7 +420,7 @@ export class PostgresVaultStore implements VaultStore, AuditReader {
   async findUserById(id: Id): Promise<User | undefined> {
     const executor = this.#tx.getStore()?.client ?? this.pool;
     const res = await executor.query<UserRow>(
-      'SELECT id, email, name, password_hash, system_role, status, revocation_epoch, can_create_projects FROM users WHERE id = $1',
+      'SELECT id, email, name, password_hash, system_role, status, revocation_epoch, can_create_projects, agent_project_id, invited_by, invited_at FROM users WHERE id = $1',
       [id],
     );
     return res.rows[0] ? toUser(res.rows[0]) : undefined;
@@ -465,7 +430,7 @@ export class PostgresVaultStore implements VaultStore, AuditReader {
   async findUserByEmail(email: string): Promise<User | undefined> {
     const executor = this.#tx.getStore()?.client ?? this.pool;
     const res = await executor.query<UserRow>(
-      'SELECT id, email, name, password_hash, system_role, status, revocation_epoch, can_create_projects FROM users WHERE lower(email) = $1',
+      'SELECT id, email, name, password_hash, system_role, status, revocation_epoch, can_create_projects, agent_project_id, invited_by, invited_at FROM users WHERE lower(email) = $1',
       [email.trim().toLowerCase()],
     );
     return res.rows[0] ? toUser(res.rows[0]) : undefined;
@@ -527,8 +492,8 @@ export class PostgresVaultStore implements VaultStore, AuditReader {
         ...(row.domain !== null ? { domain: row.domain } : {}),
       }]));
       const granteeIds = [...new Set([...relations.grants.values()].filter((g) => g.revokedAt == null && g.targetType === 'secret' && g.principalType === 'user' && secrets.has(g.targetId)).map((g) => g.principalId))];
-      const actors = await client.query<Pick<User, 'id' | 'name' | 'email' | 'status' | 'systemRole'>>(
-        'SELECT id, name, email, status, system_role AS "systemRole" FROM users WHERE id = $1 OR id = ANY($2)', [actorId, granteeIds],
+      const actors = await client.query<Pick<User, 'id' | 'name' | 'email' | 'status' | 'systemRole' | 'agentProjectId'>>(
+        'SELECT id, name, email, status, system_role AS "systemRole", agent_project_id AS "agentProjectId" FROM users WHERE id = $1 OR id = ANY($2)', [actorId, granteeIds],
       );
       return { ...relations, users: new Map(actors.rows.map((user) => [user.id, user])), secrets };
     });

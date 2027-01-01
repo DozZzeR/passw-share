@@ -1,11 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { downloadExists, resolvePublicApiBaseUrl } from '../../shared/api/client';
+import type { FormEvent } from 'react';
+import { ApiError, downloadExists, resolvePublicApiBaseUrl } from '../../shared/api/client';
 import { authApi } from '../../shared/api/endpoints';
 import { Button } from '../../shared/ui/Button';
 import { ErrorBanner } from '../../shared/ui/ErrorBanner';
+import { Field } from '../../shared/ui/Field';
 import { QrCode } from '../../shared/ui/QrCode';
+import { useAuth } from './useAuth';
+import { CodeField } from './CodeField';
+import { isTotpError } from './totp-errors';
 
-interface ActiveConnectString {
+interface ActiveQrCode {
   value: string;
   expiresAt: string;
 }
@@ -26,18 +31,25 @@ function resolveExtensionStoreUrl(): string | null {
 }
 
 /**
- * Self-service pairing panel: shows the exact Server API URL for manual setup and
- * generates a single-use short-lived connect string (`passwshare://connect?api=...&code=...`)
- * for one-step pairing in the Chrome extension or desktop client.
+ * Self-service pairing panel. The extension gets a connect string without any secret
+ * (`passwshare://connect?api=...&email=...`): it fills in the sign-in form and the password is typed
+ * there. A phone scans a QR code with a single-use short-lived code (`...&code=...`), which signs it in,
+ * so that one is shown only after the password.
  */
 export function ConnectClientPanel() {
   const apiBaseUrl = resolvePublicApiBaseUrl();
+  const { user } = useAuth();
+  const connectString = `passwshare://connect?api=${encodeURIComponent(apiBaseUrl)}&email=${encodeURIComponent(user?.email ?? '')}`;
   const storeUrl = resolveExtensionStoreUrl();
-  const [issued, setIssued] = useState<ActiveConnectString | null>(null);
+  const [issued, setIssued] = useState<ActiveQrCode | null>(null);
   const [pending, setPending] = useState(false);
   const [copiedTarget, setCopiedTarget] = useState<'url' | 'connect' | null>(null);
   const [error, setError] = useState<unknown>(null);
 
+  const [password, setPassword] = useState('');
+  const [code, setCode] = useState('');
+  const [needsCode, setNeedsCode] = useState(false);
+  const wrongPassword = error instanceof ApiError && error.code === 'FORBIDDEN';
   const [apkOffered, setApkOffered] = useState(false);
 
   useEffect(() => {
@@ -62,26 +74,32 @@ export function ConnectClientPanel() {
 
   useEffect(() => () => clearIssued(), [clearIssued]);
 
-  const generate = async () => {
+  const generate = async (event: FormEvent) => {
+    event.preventDefault();
     clearIssued();
     const mine = gen.current;
     setError(null);
     setCopiedTarget(null);
     setPending(true);
     try {
-      const res = await authApi.createConnectCode();
+      const res = await authApi.createConnectCode(password, needsCode ? code.trim() : undefined);
       if (mine !== gen.current) return;
-      const connectString = `passwshare://connect?api=${encodeURIComponent(apiBaseUrl)}&code=${encodeURIComponent(res.code)}`;
+      setPassword('');
+      setNeedsCode(false);
+      const value = `passwshare://connect?api=${encodeURIComponent(apiBaseUrl)}&code=${encodeURIComponent(res.code)}`;
       const remainingMs = Math.max(0, Date.parse(res.expiresAt) - Date.now());
       if (remainingMs === 0) {
-        setError(new Error('Connect code expired before delivery. Generate a new one.'));
+        setError(new Error('The QR code expired before delivery. Show a new one.'));
         return;
       }
-      setIssued({ value: connectString, expiresAt: res.expiresAt });
+      setIssued({ value, expiresAt: res.expiresAt });
       hideTimer.current = setTimeout(clearIssued, remainingMs);
     } catch (caught) {
-      if (mine === gen.current) setError(caught);
+      if (mine !== gen.current) return;
+      if (isTotpError(caught, 'TOTP_REQUIRED')) setNeedsCode(true);
+      else setError(caught);
     } finally {
+      setCode('');
       if (mine === gen.current) setPending(false);
     }
   };
@@ -151,28 +169,41 @@ export function ConnectClientPanel() {
         </Button>
       </div>
 
-      <div className="pws-actions">
-        <Button variant="primary" disabled={pending} onClick={() => void generate()}>
+      <div className="pws-stack">
+        <h3>Extension</h3>
+        <p>Paste this string under <strong>Add server</strong> in the extension, then type your password there:</p>
+        <code data-testid="connect-string">{connectString}</code>
+        <div className="pws-actions">
+          <Button onClick={() => void copyText('connect', connectString)}>
+            {copiedTarget === 'connect' ? 'Copied connect string' : 'Copy connect string'}
+          </Button>
+        </div>
+      </div>
+
+      <h3>Phone</h3>
+      <p className="pws-hint">The QR code signs the phone in, so it needs your password first.</p>
+      <form aria-label="Connect a phone" onSubmit={(event) => void generate(event)}>
+        <Field
+          label="Current password" type="password" autoComplete="current-password" required
+          value={password} onValueChange={setPassword} error={wrongPassword ? 'Current password is incorrect.' : undefined}
+        />
+        {needsCode ? <CodeField value={code} onValueChange={setCode} /> : null}
+        <Button type="submit" variant="primary" disabled={pending}>
           {pending ? 'Generating…' : 'Show QR code to connect (60 s)'}
         </Button>
-      </div>
+      </form>
 
       {issued ? (
         <div role="status" className="pws-issued">
-          <p>Single-use QR code and connect string (expire at {issued.expiresAt}):</p>
-          <QrCode value={issued.value} label="QR code with the connect string" />
-          <p className="pws-hint">Phone app: tap “Scan QR code”. Extension: copy the string below.</p>
-          <code data-testid="connect-string">{issued.value}</code>
+          <p>Tap “Scan QR code” in the phone app. Works once, until {new Date(issued.expiresAt).toLocaleTimeString()}:</p>
+          <QrCode value={issued.value} label="QR code that signs the phone in" />
           <div className="pws-actions">
-            <Button onClick={() => void copyText('connect', issued.value)}>
-              {copiedTarget === 'connect' ? 'Copied connect string' : 'Copy connect string'}
-            </Button>
             <Button onClick={clearIssued}>Hide</Button>
           </div>
         </div>
       ) : null}
 
-      <ErrorBanner error={error} />
+      {wrongPassword ? null : <ErrorBanner error={error} />}
     </section>
   );
 }

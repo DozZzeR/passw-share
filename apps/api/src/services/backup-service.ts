@@ -10,14 +10,10 @@ import type { LayoutStore } from './personal-layout.js';
 const MAX_FOLDERS = 100;
 const MAX_FOLDER_ENTRIES = 2000;
 
-function delegated(list: string | undefined, projectId: string, userId: string) {
-  return (list ?? '').split(',').map(v => v.trim()).includes(projectId + ':' + userId);
-}
-
 /**
- * Personal: only the owner of the Personal vault. Shared projects: only a *current* project_admin who
- * created the project or is listed for it. `createdBy` alone never grants anything, so a creator who
- * handed the project over or left it loses access, and server admins get nothing by role.
+ * Personal: only the owner of the Personal vault. Shared projects: only the *current* project_admin.
+ * `createdBy` grants nothing, so a creator who handed the project over loses access, and server admins
+ * get nothing by role.
  */
 function rights(s: VaultSnapshot, projectId: string, userId: string, personalOnly: boolean, allowPersonalVaults = true) {
   const p = s.projects.get(projectId);
@@ -30,8 +26,7 @@ function rights(s: VaultSnapshot, projectId: string, userId: string, personalOnl
   const admin = s.projectMembers.some(m => m.projectId === projectId && m.userId === userId && m.role === 'project_admin');
   // Non-members get the same answer as unknown IDs, so the endpoint reveals nothing about other projects.
   if (!admin) throw new DomainError('FORBIDDEN');
-  const allowed = (list?: string) => !personalOnly && (p.createdBy === userId || delegated(list, projectId, userId));
-  return { export: allowed(process.env.PROJECT_BACKUP_ADMINS), import: allowed(process.env.PROJECT_RESTORE_ADMINS), scope: 'project' as const };
+  return { export: !personalOnly, import: !personalOnly, scope: 'project' as const };
 }
 
 /** Same rule as core's createCategory, so imported slugs cannot dodge its uniqueness check. */
@@ -39,7 +34,7 @@ function normalizeSlug(value: string) {
   return value.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
 }
 
-export function createBackupService(store: VaultStore, crypto: VaultCrypto, { vault, limiter, config }: Services, layouts: LayoutStore) {
+export function createBackupService(store: VaultStore, crypto: VaultCrypto, { vault, limiter, config, totp }: Services, layouts: LayoutStore) {
   return {
     async authorizeServer(user: { id: string; systemRole: string }, action: 'backup' | 'restore') {
       await limiter.consume('server-backup:' + user.id, config.loginLimit);
@@ -65,10 +60,12 @@ export function createBackupService(store: VaultStore, crypto: VaultCrypto, { va
       password: string,
       archive?: z.infer<typeof archiveBody>,
       prechecked = false,
+      code?: string,
     ) {
       if (!prechecked) await limiter.consume('backup:' + userId, config.loginLimit);
       const actor = await vault.getUser(userId);
       if (!actor || actor.status !== 'active' || !await verifyPassword(password, actor.passwordHash)) throw new DomainError('FORBIDDEN');
+      await totp.verify(userId, code);
       return store.withLocks([`project:${projectId}`], async () => {
         const permission = rights(await store.read({ projects: [projectId] }), projectId, userId, personalOnly, config.allowPersonalVaults);
         if (!permission[action]) throw new DomainError('FORBIDDEN');

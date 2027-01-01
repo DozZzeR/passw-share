@@ -28,6 +28,8 @@ export const totpSetupBody = z.object({ password: z.string().min(1).max(1024) })
 export const totpEnableBody = z.object({ code: z.string().min(1).max(64) }).strict();
 export const totpDisableBody = z.object({ password: z.string().min(1).max(1024), code: totp }).strict();
 export const refreshBody = z.object({ refreshToken: z.string().min(16).max(256) }).strict();
+export const loginLocksSeenBody = z.object({ lockedAt: z.string().datetime() }).strict();
+export const connectCodeBody = z.object({ password: z.string().min(1).max(1024), code: totp }).strict();
 export const connectCodeExchangeBody = z.object({ code: z.string().min(16).max(256) }).strict();
 export const statusBody = z.object({ status: z.enum(['active', 'disabled']) }).strict();
 export const permissionsBody = z.object({ canCreateProjects: z.boolean() }).strict();
@@ -42,9 +44,9 @@ export const updateProjectBody = z.object({ name: text.optional(), description: 
 export const createCategoryBody = z.object({ name: text, slug: z.string().max(64).optional() }).strict();
 export const addMemberBody = z.object({ userId: id.optional(), email: email.optional(), role: projectRole }).strict()
   .refine((body) => Boolean(body.userId) !== Boolean(body.email), { path: ['email'], message: 'Provide either userId or email' });
+export const checkMemberBody = z.object({ userId: id.optional(), email: email.optional() }).strict()
+  .refine((body) => Boolean(body.userId) !== Boolean(body.email), { path: ['email'], message: 'Provide either userId or email' });
 export const roleRequestParams = z.object({ id, requestId: id }).strict();
-export const createGroupBody = z.object({ name: text }).strict();
-export const addGroupMemberBody = z.object({ userId: id }).strict();
 
 const payload = z.object({
   password: z.string().max(10_000),
@@ -83,7 +85,7 @@ export const grantBody = z.object({
   targetType: z.enum(['project', 'category', 'secret']),
   targetId: id,
   projectId: id.optional(),
-  principalType: z.enum(['user', 'group', 'project_role']),
+  principalType: z.enum(['user', 'project_role']),
   principalId: id,
   level: grantLevel,
 }).strict();
@@ -106,4 +108,5 @@ export const createAgentKeyBody = z.object({
   ttlDays: z.number().int().min(1).max(365).optional(),
 }).strict();
 
-export const agentKeyParams = z.object({ id, keyId: id }).strict();
+export const agentParams = z.object({ id, agentId: id }).strict();
+export const agentKeyParams = z.object({ id, agentId: id, keyId: id }).strict();

@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 import { SharedIcon } from '../../../shared/icons.jsx';
 import { AdminPanel } from '../features/audit';
-import { AuthProvider, AuthScreen, ChangePasswordForm, ConnectClientPanel, TwoFactorPanel, useAuth } from '../features/auth';
-import { VaultAccessPanel } from '../features/sharing';
+import { AuthProvider, AuthScreen, ChangePasswordForm, ConnectClientPanel, LoginLockNotice, TwoFactorPanel, useAuth } from '../features/auth';
+import { PendingTransferNotice, ProjectAgents, VaultAccessPanel } from '../features/sharing';
 import { ALL_SECRETS_ID, NewVaultDialog, VaultView } from '../features/vault';
 import type { Project, PublicUser } from '../shared/model/types';
 import { Link, navigate, usePath } from '../shared/navigation/router';
@@ -14,7 +14,7 @@ import type { Route, VaultTab } from './routes';
 import { Sidebar } from './Sidebar';
 
 const tabLabels: Record<VaultTab, string> = {
-  secrets: 'Secrets', members: 'Members', access: 'Access', settings: 'Settings',
+  secrets: 'Secrets', members: 'Members', access: 'Access', agents: 'Agents', settings: 'Settings',
 };
 
 /** Tabs a shared vault shows to this viewer: each one only with the capability behind it. */
@@ -22,6 +22,7 @@ function vaultTabs(project: Project): VaultTab[] {
   const tabs: VaultTab[] = ['secrets'];
   if (canProject(project, 'membersRead') || canProject(project, 'membersManage')) tabs.push('members');
   if (canProject(project, 'accessManage')) tabs.push('access');
+  if (canProject(project, 'update')) tabs.push('agents');
   if (canProject(project, 'categoriesManage')) tabs.push('settings');
   return tabs;
 }
@@ -46,6 +47,8 @@ function Workspace({ user, onLogout }: { user: PublicUser; onLogout: () => void 
   const nav = useNavVaults();
   const [menuOpen, setMenuOpen] = useState(false);
   const [creating, setCreating] = useState(false);
+  // Remounts the open project after a transfer, so that it loads with the viewer's new rights.
+  const [transfers, setTransfers] = useState(0);
   const admin = canAccount(user, 'serverUsersManage');
   const personal = nav.projects.find((p) => p.isPersonal && p.createdBy === user.id);
   const shared = nav.projects.filter((p) => !p.isPersonal);
@@ -70,10 +73,12 @@ function Workspace({ user, onLogout }: { user: PublicUser; onLogout: () => void 
         if (!project) return nav.loaded ? <p className="pws-hint">This project does not exist, or you are not a member.</p> : <p role="status">Loading…</p>;
         const tab = vaultTabs(project).includes(current.tab) ? current.tab : 'secrets';
         return (
-          <VaultView key={project.id} user={user} projectId={project.id}
-            tabs={<VaultTabs project={project} active={tab} />}
+          <VaultView key={`${project.id}:${transfers}`} user={user} projectId={project.id}
+            tabs={<><PendingTransferNotice projectId={project.id} userId={user.id} /><VaultTabs project={project} active={tab} /></>}
             onProjectsChanged={() => void nav.reload()}>
-            {tab === 'secrets' ? undefined : <VaultAccessPanel key={`${project.id}:${tab}`} projectId={project.id} section={tab} />}
+            {tab === 'secrets' ? undefined : tab === 'agents' ? <ProjectAgents projectId={project.id} />
+              : <VaultAccessPanel key={`${project.id}:${tab}`} projectId={project.id} section={tab}
+                onTransferred={() => void nav.reload().then(() => setTransfers((count) => count + 1))} />}
           </VaultView>
         );
       }
@@ -106,6 +111,7 @@ function Workspace({ user, onLogout }: { user: PublicUser; onLogout: () => void 
         onLogout={onLogout}
       />
       <main className="pws-shell__main">
+        <LoginLockNotice userId={user.id} />
         {/* Keyed by path: moving elsewhere also clears a crashed page. */}
         <ErrorBoundary key={route.page === 'vault' ? `vault:${route.id}` : path}>{page(route)}</ErrorBoundary>
       </main>

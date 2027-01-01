@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { ApiError } from '../../shared/api/client';
-import { grantApi, groupApi, projectApi, secretApi } from '../../shared/api/endpoints';
+import { grantApi, projectApi, secretApi } from '../../shared/api/endpoints';
 import type {
-  AccessGrant, Category, EligiblePrincipals, GrantRequest, Group, Id, Project, ProjectAccessReport,
+  AccessGrant, Category, EligiblePrincipals, GrantRequest, Id, Project, ProjectAccessReport,
   ProjectMember, ProjectRole, RoleRequestList, SecretSummary,
 } from '../../shared/model/types';
 
@@ -15,12 +15,11 @@ function isForbidden(error: unknown): boolean {
 }
 
 /**
- * Loads projects, groups, and per-project categories, members, grants, eligible principals, and
+ * Loads projects and per-project categories, members, grants, eligible principals, and
  * effective-access explanations from the API.
  */
 export function useSharing(initialProjectId?: Id) {
   const [projects, setProjects] = useState<Project[]>([]);
-  const [groups, setGroups] = useState<Group[]>([]);
   const [projectId, setProjectIdState] = useState<Id>(initialProjectId ?? '');
   const [categories, setCategories] = useState<Category[]>([]);
   const [categoriesForbidden, setCategoriesForbidden] = useState(false);
@@ -54,24 +53,17 @@ export function useSharing(initialProjectId?: Id) {
 
   useEffect(() => {
     const controller = new AbortController();
-    Promise.allSettled([projectApi.list(), groupApi.list(controller.signal)]).then(([projRes, groupRes]) => {
+    projectApi.list().then((list) => {
       if (controller.signal.aborted) return;
-      if (projRes.status === 'fulfilled') {
-        setProjects(projRes.value);
-        if (!selectedRef.current && projRes.value[0]) {
-          const defaultProject = projRes.value.find((p) => !p.isPersonal) ?? projRes.value[0];
-          selectedRef.current = defaultProject.id;
-          setProjectIdState(defaultProject.id);
-        }
-      } else if (!isAbort(projRes.reason)) {
-        setError(projRes.reason);
+      setProjects(list);
+      const defaultProject = list.find((p) => !p.isPersonal) ?? list[0];
+      if (!selectedRef.current && defaultProject) {
+        selectedRef.current = defaultProject.id;
+        setProjectIdState(defaultProject.id);
       }
-      if (groupRes.status === 'fulfilled') {
-        setGroups(groupRes.value);
-      } else if (!isAbort(groupRes.reason) && !isForbidden(groupRes.reason)) {
-        setError((current: unknown) => current ?? groupRes.reason);
-      }
-    }, () => undefined);
+    }, (caught: unknown) => {
+      if (!controller.signal.aborted && !isAbort(caught)) setError(caught);
+    });
     return () => controller.abort();
   }, []);
 
@@ -166,6 +158,8 @@ export function useSharing(initialProjectId?: Id) {
     setCategories((list) => [...list.filter((item) => item.id !== category.id), category]);
   }, [projectId]);
 
+  const checkMember = useCallback((userIdOrEmail: Id) => projectApi.checkMember(projectId, userIdOrEmail), [projectId]);
+
   const addMember = useCallback(async (userIdOrEmail: Id, role: ProjectRole) => {
     const targetProject = projectId;
     const member = await projectApi.addMember(targetProject, userIdOrEmail, role);
@@ -222,6 +216,8 @@ export function useSharing(initialProjectId?: Id) {
     refreshAccessAux(targetProject);
   }, [projectId, refreshAccessAux]);
 
+  const transferProject = useCallback((userId: Id) => projectApi.transfer(projectId, userId), [projectId]);
+
   const createGrant = useCallback(async (request: GrantRequest) => {
     const targetProject = request.targetType === 'project' ? request.targetId : (request.projectId ?? projectId);
     const grant = await grantApi.create(request);
@@ -244,11 +240,11 @@ export function useSharing(initialProjectId?: Id) {
   const selectedProject = projects.find((project) => project.id === projectId) ?? null;
 
   return {
-    projects, selectedProject, groups, projectId, setProjectId,
+    projects, selectedProject, projectId, setProjectId,
     categories, categoriesForbidden, members, membersForbidden, grants,
     secrets, eligiblePrincipals, accessReport, loading, error, setError,
     roleRequests, requestRole, approveRoleRequest, rejectRoleRequest,
-    createCategory, addMember, removeMember, createGrant, revokeGrant,
+    createCategory, checkMember, addMember, removeMember, transferProject, createGrant, revokeGrant,
   };
 }
 

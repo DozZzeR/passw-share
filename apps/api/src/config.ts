@@ -3,6 +3,13 @@ export interface RateLimit {
   windowMs: number;
 }
 
+/** `attempts` wrong passwords close sign-in for `firstMs`, each next `attempts` for `nextMs`. */
+export interface LoginLockPolicy {
+  attempts: number;
+  firstMs: number;
+  nextMs: number;
+}
+
 export interface ApiConfig {
   webAppUrl?: string;
   /** Origins allowed to send cookie-authenticated mutations (CSRF defence). */
@@ -20,7 +27,7 @@ export interface ApiConfig {
   connectCodeTtlMs: number;
   loginLimit: RateLimit;
   loginIpLimit: RateLimit;
-  loginEmailLimit: RateLimit;
+  loginLock: LoginLockPolicy;
   /** Second-factor attempts per user, counted only after the password was right. */
   totpLimit: RateLimit;
   revealLimit: RateLimit;
@@ -43,7 +50,7 @@ export const defaultConfig: ApiConfig = Object.freeze({
   connectCodeTtlMs: 60 * 1000,
   loginLimit: { max: 10, windowMs: 15 * 60 * 1000 },
   loginIpLimit: { max: 30, windowMs: 15 * 60 * 1000 },
-  loginEmailLimit: { max: 50, windowMs: 15 * 60 * 1000 },
+  loginLock: { attempts: 5, firstMs: 60 * 60 * 1000, nextMs: 24 * 60 * 60 * 1000 },
   totpLimit: { max: 5, windowMs: 5 * 60 * 1000 },
   revealLimit: { max: 60, windowMs: 60 * 1000 },
   agentRevealLimit: { max: 30, windowMs: 60 * 1000 },

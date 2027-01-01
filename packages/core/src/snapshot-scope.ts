@@ -38,6 +38,6 @@ export function narrowSnapshot(full: VaultSnapshot, scope: SnapshotScope): Vault
   const grants = new Map([...full.grants].filter(([, grant]) => covers(grant)));
 
   return {
-    users: full.users, groups: full.groups, workspaces, projects, categories, projectMembers, secrets, grants,
+    users: full.users, workspaces, projects, categories, projectMembers, secrets, grants,
   };
 }

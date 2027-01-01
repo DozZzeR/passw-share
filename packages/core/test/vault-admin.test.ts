@@ -115,16 +115,6 @@ describe('VaultService management additions', () => {
     expect(reveals[1]?.meta).toMatchObject({ keyId: 'key_agent_123' });
   });
 
-  it('lets a plain admin manage groups but not add themselves; super_admin may', async () => {
-    const { store, vault } = setup();
-    const group = await vault.createGroup('admin', { name: 'Ops' });
-    await expect(vault.addGroupMember('admin', group.id, 'admin')).rejects.toMatchObject({ code: 'FORBIDDEN' });
-    await vault.addGroupMember('admin', group.id, 'member');
-    await vault.addGroupMember('root', group.id, 'admin');
-    await vault.addGroupMember('root', group.id, 'root');
-    expect(store.readAudit().filter(({ action }) => action === 'group.member_added')).toHaveLength(3);
-  });
-
   it('audits user status changes and category creation', async () => {
     const { store, vault } = setup();
     await vault.setUserStatus('admin', 'member', 'disabled');
@@ -140,12 +130,11 @@ describe('VaultService management additions', () => {
     });
   });
 
-  it('rejects setUserStatus on deleted users with NOT_FOUND and prevents orphaning a project when the only other admin is disabled', async () => {
+  it('rejects setUserStatus on deleted users with NOT_FOUND', async () => {
     const { vault } = setup();
     const project = await vault.createProject('owner', { name: 'Resilience' });
-    await vault.addProjectMember('owner', project.id, { userId: 'member', role: 'project_admin' });
+    await vault.addProjectMember('owner', project.id, { userId: 'member', role: 'dev' });
     await vault.setUserStatus('admin', 'member', 'disabled');
-    await expect(vault.removeProjectMember('owner', project.id, 'owner')).rejects.toMatchObject({ code: 'CONFLICT' });
     await vault.removeProjectMember('owner', project.id, 'member');
     await vault.deleteUser('admin', 'member');
     await expect(vault.setUserStatus('admin', 'member', 'active')).rejects.toMatchObject({ code: 'NOT_FOUND' });
