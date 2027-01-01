@@ -103,9 +103,9 @@ export function GrantForm({
     setPrincipalId('');
   };
 
+  // AI agents are not offered here: the project's admin gives them secrets on the Agents tab.
   const userChoices: PickOption[] = [
     ...(eligiblePrincipals?.members.map((m) => ({ value: m.id, label: `${m.name} (${m.email}) — ${roleLabel(m.role)}` })) ?? []),
-    ...(eligiblePrincipals?.agents.map((a) => ({ value: a.id, label: `AI Agent: ${a.name}` })) ?? []),
   ];
   const roleChoices: PickOption[] = (eligiblePrincipals?.roles ?? []).map((r) => ({ value: r.id, label: roleLabel(r.role) }));
   const principalChoices = principalType === 'user' ? userChoices : roleChoices;

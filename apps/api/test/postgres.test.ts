@@ -130,7 +130,46 @@ describe.skipIf(!PG_TEST_URL)('PostgreSQL integration, persistence & concurrency
       .rejects.toThrow(/project_members_single_admin_idx/);
   }, 30_000);
 
-  it('turns group grants into personal ones for the project members only, and drops the groups', async () => {
+  it('binds each agent to one project, splits shared ones and revokes every old key', async () => {
+    const old = `${schema}_agents`;
+    await adminPool.query(`CREATE SCHEMA "${old}"`);
+    const db = new Pool({ connectionString: withSearchPath(PG_TEST_URL!, old) });
+    try {
+      await db.query('CREATE TABLE schema_migrations (version TEXT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT now())');
+      for (const { version, sql } of migrations.filter((m) => m.version < '016')) {
+        await db.query(sql);
+        await db.query('INSERT INTO schema_migrations (version) VALUES ($1)', [version]);
+      }
+      await db.query(`
+        INSERT INTO users (id, email, name, password_hash, system_role, status)
+          SELECT v, v || '@pg.test', v, 'h', 'user', 'active' FROM unnest(ARRAY['own', 'one', 'two', 'none', 'wide']) v;
+        INSERT INTO workspaces (id, name, kind, owner_user_id) VALUES ('w', 'W', 'company', NULL);
+        INSERT INTO projects (id, workspace_id, name, created_by, is_personal) VALUES ('a', 'w', 'A', 'own', false), ('b', 'w', 'B', 'own', false);
+        INSERT INTO secrets (id, project_id, title, ciphertext, iv, auth_tag, wrapped_dek, dek_iv, dek_auth_tag, kek_version, created_by, updated_by, version, envelope_revision)
+          SELECT 's' || p, p, 'S', 'x', 'x', 'x', 'x', 'x', 'x', 1, 'own', 'own', 1, 1 FROM unnest(ARRAY['a', 'b']) p;
+        INSERT INTO agent_accounts (id, user_id, name, created_by, created_at)
+          SELECT 'ag-' || v, v, v, 'own', 1 FROM unnest(ARRAY['one', 'two', 'none', 'wide']) v;
+        INSERT INTO agent_keys (key_hash, id, agent_id, label, prefix, expires_at, created_at) VALUES ('h1', 'k1', 'ag-one', 'l', 'p', 9999999999999, 1);
+        INSERT INTO access_grants (id, target_type, target_id, principal_type, principal_id, level, granted_by, created_at) VALUES
+          ('1', 'secret', 'sa', 'user', 'one', 'read', 'own', now()), ('2', 'secret', 'sa', 'user', 'two', 'share', 'own', now()),
+          ('3', 'secret', 'sb', 'user', 'two', 'see', 'own', now()), ('4', 'project', 'b', 'user', 'wide', 'read', 'own', now());
+      `);
+      expect(await runMigrations(db)).toContain('016_project_agents');
+      const { rows } = await db.query<{ row: string }>(`
+        SELECT concat_ws(':', a.name, u.status, u.agent_project_id, g.target_id, g.level) AS row
+        FROM agent_accounts a JOIN users u ON u.id = a.user_id
+        LEFT JOIN access_grants g ON g.principal_id = u.id AND g.revoked_at IS NULL ORDER BY 1`);
+      expect(rows.map(({ row }) => row)).toEqual(['none:disabled', 'one:active:a:sa:read', 'two:active:a:sa:read', 'two:active:b:sb:see', 'wide:active:b']);
+      const split = await db.query("SELECT count(*)::int AS n FROM agent_accounts a JOIN users u ON u.id = a.user_id AND u.email = 'agent+' || a.id || '@agents.passwshare.local'");
+      expect(split.rows[0]).toEqual({ n: 1 });
+      expect((await db.query('SELECT id FROM agent_keys WHERE revoked_at IS NULL')).rows).toEqual([]);
+    } finally {
+      await db.end();
+      await adminPool.query(`DROP SCHEMA "${old}" CASCADE`);
+    }
+  }, 30_000);
+
+  it('turns group grants into personal ones for the project members only, and keeps the old ones aside', async () => {
     const old = `${schema}_old`;
     await adminPool.query(`CREATE SCHEMA "${old}"`);
     const db = new Pool({ connectionString: withSearchPath(PG_TEST_URL!, old) });
@@ -160,7 +199,8 @@ describe.skipIf(!PG_TEST_URL)('PostgreSQL integration, persistence & concurrency
       const { rows } = await db.query<{ row: string }>(`
         SELECT concat_ws(':', target_type, target_id, principal_type, principal_id, level) AS row FROM access_grants ORDER BY 1`);
       expect(rows.map(({ row }) => row)).toEqual(['category:c:user:dev:write', 'project:p:project_role:p:dev:see', 'project:p:user:dev:see']);
-      expect((await db.query("SELECT to_regclass('groups') AS t")).rows[0].t).toBeNull();
+      expect((await db.query('SELECT id FROM group_grants_archive ORDER BY id')).rows).toHaveLength(4);
+      expect((await db.query('SELECT user_id FROM group_members')).rows).toHaveLength(2);
     } finally {
       await db.end();
       await adminPool.query(`DROP SCHEMA "${old}" CASCADE`);
@@ -230,17 +270,20 @@ describe.skipIf(!PG_TEST_URL)('PostgreSQL integration, persistence & concurrency
       expect(await codeStore.consume('fresh-code-hash', now)).toMatchObject({ userRevocationEpoch: 1 });
 
       // Delayed agent key cleanup preserves keys issued after re-enable (epoch 1) while revoking epoch 0.
+      const agentProject = (await server.app.inject({
+        method: 'POST', url: '/projects', headers: { authorization: `Bearer ${fresh.accessToken}` }, payload: { name: 'Epochs' },
+      })).json<{ id: string }>().id;
       const agent = (await server.app.inject({
-        method: 'POST', url: '/admin/agents', headers: { authorization: `Bearer ${fresh.accessToken}` },
+        method: 'POST', url: `/projects/${agentProject}/agents`, headers: { authorization: `Bearer ${fresh.accessToken}` },
         payload: { name: 'epoch-bot' },
       })).json<{ id: string; userId: string }>();
       const k0 = (await server.app.inject({
-        method: 'POST', url: `/admin/agents/${agent.id}/keys`, headers: { authorization: `Bearer ${fresh.accessToken}` },
+        method: 'POST', url: `/projects/${agentProject}/agents/${agent.id}/keys`, headers: { authorization: `Bearer ${fresh.accessToken}` },
         payload: { label: 'epoch-0' },
       })).json<{ key: string }>().key;
       await pool.query('UPDATE users SET revocation_epoch = 1 WHERE id = $1', [agent.userId]);
       const k1 = (await server.app.inject({
-        method: 'POST', url: `/admin/agents/${agent.id}/keys`, headers: { authorization: `Bearer ${fresh.accessToken}` },
+        method: 'POST', url: `/projects/${agentProject}/agents/${agent.id}/keys`, headers: { authorization: `Bearer ${fresh.accessToken}` },
         payload: { label: 'epoch-1' },
       })).json<{ key: string }>().key;
       const agentStore = new PostgresAgentStore(pool);
@@ -331,16 +374,16 @@ describe.skipIf(!PG_TEST_URL)('PostgreSQL integration, persistence & concurrency
 
       // Agent key issue + revoke + rollback check under runtime role.
       const agent = (await runtimeServer.app.inject({
-        method: 'POST', url: '/admin/agents', headers: { authorization: `Bearer ${bearer}` }, payload: { name: 'rt-bot' },
+        method: 'POST', url: `/projects/${proj.id}/agents`, headers: { authorization: `Bearer ${bearer}` }, payload: { name: 'rt-bot' },
       })).json<{ id: string }>();
       const keyRes = await runtimeServer.app.inject({
-        method: 'POST', url: `/admin/agents/${agent.id}/keys`, headers: { authorization: `Bearer ${bearer}` },
+        method: 'POST', url: `/projects/${proj.id}/agents/${agent.id}/keys`, headers: { authorization: `Bearer ${bearer}` },
         payload: { label: 'rt-key' },
       });
       expect(keyRes.statusCode).toBe(201);
       const { record: keyRec } = keyRes.json<{ record: { id: string } }>();
       expect((await runtimeServer.app.inject({
-        method: 'DELETE', url: `/admin/agents/${agent.id}/keys/${keyRec.id}`, headers: { authorization: `Bearer ${bearer}` },
+        method: 'DELETE', url: `/projects/${proj.id}/agents/${agent.id}/keys/${keyRec.id}`, headers: { authorization: `Bearer ${bearer}` },
       })).statusCode).toBe(200);
 
       // Verify transactional rollback: duplicate key_hash leaves no orphan audit row.
@@ -380,10 +423,10 @@ describe.skipIf(!PG_TEST_URL)('PostgreSQL integration, persistence & concurrency
       await expect(runtimePool.query('CREATE TABLE forbidden_ddl (id TEXT)')).rejects.toThrow(/permission denied/);
       await expect(runtimePool.query('ALTER TABLE audit_logs DISABLE TRIGGER ALL')).rejects.toThrow(/must be owner/);
 
-      // Every migrated table except audit_logs & schema_migrations must be granted to the runtime role.
+      // Every migrated table except audit_logs, schema_migrations and the retired group tables must be granted to the runtime role.
       const missingGrants = await pool.query<{ tablename: string }>(`
         SELECT tablename FROM pg_tables
-        WHERE schemaname = $1 AND tablename NOT IN ('audit_logs', 'schema_migrations')
+        WHERE schemaname = $1 AND tablename NOT IN ('audit_logs', 'schema_migrations', 'groups', 'group_members', 'group_grants_archive')
           AND NOT (
             has_table_privilege($2, format('%I.%I', schemaname, tablename), 'SELECT')
             AND has_table_privilege($2, format('%I.%I', schemaname, tablename), 'INSERT')

@@ -1,12 +1,12 @@
 import {
   canAdministerProject,
-  canCreateProject, canCreateSecret, canGrantAccess, canManageAgentCredentials, canManageCategories,
+  canCreateProject, canCreateSecret, canGrantAccess, canManageCategories,
   canManageProjectMembers, canManageProjectRole, canMoveSecret, canPreserveSecretGrant, canRevokeAccess,
   canRotateDeksForUser, evaluateProjectAccess, evaluateSecretAccess, hasAccess, isAgentEmail,
-  isPrivateProject, resolveTargetProject,
+  isPrivateProject, isProjectAgent, resolveTargetProject,
 } from './access.js';
 import {
-  attachProjectCapabilities, evaluateAccountCapabilities, evaluateSecretCapabilities, explainProjectAccess,
+  attachProjectCapabilities, evaluateAccountCapabilities, evaluateProjectCapabilities, evaluateSecretCapabilities, explainProjectAccess,
   queryEligiblePrincipals, queryProjectMemberDetails,
 } from './capabilities.js';
 import type {
@@ -265,8 +265,14 @@ function liveSecretGrants(snapshot: VaultSnapshot, secretId: Id): AccessGrant[] 
 }
 
 /** Projects a user appears in: as a member, or as the owner of a personal vault. */
+function projectAgents(snapshot: VaultSnapshot, projectId: Id): User[] {
+  return [...snapshot.users.values()].filter((user) => user.status !== 'deleted' && isProjectAgent(user, projectId));
+}
+
 function userProjects(snapshot: VaultSnapshot, userId: Id): Id[] {
   const projects = new Set(snapshot.projectMembers.filter((m) => m.userId === userId).map((m) => m.projectId));
+  const agentProject = snapshot.users.get(userId)?.agentProjectId;
+  if (agentProject) projects.add(agentProject);
   for (const project of snapshot.projects.values()) {
     if (project.isPersonal && snapshot.workspaces.get(project.workspaceId)?.ownerUserId === userId) projects.add(project.id);
   }
@@ -429,8 +435,25 @@ export class VaultService {
     return [...users.values()].find((user) => user.email.trim().toLowerCase() === wanted);
   }
 
-  async canManageAgentCredentials(actorId: Id, agentUserId: Id): Promise<boolean> {
-    return canManageAgentCredentials(await this.store.read(), actorId, agentUserId);
+  /** A project's agents, their keys and what they may read belong to its admin alone; server roles do not count. */
+  async canManageAgents(actorId: Id, projectId: Id): Promise<boolean> {
+    return canAdministerProject(await this.store.read({ projects: [projectId] }), actorId, projectId);
+  }
+
+  /** Creates the service account of a project's AI agent: no password sign-in, no personal vault. */
+  async registerAgent(actorId: Id, projectId: Id, input: Omit<Registration, 'canCreateProjects'>): Promise<User> {
+    const email = normalizeEmail(input.email);
+    if (!isAgentEmail(email)) throw new DomainError('INVALID_INPUT');
+    const user: User = {
+      id: this.crypto.generateId(), email, name: required(input.name), passwordHash: required(input.passwordHash),
+      systemRole: 'user', status: 'active', revocationEpoch: 0, canCreateProjects: false, agentProjectId: projectId,
+    };
+    return this.store.withLocks([`email:${email}`, `project:${projectId}`], async () => {
+      const snapshot = await this.store.read({ projects: [projectId] });
+      approve(canAdministerProject(snapshot, actorId, projectId));
+      await this.commit({ users: [user], audit: [this.event(actorId, 'user.registered', user.id, { projectId })] });
+      return user;
+    });
   }
 
   /**
@@ -459,18 +482,27 @@ export class VaultService {
     });
   }
 
-  /** Admins manage users; only super admins manage admins; nobody changes their own status. */
+  /**
+   * Admins manage users; only super admins manage admins; nobody changes their own status.
+   * A project's agent is its admin's: server admins may only disable it.
+   */
   async setUserStatus(actorId: Id, userId: Id, status: ManagedUserStatus): Promise<User> {
     if (status !== 'active' && status !== 'disabled') throw new DomainError('INVALID_INPUT');
     const target = await this.getUser(userId);
     if (!target || target.status === 'deleted') throw new DomainError('NOT_FOUND');
-    return this.store.withLocks([`email:${normalizeEmail(target.email)}`], async () => {
+    const agentProject = target.agentProjectId;
+    return this.store.withLocks([
+      `email:${normalizeEmail(target.email)}`, ...(agentProject ? [`project:${agentProject}` as const] : []),
+    ], async () => {
       const snapshot = await this.store.read();
       const actor = snapshot.users.get(actorId);
       const current = snapshot.users.get(userId);
-      approve(isAdmin(actor) && actorId !== userId);
+      const ownAgent = agentProject !== undefined && isProjectAgent(current, agentProject) &&
+        canAdministerProject(snapshot, actorId, agentProject);
+      approve((isAdmin(actor) || ownAgent) && actorId !== userId);
       if (!current || current.status === 'deleted') throw new DomainError('NOT_FOUND');
       approve(current.systemRole === 'user' || actor?.systemRole === 'super_admin');
+      approve(ownAgent || status === 'disabled' || !isAgentEmail(current.email));
       const currentEpoch = current.revocationEpoch ?? 0;
       const revocationEpoch = status !== 'active' ? currentEpoch + 1 : currentEpoch;
       const updated: User = { ...current, status, revocationEpoch };
@@ -635,7 +667,11 @@ export class VaultService {
         .filter((member) => member.role === 'project_admin' && member.userId !== newOwnerId)
         .map((member): ProjectMember => ({ ...member, role: 'lead' }));
       const owner: ProjectMember = { projectId, userId: newOwnerId, role: 'project_admin' };
+      // Keys issued under the previous admin die with the handover; the new one issues their own.
+      const agents = projectAgents(snapshot, projectId).map((agent): User =>
+        ({ ...agent, revocationEpoch: (agent.revocationEpoch ?? 0) + 1 }));
       await this.commit({
+        users: agents,
         projectMembers: [...demoted, owner],
         audit: [this.event(actorId, 'project.transferred', projectId, {
           toUserId: newOwnerId, demotedUserIds: demoted.map((member) => member.userId),
@@ -657,7 +693,10 @@ export class VaultService {
       const project = snapshot.projects.get(projectId);
       if (!project) throw new DomainError('NOT_FOUND');
       approve(!isPrivateProject(snapshot, project));
+      const agents = projectAgents(snapshot, projectId).map((agent): User =>
+        ({ ...agent, agentProjectId: undefined, status: 'disabled', revocationEpoch: (agent.revocationEpoch ?? 0) + 1 }));
       await this.commit({
+        users: agents,
         removedProjects: [projectId],
         audit: [this.event(actorId, 'project.deleted', projectId, { secretsDestroyed: snapshot.secrets.size })],
       });
@@ -852,10 +891,14 @@ export class VaultService {
   async listProjectsWithCapabilities(actorId: Id, teamOnly = false): Promise<(Project & { membershipRole?: ProjectRole; capabilities: ProjectCapabilities })[]> {
     const snapshot = await this.store.read({ projects: 'all', secrets: {}, envelopes: false });
     const active = snapshot.users.get(actorId)?.status === 'active';
+    // An agent has no project-wide access: it sees its project once a secret there is granted to it.
+    const agentSees = (project: Project) => isProjectAgent(snapshot.users.get(actorId), project.id) &&
+      evaluateProjectCapabilities(snapshot, actorId, project.id, this.options).secretsBrowse;
     return [...snapshot.projects.values()]
       .filter((project) =>
         (!teamOnly || isTeamProject(snapshot, project.id)) &&
         (hasAccess(evaluateProjectAccess(snapshot, actorId, project.id), 'see') ||
+          agentSees(project) ||
           (active && snapshot.projectMembers.some((member) => member.projectId === project.id && member.userId === actorId))))
       .map((project) => attachProjectCapabilities(snapshot, actorId, project, this.options));
   }

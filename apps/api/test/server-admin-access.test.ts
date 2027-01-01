@@ -33,13 +33,13 @@ it('gives server admins no way into a foreign project', async () => {
     }
 
     // An agent trusted with the secret: no server admin may mint a key that opens it.
-    const agent = (await call({ method: 'POST', url: '/admin/agents', cookie: admin.cookie, payload: { name: 'bot' } }))
+    const agent = (await call({ method: 'POST', url: `/projects/${project}/agents`, cookie: owner.cookie, payload: { name: 'bot' } }))
       .json<{ id: string; userId: string }>();
     expect((await call({ method: 'POST', url: '/grants', cookie: owner.cookie, payload: {
       targetType: 'secret', targetId: secret.id, principalType: 'user', principalId: agent.userId, level: 'read',
     } })).statusCode).toBe(201);
     for (const actor of [superAdmin, admin]) {
-      expect((await call({ method: 'POST', url: `/admin/agents/${agent.id}/keys`, cookie: actor.cookie,
+      expect((await call({ method: 'POST', url: `/projects/${project}/agents/${agent.id}/keys`, cookie: actor.cookie,
         payload: { label: 'late' } })).statusCode).toBe(403);
     }
 

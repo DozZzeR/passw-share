@@ -314,7 +314,8 @@ export const migrations: readonly Migration[] = Object.freeze([
   },
   {
     // Server groups are gone: a server admin could open secrets by filling a group. Each active group
-    // grant becomes a personal one for the group's people who are members of that project.
+    // grant becomes a personal one for the group's people who are members of that project. The groups and
+    // a copy of their grants stay for reference until a later version; nothing reads them.
     version: '015_groups_to_personal_grants',
     sql: `
       INSERT INTO access_grants (id, target_type, target_id, principal_type, principal_id, level, granted_by, created_at)
@@ -327,12 +328,58 @@ export const migrations: readonly Migration[] = Object.freeze([
         WHEN 'project' THEN g.target_id WHEN 'category' THEN c.project_id ELSE s.project_id END
       JOIN project_members pm ON pm.project_id = p.id AND pm.user_id = gm.user_id
       WHERE g.principal_type = 'group' AND g.revoked_at IS NULL AND NOT p.is_personal;
+      CREATE TABLE group_grants_archive AS SELECT * FROM access_grants WHERE principal_type = 'group';
       DELETE FROM access_grants WHERE principal_type = 'group';
       ALTER TABLE access_grants DROP CONSTRAINT IF EXISTS access_grants_principal_type_check;
       ALTER TABLE access_grants ADD CONSTRAINT access_grants_principal_type_check
         CHECK (principal_type IN ('user', 'project_role'));
-      DROP TABLE group_members;
-      DROP TABLE groups;
+    `,
+  },
+  {
+    // An agent belongs to one project. One with grants in several becomes a separate agent in each, one
+    // with none is disabled. Grants on whole projects and categories end: its admin picks secrets one by
+    // one. Every key is revoked, since server admins could have kept the old ones.
+    version: '016_project_agents',
+    sql: `
+      ALTER TABLE users ADD COLUMN agent_project_id TEXT REFERENCES projects(id) ON DELETE SET NULL;
+      CREATE INDEX users_agent_project_idx ON users (agent_project_id) WHERE agent_project_id IS NOT NULL;
+
+      UPDATE agent_keys SET revoked_at = (extract(epoch FROM now()) * 1000)::bigint WHERE revoked_at IS NULL;
+      UPDATE users u SET revocation_epoch = u.revocation_epoch + 1 FROM agent_accounts a WHERE a.user_id = u.id;
+
+      CREATE TABLE agent_split AS
+      SELECT user_id, project_id, row_number() OVER (PARTITION BY user_id ORDER BY project_id) AS n,
+        gen_random_uuid()::text AS new_user_id, gen_random_uuid()::text AS new_agent_id
+      FROM (
+        SELECT DISTINCT a.user_id, p.id AS project_id
+        FROM agent_accounts a
+        JOIN users u ON u.id = a.user_id AND u.status <> 'deleted'
+        JOIN access_grants g ON g.principal_type = 'user' AND g.principal_id = a.user_id AND g.revoked_at IS NULL
+        LEFT JOIN categories c ON g.target_type = 'category' AND c.id = g.target_id
+        LEFT JOIN secrets s ON g.target_type = 'secret' AND s.id = g.target_id
+        JOIN projects p ON NOT p.is_personal AND p.id = CASE g.target_type
+          WHEN 'project' THEN g.target_id WHEN 'category' THEN c.project_id ELSE s.project_id END
+      ) granted;
+
+      UPDATE users u SET agent_project_id = a.project_id FROM agent_split a WHERE a.n = 1 AND a.user_id = u.id;
+      UPDATE users u SET status = 'disabled' FROM agent_accounts a
+        WHERE a.user_id = u.id AND u.status = 'active' AND u.agent_project_id IS NULL;
+      INSERT INTO users (id, email, name, password_hash, system_role, status, revocation_epoch, can_create_projects, agent_project_id)
+        SELECT a.new_user_id, 'agent+' || a.new_agent_id || '@agents.passwshare.local', u.name, u.password_hash,
+          'user', u.status, 0, false, a.project_id
+        FROM agent_split a JOIN users u ON u.id = a.user_id WHERE a.n > 1;
+      INSERT INTO agent_accounts (id, user_id, name, description, created_by, created_at)
+        SELECT a.new_agent_id, a.new_user_id, old.name, old.description, old.created_by, old.created_at
+        FROM agent_split a JOIN agent_accounts old ON old.user_id = a.user_id WHERE a.n > 1;
+      UPDATE access_grants g SET principal_id = a.new_user_id FROM agent_split a, secrets s
+        WHERE a.n > 1 AND g.principal_type = 'user' AND g.principal_id = a.user_id AND g.revoked_at IS NULL
+          AND g.target_type = 'secret' AND s.id = g.target_id AND s.project_id = a.project_id;
+      DROP TABLE agent_split;
+
+      UPDATE access_grants g SET revoked_at = now() FROM agent_accounts a
+        WHERE g.principal_type = 'user' AND g.principal_id = a.user_id AND g.revoked_at IS NULL AND g.target_type <> 'secret';
+      UPDATE access_grants g SET level = 'read' FROM agent_accounts a
+        WHERE g.principal_type = 'user' AND g.principal_id = a.user_id AND g.revoked_at IS NULL AND g.level IN ('write', 'share');
     `,
   },
 ]);

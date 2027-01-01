@@ -7,21 +7,21 @@ describe('AI Agent accounts, scoped API keys & read-only route ceiling', () => {
     const root = await t.login(ROOT.email, ROOT.password);
     const alice = await t.onboard(root, 'alice');
 
-    // Non-admin cannot create agents.
-    expect((await t.call({
-      method: 'POST', url: '/admin/agents', cookie: alice.cookie, payload: { name: 'nope' },
-    })).statusCode).toBe(403);
-
     // Admin creates a team project with two secrets (only one will be granted to the agent).
     const teamProj = (await t.call({
       method: 'POST', url: '/projects', cookie: root.cookie, payload: { name: 'Staging' },
     })).json<{ id: string }>();
+
+    // Only the project's admin creates agents in it.
+    expect((await t.call({
+      method: 'POST', url: `/projects/${teamProj.id}/agents`, cookie: alice.cookie, payload: { name: 'nope' },
+    })).statusCode).toBe(403);
     const allowedSecret = await t.createSecret(root, teamProj.id, 'staging-secret-pw');
     const hiddenSecret = await t.createSecret(root, teamProj.id, 'prod-secret-pw');
 
     // Admin creates an AI agent and issues an API key.
     const createdAgent = await t.call({
-      method: 'POST', url: '/admin/agents', cookie: root.cookie,
+      method: 'POST', url: `/projects/${teamProj.id}/agents`, cookie: root.cookie,
       payload: { name: 'e2e-tester', description: 'Playwright staging bot' },
     });
     expect(createdAgent.statusCode).toBe(201);
@@ -41,7 +41,7 @@ describe('AI Agent accounts, scoped API keys & read-only route ceiling', () => {
     })).statusCode).toBe(401);
 
     const keyRes = await t.call({
-      method: 'POST', url: `/admin/agents/${agent.id}/keys`, cookie: root.cookie,
+      method: 'POST', url: `/projects/${teamProj.id}/agents/${agent.id}/keys`, cookie: root.cookie,
       payload: { label: 'ci-runner', ttlDays: 7 },
     });
     expect(keyRes.statusCode).toBe(201);
@@ -130,10 +130,10 @@ describe('AI Agent accounts, scoped API keys & read-only route ceiling', () => {
     expect((await t.call({ method: 'GET', url: '/grants', bearer: apiKey })).statusCode).toBe(403);
 
     // Revoking a specific key kills access immediately, and re-revoking emits no duplicate audit event.
-    await t.call({ method: 'DELETE', url: `/admin/agents/${agent.id}/keys/${keyRec.id}`, cookie: root.cookie });
+    await t.call({ method: 'DELETE', url: `/projects/${teamProj.id}/agents/${agent.id}/keys/${keyRec.id}`, cookie: root.cookie });
     expect((await t.call({ method: 'GET', url: '/me', bearer: apiKey })).statusCode).toBe(401);
     const auditCountAfterRevoke = (await t.store.readAudit()).length;
-    await t.call({ method: 'DELETE', url: `/admin/agents/${agent.id}/keys/${keyRec.id}`, cookie: root.cookie });
+    await t.call({ method: 'DELETE', url: `/projects/${teamProj.id}/agents/${agent.id}/keys/${keyRec.id}`, cookie: root.cookie });
     expect((await t.store.readAudit())).toHaveLength(auditCountAfterRevoke);
 
     const audit = (await t.store.readAudit());
@@ -152,7 +152,7 @@ describe('AI Agent accounts, scoped API keys & read-only route ceiling', () => {
 
     // Issue a second key, then disable via /admin/users/:id/status -> re-enable: old key stays revoked!
     const key2 = (await t.call({
-      method: 'POST', url: `/admin/agents/${agent.id}/keys`, cookie: root.cookie,
+      method: 'POST', url: `/projects/${teamProj.id}/agents/${agent.id}/keys`, cookie: root.cookie,
       payload: { label: 'telegram-bot' },
     })).json<{ key: string }>().key;
     expect((await t.call({ method: 'GET', url: '/me', bearer: key2 })).statusCode).toBe(200);
@@ -164,14 +164,14 @@ describe('AI Agent accounts, scoped API keys & read-only route ceiling', () => {
     // Issuing a key while agent is disabled fails and writes no audit event.
     const auditBeforeDisabledKey = (await t.store.readAudit()).length;
     expect((await t.call({
-      method: 'POST', url: `/admin/agents/${agent.id}/keys`, cookie: root.cookie,
+      method: 'POST', url: `/projects/${teamProj.id}/agents/${agent.id}/keys`, cookie: root.cookie,
       payload: { label: 'while-disabled' },
     })).statusCode).toBe(409);
     expect((await t.store.readAudit())).toHaveLength(auditBeforeDisabledKey);
 
     expect((await t.call({ method: 'GET', url: '/me', bearer: key2 })).statusCode).toBe(401);
     await t.call({
-      method: 'PATCH', url: `/admin/agents/${agent.id}/status`, cookie: root.cookie,
+      method: 'PATCH', url: `/projects/${teamProj.id}/agents/${agent.id}/status`, cookie: root.cookie,
       payload: { status: 'active' },
     });
     expect((await t.call({ method: 'GET', url: '/me', bearer: key2 })).statusCode).toBe(401);
@@ -184,19 +184,19 @@ describe('AI Agent accounts, scoped API keys & read-only route ceiling', () => {
 
     // Listing N visible secrets performs O(1) store reads regardless of list size.
     const extraKey = (await t.call({
-      method: 'POST', url: `/admin/agents/${agent.id}/keys`, cookie: root.cookie,
+      method: 'POST', url: `/projects/${teamProj.id}/agents/${agent.id}/keys`, cookie: root.cookie,
       payload: { label: 'batch-reader' },
     })).json<{ key: string }>().key;
-    await t.call({
-      method: 'POST', url: '/grants', cookie: root.cookie,
-      payload: { targetType: 'project', targetId: teamProj.id, principalType: 'user', principalId: agent.userId, level: 'see' },
-    });
     for (let i = 0; i < 4; i += 1) {
-      await t.createSecret(root, teamProj.id, `pw-${i}`);
+      const extra = await t.createSecret(root, teamProj.id, `pw-${i}`);
+      await t.call({
+        method: 'POST', url: '/grants', cookie: root.cookie,
+        payload: { targetType: 'secret', targetId: extra.id, principalType: 'user', principalId: agent.userId, level: 'see' },
+      });
     }
     const multiReads = vi.spyOn(t.store, 'read');
     const multiListed = await t.call({ method: 'GET', url: '/secrets', bearer: extraKey });
-    expect(multiListed.json<unknown[]>()).toHaveLength(6);
+    expect(multiListed.json<unknown[]>()).toHaveLength(5);
     expect(multiReads).toHaveBeenCalledTimes(1);
     multiReads.mockRestore();
   }, 15_000);
@@ -209,7 +209,7 @@ describe('AI Agent accounts, scoped API keys & read-only route ceiling', () => {
     })).json<{ id: string }>();
     const secret = await t.createSecret(root, proj.id, 'qa-pw');
     const agent = (await t.call({
-      method: 'POST', url: '/admin/agents', cookie: root.cookie, payload: { name: 'qa-bot' },
+      method: 'POST', url: `/projects/${proj.id}/agents`, cookie: root.cookie, payload: { name: 'qa-bot' },
     })).json<{ id: string; userId: string }>();
     await t.call({
       method: 'POST', url: '/grants', cookie: root.cookie,
@@ -219,7 +219,7 @@ describe('AI Agent accounts, scoped API keys & read-only route ceiling', () => {
       },
     });
     const apiKey = (await t.call({
-      method: 'POST', url: `/admin/agents/${agent.id}/keys`, cookie: root.cookie,
+      method: 'POST', url: `/projects/${proj.id}/agents/${agent.id}/keys`, cookie: root.cookie,
       payload: { label: 'k1' },
     })).json<{ key: string }>().key;
 
@@ -230,66 +230,97 @@ describe('AI Agent accounts, scoped API keys & read-only route ceiling', () => {
     expect(limited.headers['retry-after']).toBeDefined();
   }, 15_000);
 
-  it('blocks non-super_admin from issuing API keys for an agent with grants to inaccessible projects', async () => {
-    const t = await setup();
-    const root = await t.login(ROOT.email, ROOT.password);
-    const regularAdmin = await t.onboard(root, 'secadmin');
-    // Promote secadmin to system `admin` (not `super_admin`).
-    const adminUser = (await t.store.read()).users.get(regularAdmin.userId)!;
-    await t.store.commit({ users: [{ ...adminUser, systemRole: 'admin' }], audit: [] });
+  it('keeps an agent inside its project, in the hands of the project admin', async () => {
+    const t = await setup({ newUsersCanCreateProjects: true });
+    try {
+      const root = await t.root();
+      const olga = await t.onboard(root, 'olga');
+      const dan = await t.onboard(root, 'dan');
+      const project = async (name: string) => (await t.call({
+        method: 'POST', url: '/projects', cookie: olga.cookie, payload: { name },
+      })).json<{ id: string }>().id;
+      const infra = await project('Infra');
+      const other = await project('Other');
+      const secret = await t.createSecret(olga, infra, 'infra-pw');
+      const foreign = await t.createSecret(olga, other, 'other-pw');
+      await t.call({ method: 'POST', url: `/projects/${infra}/members`, cookie: olga.cookie, payload: { userId: dan.userId, role: 'lead' } });
+      await t.call({ method: 'POST', url: '/grants', cookie: olga.cookie, payload: {
+        targetType: 'project', targetId: infra, principalType: 'user', principalId: dan.userId, level: 'share' } });
 
-    // Root creates a closed project that secadmin has NO access to.
-    const closedProj = (await t.call({
-      method: 'POST', url: '/projects', cookie: root.cookie, payload: { name: 'Executive Vault' },
-    })).json<{ id: string }>();
-    const secret = await t.createSecret(root, closedProj.id, 'top-secret-pw');
+      const base = `/projects/${infra}/agents`;
+      const agent = (await t.call({ method: 'POST', url: base, cookie: olga.cookie, payload: { name: 'bot' } }))
+        .json<{ id: string; userId: string; projectId: string }>();
+      expect(agent.projectId).toBe(infra);
+      const issue = (cookie: string, url = `${base}/${agent.id}/keys`) => t.call({ method: 'POST', url, cookie, payload: { label: 'k' } });
+      const grant = async (cookie: string, body: object) => (await t.call({ method: 'POST', url: '/grants', cookie,
+        payload: { principalType: 'user', principalId: agent.userId, level: 'read', ...body } })).statusCode;
+      const reveal = async (key: string, id = secret.id) => (await t.call({ method: 'POST', url: `/secrets/${id}/reveal`, bearer: key })).statusCode;
 
-    const agent = (await t.call({
-      method: 'POST', url: '/admin/agents', cookie: root.cookie, payload: { name: 'exec-bot' },
-    })).json<{ id: string; userId: string }>();
-    await t.call({
-      method: 'POST', url: '/grants', cookie: root.cookie,
-      payload: {
-        targetType: 'secret', targetId: secret.id, projectId: closedProj.id,
-        principalType: 'user', principalId: agent.userId, level: 'read',
-      },
-    });
+      // Neither a server admin nor a member with share runs the project's agents.
+      for (const { cookie } of [root, dan]) {
+        expect((await t.call({ method: 'GET', url: base, cookie })).statusCode).toBe(403);
+        expect((await t.call({ method: 'POST', url: base, cookie, payload: { name: 'mine' } })).statusCode).toBe(403);
+        expect((await issue(cookie)).statusCode).toBe(403);
+        expect(await grant(cookie, { targetType: 'secret', targetId: secret.id })).toBe(403);
+      }
+      // Nor can the admin of another project reach it by naming their own.
+      expect((await issue(olga.cookie, `/projects/${other}/agents/${agent.id}/keys`)).statusCode).toBe(404);
 
-    // secadmin MUST NOT be able to mint an API key for exec-bot to bypass project isolation.
-    expect((await t.call({
-      method: 'POST', url: `/admin/agents/${agent.id}/keys`, cookie: regularAdmin.cookie,
-      payload: { label: 'escalate' },
-    })).statusCode).toBe(403);
+      // Secrets go to an agent one by one, from its own project only.
+      const key = (await issue(olga.cookie)).json<{ key: string }>().key;
+      expect(await reveal(key)).toBe(403);
+      expect(await grant(olga.cookie, { targetType: 'project', targetId: infra })).toBe(403);
+      expect(await grant(olga.cookie, { targetType: 'secret', targetId: foreign.id })).toBe(403);
+      expect(await grant(olga.cookie, { targetType: 'secret', targetId: secret.id })).toBe(201);
+      expect(await reveal(key)).toBe(200);
+      expect(await reveal(key, foreign.id)).toBe(403);
+      expect((await t.call({ method: 'GET', url: '/projects', bearer: key })).json<{ id: string }[]>().map((p) => p.id)).toEqual([infra]);
+      const picker = async (id: string) => (await t.call({ method: 'GET', url: `/projects/${id}/eligible-principals`, cookie: olga.cookie }))
+        .json<{ agents: { name: string }[] }>().agents.map((a) => a.name);
+      expect(await picker(infra)).toEqual(['bot']);
+      expect(await picker(other)).toEqual([]);
 
-    // Add secadmin as a project member first (active membership is required for shared project grants).
-    await t.call({
-      method: 'POST', url: `/projects/${closedProj.id}/members`, cookie: root.cookie,
-      payload: { userId: regularAdmin.userId, role: 'viewer' },
-    });
-    // Granting secadmin only `see` is still insufficient (agent has `read`).
-    await t.call({
-      method: 'POST', url: '/grants', cookie: root.cookie,
-      payload: {
-        targetType: 'secret', targetId: secret.id, projectId: closedProj.id,
-        principalType: 'user', principalId: regularAdmin.userId, level: 'see',
-      },
-    });
-    expect((await t.call({
-      method: 'POST', url: `/admin/agents/${agent.id}/keys`, cookie: regularAdmin.cookie,
-      payload: { label: 'still-too-low' },
-    })).statusCode).toBe(403);
+      // A moved secret is out of the agent's reach, even when its grants are kept.
+      const moved = await t.call({ method: 'POST', url: `/secrets/${secret.id}/move`, cookie: olga.cookie,
+        payload: { targetProjectId: other, expectedVersion: secret.version, preserveSecretGrants: true } });
+      expect(moved.statusCode).toBe(200);
+      expect(await reveal(key)).toBe(403);
+      const back = await t.call({ method: 'POST', url: `/secrets/${secret.id}/move`, cookie: olga.cookie,
+        payload: { targetProjectId: infra, expectedVersion: moved.json<{ version: number }>().version } });
+      expect(back.statusCode).toBe(200);
+      expect(await reveal(key)).toBe(403);
+      await grant(olga.cookie, { targetType: 'secret', targetId: secret.id });
+      expect(await reveal(key)).toBe(200);
 
-    // Once secadmin also has `read` on the target, key issuance succeeds.
-    await t.call({
-      method: 'POST', url: '/grants', cookie: root.cookie,
-      payload: {
-        targetType: 'secret', targetId: secret.id, projectId: closedProj.id,
-        principalType: 'user', principalId: regularAdmin.userId, level: 'read',
-      },
-    });
-    expect((await t.call({
-      method: 'POST', url: `/admin/agents/${agent.id}/keys`, cookie: regularAdmin.cookie,
-      payload: { label: 'authorized' },
-    })).statusCode).toBe(201);
-  }, 15_000);
+      // A server admin sees the agent and may switch it off, but not back on.
+      expect((await t.call({ method: 'GET', url: '/admin/agents', cookie: root.cookie })).json())
+        .toEqual([expect.objectContaining({ id: agent.id, projectId: infra, projectName: 'Infra' })]);
+      const adminStatus = (status: string) => t.call({ method: 'PATCH', url: `/admin/agents/${agent.id}/status`, cookie: root.cookie, payload: { status } });
+      expect((await adminStatus('disabled')).statusCode).toBe(200);
+      expect(await reveal(key)).toBe(401);
+      expect((await adminStatus('active')).statusCode).toBe(403);
+      expect((await t.call({ method: 'PATCH', url: `/admin/users/${agent.userId}/status`, cookie: root.cookie, payload: { status: 'active' } })).statusCode).toBe(403);
+      expect((await t.call({ method: 'PATCH', url: `${base}/${agent.id}/status`, cookie: olga.cookie, payload: { status: 'active' } })).statusCode).toBe(200);
+      expect(await reveal(key)).toBe(401);
+
+      // A handover voids the keys: the previous admin may have kept them.
+      const kept = (await issue(olga.cookie)).json<{ key: string }>().key;
+      expect(await reveal(kept)).toBe(200);
+      expect((await t.call({ method: 'POST', url: `/projects/${infra}/transfer`, cookie: olga.cookie, payload: { userId: dan.userId } })).statusCode).toBeLessThan(300);
+      expect(await reveal(kept)).toBe(401);
+      expect((await issue(olga.cookie)).statusCode).toBe(403);
+      expect((await t.call({ method: 'GET', url: `${base}/${agent.id}/keys`, cookie: dan.cookie })).json<{ usable: boolean }[]>()
+        .every((k) => !k.usable)).toBe(true);
+      const fresh = (await issue(dan.cookie)).json<{ key: string }>().key;
+      expect(await reveal(fresh)).toBe(200);
+
+      // Deleting the project leaves a disabled agent without one.
+      expect((await t.call({ method: 'DELETE', url: `/admin/projects/${infra}`, cookie: root.cookie })).statusCode).toBe(204);
+      expect(await reveal(fresh)).toBe(401);
+      expect((await t.call({ method: 'GET', url: '/admin/agents', cookie: root.cookie })).json())
+        .toEqual([expect.objectContaining({ id: agent.id, projectId: null, status: 'disabled' })]);
+    } finally {
+      await t.app.close();
+    }
+  }, 30_000);
 });

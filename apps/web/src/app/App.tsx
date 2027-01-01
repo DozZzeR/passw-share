@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { SharedIcon } from '../../../shared/icons.jsx';
 import { AdminPanel } from '../features/audit';
 import { AuthProvider, AuthScreen, ChangePasswordForm, ConnectClientPanel, TwoFactorPanel, useAuth } from '../features/auth';
-import { PendingTransferNotice, VaultAccessPanel } from '../features/sharing';
+import { PendingTransferNotice, ProjectAgents, VaultAccessPanel } from '../features/sharing';
 import { ALL_SECRETS_ID, NewVaultDialog, VaultView } from '../features/vault';
 import type { Project, PublicUser } from '../shared/model/types';
 import { Link, navigate, usePath } from '../shared/navigation/router';
@@ -14,7 +14,7 @@ import type { Route, VaultTab } from './routes';
 import { Sidebar } from './Sidebar';
 
 const tabLabels: Record<VaultTab, string> = {
-  secrets: 'Secrets', members: 'Members', access: 'Access', settings: 'Settings',
+  secrets: 'Secrets', members: 'Members', access: 'Access', agents: 'Agents', settings: 'Settings',
 };
 
 /** Tabs a shared vault shows to this viewer: each one only with the capability behind it. */
@@ -22,6 +22,7 @@ function vaultTabs(project: Project): VaultTab[] {
   const tabs: VaultTab[] = ['secrets'];
   if (canProject(project, 'membersRead') || canProject(project, 'membersManage')) tabs.push('members');
   if (canProject(project, 'accessManage')) tabs.push('access');
+  if (canProject(project, 'update')) tabs.push('agents');
   if (canProject(project, 'categoriesManage')) tabs.push('settings');
   return tabs;
 }
@@ -75,8 +76,9 @@ function Workspace({ user, onLogout }: { user: PublicUser; onLogout: () => void 
           <VaultView key={`${project.id}:${transfers}`} user={user} projectId={project.id}
             tabs={<><PendingTransferNotice projectId={project.id} userId={user.id} /><VaultTabs project={project} active={tab} /></>}
             onProjectsChanged={() => void nav.reload()}>
-            {tab === 'secrets' ? undefined : <VaultAccessPanel key={`${project.id}:${tab}`} projectId={project.id} section={tab}
-              onTransferred={() => void nav.reload().then(() => setTransfers((count) => count + 1))} />}
+            {tab === 'secrets' ? undefined : tab === 'agents' ? <ProjectAgents projectId={project.id} />
+              : <VaultAccessPanel key={`${project.id}:${tab}`} projectId={project.id} section={tab}
+                onTransferred={() => void nav.reload().then(() => setTransfers((count) => count + 1))} />}
           </VaultView>
         );
       }

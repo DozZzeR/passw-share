@@ -17,6 +17,7 @@ interface UserRow {
   status: User['status'];
   revocation_epoch: number;
   can_create_projects: boolean;
+  agent_project_id: string | null;
 }
 
 interface WorkspaceRow {
@@ -100,6 +101,7 @@ function toUser(row: UserRow): User {
     id: row.id, email: row.email, name: row.name, passwordHash: row.password_hash,
     systemRole: row.system_role, status: row.status, revocationEpoch: row.revocation_epoch,
     canCreateProjects: row.can_create_projects,
+    ...(row.agent_project_id ? { agentProjectId: row.agent_project_id } : {}),
   };
 }
 
@@ -179,7 +181,7 @@ async function readSnapshot(client: PoolClient, scope?: SnapshotScope): Promise<
 
   // Single PoolClient executes queries sequentially on one connection (pg@9 deprecates concurrent client.query calls).
   const usersRes = await client.query<Omit<UserRow, 'password_hash'>>(
-    'SELECT id, email, name, system_role, status, revocation_epoch, can_create_projects FROM users',
+    'SELECT id, email, name, system_role, status, revocation_epoch, can_create_projects, agent_project_id FROM users',
   );
   const projectsRes = pids
     ? await client.query<ProjectRow>(
@@ -265,17 +267,18 @@ async function readSnapshot(client: PoolClient, scope?: SnapshotScope): Promise<
 async function applyChange(client: PoolClient, change: VaultChange, audit: readonly AuditEvent[]): Promise<void> {
   for (const user of change.users ?? []) {
     await client.query(`
-      INSERT INTO users (id, email, name, password_hash, system_role, status, revocation_epoch, can_create_projects)
-      VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+      INSERT INTO users (id, email, name, password_hash, system_role, status, revocation_epoch, can_create_projects, agent_project_id)
+      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
       ON CONFLICT (id) DO UPDATE SET
         -- password_hash is deliberately absent: snapshots carry none, so a commit never changes it.
         email = EXCLUDED.email, name = EXCLUDED.name,
         system_role = EXCLUDED.system_role, status = EXCLUDED.status,
         revocation_epoch = GREATEST(users.revocation_epoch, EXCLUDED.revocation_epoch),
-        can_create_projects = EXCLUDED.can_create_projects
+        can_create_projects = EXCLUDED.can_create_projects,
+        agent_project_id = EXCLUDED.agent_project_id
     `, [
       user.id, user.email, user.name, user.passwordHash, user.systemRole, user.status, user.revocationEpoch ?? 0,
-      user.canCreateProjects === true,
+      user.canCreateProjects === true, user.agentProjectId ?? null,
     ]);
   }
   // The only statement that may replace a stored hash.
@@ -412,7 +415,7 @@ export class PostgresVaultStore implements VaultStore, AuditReader {
   async findUserById(id: Id): Promise<User | undefined> {
     const executor = this.#tx.getStore()?.client ?? this.pool;
     const res = await executor.query<UserRow>(
-      'SELECT id, email, name, password_hash, system_role, status, revocation_epoch, can_create_projects FROM users WHERE id = $1',
+      'SELECT id, email, name, password_hash, system_role, status, revocation_epoch, can_create_projects, agent_project_id FROM users WHERE id = $1',
       [id],
     );
     return res.rows[0] ? toUser(res.rows[0]) : undefined;
@@ -422,7 +425,7 @@ export class PostgresVaultStore implements VaultStore, AuditReader {
   async findUserByEmail(email: string): Promise<User | undefined> {
     const executor = this.#tx.getStore()?.client ?? this.pool;
     const res = await executor.query<UserRow>(
-      'SELECT id, email, name, password_hash, system_role, status, revocation_epoch, can_create_projects FROM users WHERE lower(email) = $1',
+      'SELECT id, email, name, password_hash, system_role, status, revocation_epoch, can_create_projects, agent_project_id FROM users WHERE lower(email) = $1',
       [email.trim().toLowerCase()],
     );
     return res.rows[0] ? toUser(res.rows[0]) : undefined;
@@ -484,8 +487,8 @@ export class PostgresVaultStore implements VaultStore, AuditReader {
         ...(row.domain !== null ? { domain: row.domain } : {}),
       }]));
       const granteeIds = [...new Set([...relations.grants.values()].filter((g) => g.revokedAt == null && g.targetType === 'secret' && g.principalType === 'user' && secrets.has(g.targetId)).map((g) => g.principalId))];
-      const actors = await client.query<Pick<User, 'id' | 'name' | 'email' | 'status' | 'systemRole'>>(
-        'SELECT id, name, email, status, system_role AS "systemRole" FROM users WHERE id = $1 OR id = ANY($2)', [actorId, granteeIds],
+      const actors = await client.query<Pick<User, 'id' | 'name' | 'email' | 'status' | 'systemRole' | 'agentProjectId'>>(
+        'SELECT id, name, email, status, system_role AS "systemRole", agent_project_id AS "agentProjectId" FROM users WHERE id = $1 OR id = ANY($2)', [actorId, granteeIds],
       );
       return { ...relations, users: new Map(actors.rows.map((user) => [user.id, user])), secrets };
     });

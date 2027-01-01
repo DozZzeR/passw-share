@@ -1,6 +1,6 @@
 import type { Id } from '../shared/model/types';
 
-export type VaultTab = 'secrets' | 'members' | 'access' | 'settings';
+export type VaultTab = 'secrets' | 'members' | 'access' | 'agents' | 'settings';
 export type AdminSection = 'users' | 'projects' | 'agents' | 'audit';
 
 export type Route =
@@ -13,7 +13,7 @@ export type Route =
   | { page: 'admin'; section: AdminSection }
   | { page: 'home' };
 
-const vaultTabs: readonly VaultTab[] = ['secrets', 'members', 'access', 'settings'];
+const vaultTabs: readonly VaultTab[] = ['secrets', 'members', 'access', 'agents', 'settings'];
 const adminSections: readonly AdminSection[] = ['users', 'projects', 'agents', 'audit'];
 
 export function parseRoute(path: string): Route {

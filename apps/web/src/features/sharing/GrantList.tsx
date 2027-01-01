@@ -12,13 +12,14 @@ interface GrantListProps {
   members?: readonly ProjectMember[];
   categories?: readonly Category[];
   accessReport?: ProjectAccessReport | null;
+  agents?: readonly { id: Id; name: string }[];
 }
 
 const shortId = (id: Id) => (id.length > 12 ? `${id.slice(0, 8)}…` : id);
 
 /** Grants loaded from GET /grants for the selected project (only visible when actor has share). */
 export function GrantList({
-  grants, onRevoke, projectName, members = [], categories = [], accessReport,
+  grants, onRevoke, projectName, members = [], categories = [], accessReport, agents = [],
 }: GrantListProps) {
   const { run, pending, error } = useAsyncAction();
   // The access report already resolved secret titles for every grant it lists.
@@ -32,6 +33,8 @@ export function GrantList({
     switch (grant.principalType) {
       case 'user': {
         const member = members.find((m) => m.userId === grant.principalId);
+        const agent = agents.find((a) => a.id === grant.principalId);
+        if (agent) return `AI agent: ${agent.name}`;
         return member?.name ?? member?.email ?? `User ${shortId(grant.principalId)}`;
       }
       default:

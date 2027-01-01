@@ -22,6 +22,8 @@ export interface User {
   revocationEpoch?: number;
   /** Server-level right to create shared projects. Admins always have it. */
   canCreateProjects?: boolean;
+  /** AI agent accounts only: the one project the agent belongs to. Unset once that project is deleted. */
+  agentProjectId?: Id;
 }
 
 export interface Workspace {
@@ -149,7 +151,7 @@ export interface VaultSnapshot {
 }
 
 export type SecretDirectory = Omit<VaultSnapshot, 'users' | 'secrets'> & {
-  users: ReadonlyMap<Id, Pick<User, 'id' | 'status' | 'systemRole'> & { name?: string; email?: string }>;
+  users: ReadonlyMap<Id, Pick<User, 'id' | 'status' | 'systemRole' | 'agentProjectId'> & { name?: string; email?: string }>;
   secrets: ReadonlyMap<Id, SecretSummary>;
 };
 

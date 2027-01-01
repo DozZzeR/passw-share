@@ -98,6 +98,7 @@ export function VaultAccessPanel({ projectId, section, onTransferred }: {
             members={sharing.members}
             categories={sharing.categories}
             accessReport={sharing.accessReport}
+            agents={sharing.eligiblePrincipals?.agents}
           />
           {!isPersonal ? <AccessExplain report={sharing.accessReport} /> : null}
         </>

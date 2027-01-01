@@ -50,19 +50,27 @@ export const adminApi = {
 
 export const agentApi = {
   list: (signal?: AbortSignal) => apiRequest<PublicAgent[]>('/admin/agents', { signal }),
-  create: (name: string, description?: string) =>
-    apiRequest<PublicAgent>('/admin/agents', { method: 'POST', body: description ? { name, description } : { name } }),
-  setStatus: (agentId: Id, status: Extract<UserStatus, 'active' | 'disabled'>) =>
-    apiRequest<PublicAgent>(`/admin/agents/${seg(agentId)}/status`, { method: 'PATCH', body: { status } }),
-  listKeys: (agentId: Id, signal?: AbortSignal) =>
-    apiRequest<PublicAgentKey[]>(`/admin/agents/${seg(agentId)}/keys`, { signal }),
-  createKey: (agentId: Id, label: string, ttlDays?: number) =>
-    apiRequest<IssuedAgentKey>(`/admin/agents/${seg(agentId)}/keys`, {
+  /** Server admins may only switch an agent off. */
+  disable: (agentId: Id) =>
+    apiRequest<PublicAgent>(`/admin/agents/${seg(agentId)}/status`, { method: 'PATCH', body: { status: 'disabled' } }),
+};
+
+/** A project's own agents, for its admin. */
+export const projectAgentApi = {
+  list: (projectId: Id, signal?: AbortSignal) => apiRequest<PublicAgent[]>(`/projects/${seg(projectId)}/agents`, { signal }),
+  create: (projectId: Id, name: string, description?: string) =>
+    apiRequest<PublicAgent>(`/projects/${seg(projectId)}/agents`, { method: 'POST', body: description ? { name, description } : { name } }),
+  setStatus: (projectId: Id, agentId: Id, status: Extract<UserStatus, 'active' | 'disabled'>) =>
+    apiRequest<PublicAgent>(`/projects/${seg(projectId)}/agents/${seg(agentId)}/status`, { method: 'PATCH', body: { status } }),
+  listKeys: (projectId: Id, agentId: Id, signal?: AbortSignal) =>
+    apiRequest<PublicAgentKey[]>(`/projects/${seg(projectId)}/agents/${seg(agentId)}/keys`, { signal }),
+  createKey: (projectId: Id, agentId: Id, label: string, ttlDays?: number) =>
+    apiRequest<IssuedAgentKey>(`/projects/${seg(projectId)}/agents/${seg(agentId)}/keys`, {
       method: 'POST',
       body: ttlDays !== undefined ? { label, ttlDays } : { label },
     }),
-  revokeKey: (agentId: Id, keyId: Id) =>
-    apiRequest<{ revoked: boolean }>(`/admin/agents/${seg(agentId)}/keys/${seg(keyId)}`, { method: 'DELETE' }),
+  revokeKey: (projectId: Id, agentId: Id, keyId: Id) =>
+    apiRequest<{ revoked: boolean }>(`/projects/${seg(projectId)}/agents/${seg(agentId)}/keys/${seg(keyId)}`, { method: 'DELETE' }),
 };
 
 export const workspaceApi = {

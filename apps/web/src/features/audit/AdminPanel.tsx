@@ -13,7 +13,7 @@ export type AdminSection = 'users' | 'projects' | 'agents' | 'audit';
 const pages: Record<AdminSection, { title: string; summary: string }> = {
   users: { title: 'Users', summary: 'Accounts, invitations and server roles.' },
   projects: { title: 'Projects', summary: 'Shared projects and workspaces on this server.' },
-  agents: { title: 'Agents', summary: 'AI agent accounts and their read-only API keys.' },
+  agents: { title: 'Agents', summary: 'AI agents of all projects. Each project’s admin runs its agents; here you can only switch one off.' },
   audit: { title: 'Audit log', summary: 'Who did what on this server.' },
 };
 

@@ -71,6 +71,10 @@ export interface PublicAgent {
   name: string;
   description: string;
   status: UserStatus;
+  /** Null once its project is deleted. */
+  projectId: Id | null;
+  /** Sent to server admins only. */
+  projectName?: string;
   createdBy: Id;
   createdAt: string;
 }
@@ -83,6 +87,8 @@ export interface PublicAgentKey {
   expiresAt: string;
   createdAt: string;
   revokedAt: string | null;
+  /** False once revoked, expired, or voided by disabling the agent or handing the project over. */
+  usable: boolean;
 }
 
 export interface IssuedAgentKey {

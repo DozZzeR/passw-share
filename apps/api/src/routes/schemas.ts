@@ -104,4 +104,5 @@ export const createAgentKeyBody = z.object({
   ttlDays: z.number().int().min(1).max(365).optional(),
 }).strict();
 
-export const agentKeyParams = z.object({ id, keyId: id }).strict();
+export const agentParams = z.object({ id, agentId: id }).strict();
+export const agentKeyParams = z.object({ id, agentId: id, keyId: id }).strict();

@@ -107,8 +107,7 @@ export function projectRoutes(app: FastifyInstance, { vault, agents, roleRequest
     const { user } = requireHumanAuth(request);
     const { id } = idParams.parse(request.params);
     const principals = await vault.listEligiblePrincipals(user.id, id);
-    const activeAgents = await agents.listActiveAgentsForPicker();
-    return { ...principals, agents: activeAgents };
+    return { ...principals, agents: await agents.listActiveAgents(id) };
   });
 
   app.get('/projects/:id/access', async (request) => {
