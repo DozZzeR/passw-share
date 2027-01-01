@@ -10,7 +10,7 @@ import { Button } from '../../shared/ui/Button';
 import { ErrorBanner } from '../../shared/ui/ErrorBanner';
 import { Field, SelectField } from '../../shared/ui/Field';
 
-/** Roles only a project admin (or super admin) may hand out or take away; mirrors core canManageProjectRole. */
+/** Roles only a project admin may hand out or take away; mirrors core canManageProjectRole. */
 const privilegedRoles: readonly ProjectRole[] = ['project_admin', 'member_manager'];
 
 interface MemberFormProps {
@@ -18,31 +18,28 @@ interface MemberFormProps {
   isPersonal?: boolean;
   forbidden?: boolean;
   canManage?: boolean;
-  /** Project admin or super admin: may also assign and remove project_admin / member_manager. */
-  canManagePrivileged?: boolean;
+  /** Adds members directly and manages project_admin / member_manager; a member manager only proposes members. */
+  isProjectAdmin?: boolean;
   onAdd: (userIdOrEmail: Id, role: ProjectRole) => Promise<void>;
   onRemove: (userId: Id) => Promise<void>;
-  /** Pending role requests and which roles need one; null when the caller may not see them. */
+  /** Pending requests to add members; null when the caller may not see them. */
   roleRequests?: RoleRequestList | null;
-  onRequest?: (userIdOrEmail: Id, role: ProjectRole) => Promise<void>;
+  onRequest: (userIdOrEmail: Id, role: ProjectRole) => Promise<void>;
   onApprove?: (requestId: Id) => Promise<void>;
   onReject?: (requestId: Id) => Promise<void>;
 }
 
 export function MemberForm({
-  members, isPersonal = false, forbidden = false, canManage = true, canManagePrivileged = true, onAdd, onRemove,
+  members, isPersonal = false, forbidden = false, canManage = true, isProjectAdmin = true, onAdd, onRemove,
   roleRequests = null, onRequest, onApprove, onReject,
 }: MemberFormProps) {
   const [userIdOrEmail, setUserIdOrEmail] = useState('');
   const [role, setRole] = useState<ProjectRole>('dev');
   const { run, pending, error } = useAsyncAction();
   const fields = describeError(error).fieldErrors;
-  const assignable = projectRoles.filter((value) => canManagePrivileged || !privilegedRoles.includes(value));
-  // A member manager gives data access only through a project admin: such roles go through a request.
-  const needsApproval = Boolean(onRequest && roleRequests && !roleRequests.canApprove &&
-    roleRequests.grantedRoles.includes(role));
+  const assignable = projectRoles.filter((value) => isProjectAdmin || !privilegedRoles.includes(value));
   const pendingRequests = roleRequests?.requests ?? [];
-  const mayRemove = (member: ProjectMember) => canManage && (canManagePrivileged || !privilegedRoles.includes(member.role));
+  const mayRemove = (member: ProjectMember) => canManage && (isProjectAdmin || !privilegedRoles.includes(member.role));
 
   if (isPersonal) {
     return (
@@ -56,8 +53,7 @@ export function MemberForm({
   const submit = (event: FormEvent) => {
     event.preventDefault();
     void run(async () => {
-      if (needsApproval && onRequest) await onRequest(userIdOrEmail.trim(), role);
-      else await onAdd(userIdOrEmail.trim(), role);
+      await (isProjectAdmin ? onAdd : onRequest)(userIdOrEmail.trim(), role);
       setUserIdOrEmail('');
     });
   };
@@ -77,10 +73,8 @@ export function MemberForm({
             label="Project role" value={role} onValueChange={setRole}
             options={assignable.map((value) => ({ value, label: roleLabel(value) }))}
           />
-          {needsApproval ? (
-            <p className="pws-hint">This role gives access to secrets, so a project admin must approve it.</p>
-          ) : null}
-          <Button type="submit" disabled={pending}>{needsApproval ? 'Request role' : 'Add member'}</Button>
+          {isProjectAdmin ? null : <p className="pws-hint">A project admin must approve every new member.</p>}
+          <Button type="submit" disabled={pending}>{isProjectAdmin ? 'Add member' : 'Request approval'}</Button>
         </>
       ) : null}
       {pendingRequests.length > 0 ? (

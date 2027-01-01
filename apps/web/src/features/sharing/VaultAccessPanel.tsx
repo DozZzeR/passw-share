@@ -43,8 +43,8 @@ export function VaultAccessPanel({ projectId, section }: { projectId: Id; sectio
             isPersonal={isPersonal}
             forbidden={sharing.membersForbidden}
             canManage={!project || canProject(project, 'membersManage')}
-            // `update` is vault admin or super admin: the actors that may hand out privileged roles.
-            canManagePrivileged={!project || canProject(project, 'update')}
+            // `update` is the project admin: the only one who adds members and hands out privileged roles.
+            isProjectAdmin={!project || canProject(project, 'update')}
             onAdd={sharing.addMember}
             onRemove={sharing.removeMember}
             roleRequests={sharing.roleRequests}

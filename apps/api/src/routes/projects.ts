@@ -52,7 +52,7 @@ export function projectRoutes(app: FastifyInstance, { vault, agents, roleRequest
     return reply.status(201).send(await vault.addProjectMember(user.id, id, body));
   });
 
-  // Roles that carry data grants: member managers request them, project admins approve.
+  // Member managers propose members, project admins approve.
   app.get('/projects/:id/role-requests', async (request) => {
     const { user } = requireHumanAuth(request);
     const { id } = idParams.parse(request.params);

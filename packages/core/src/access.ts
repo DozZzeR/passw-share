@@ -251,51 +251,25 @@ export function isMemberManager(snapshot: SecretDirectory, actorId: Id, projectI
 }
 
 export function canManageProjectMembers(snapshot: SecretDirectory, actorId: Id, projectId: Id): boolean {
-  const actor = snapshot.users.get(actorId);
   const project = snapshot.projects.get(projectId);
-  if (actor?.status !== 'active' || !project || privateScope(snapshot, project)) return false;
-  return actor.systemRole === 'super_admin' ||
-    isProjectAdmin(snapshot, actorId, project.id) ||
-    isMemberManager(snapshot, actorId, project.id);
+  if (snapshot.users.get(actorId)?.status !== 'active' || !project || privateScope(snapshot, project)) return false;
+  return isProjectAdmin(snapshot, actorId, project.id) || isMemberManager(snapshot, actorId, project.id);
 }
 
 /**
- * Whether a project role carries data access: an active grant names `<projectId>:<role>` as its
- * principal. The snapshot must hold the project's grants, secret grants included.
+ * Only the project's own admin lets people in, hands out roles, approves requests and edits the
+ * project. Server roles count for nothing here: whoever adds a member can add an account they control.
  */
-export function roleCarriesGrants(snapshot: SecretDirectory, projectId: Id, role: ProjectRole): boolean {
-  const principal = `${projectId}:${role}`;
-  for (const grant of snapshot.grants.values()) {
-    if (grant.revokedAt == null && grant.principalType === 'project_role' && grant.principalId === principal) return true;
-  }
-  return false;
+export function canAdministerProject(snapshot: SecretDirectory, actorId: Id, projectId: Id): boolean {
+  return canManageProjectMembers(snapshot, actorId, projectId) && isProjectAdmin(snapshot, actorId, projectId);
 }
 
-/** Project admins and super admins: the actors who hand out data access, through roles included. */
-export function canApproveRoleRequests(snapshot: SecretDirectory, actorId: Id, projectId: Id): boolean {
-  if (!canManageProjectMembers(snapshot, actorId, projectId)) return false;
-  return snapshot.users.get(actorId)?.systemRole === 'super_admin' || isProjectAdmin(snapshot, actorId, projectId);
-}
-
-/**
- * Whether the actor may put someone into a role directly. A member manager manages people, not
- * data: a role that carries grants takes a project admin, or a request that one approves.
- */
-export function canAssignProjectRole(
-  snapshot: SecretDirectory, actorId: Id, projectId: Id, role: ProjectRole,
-): boolean {
-  if (!canManageProjectRole(snapshot, actorId, projectId, role)) return false;
-  return canApproveRoleRequests(snapshot, actorId, projectId) || !roleCarriesGrants(snapshot, projectId, role);
-}
-
-/** Only project_admin or super_admin may assign/remove privileged roles (project_admin, member_manager). */
+/** Whether the actor may request or remove a role; privileged ones (project_admin, member_manager) take a project admin. */
 export function canManageProjectRole(
   snapshot: SecretDirectory, actorId: Id, projectId: Id, role: ProjectRole,
 ): boolean {
   if (!canManageProjectMembers(snapshot, actorId, projectId)) return false;
-  if (!PRIVILEGED_PROJECT_ROLES.has(role)) return true;
-  const actor = snapshot.users.get(actorId);
-  return actor?.systemRole === 'super_admin' || isProjectAdmin(snapshot, actorId, projectId);
+  return !PRIVILEGED_PROJECT_ROLES.has(role) || canAdministerProject(snapshot, actorId, projectId);
 }
 
 export function canManageCategories(snapshot: SecretDirectory, actorId: Id, projectId: Id): boolean {
@@ -307,14 +281,12 @@ export function canManageCategories(snapshot: SecretDirectory, actorId: Id, proj
 }
 
 /**
- * Prevents privilege escalation via agent API keys: a non-super_admin may only mint credentials
- * for an agent if the actor already holds at least the agent's access on every non-personal target.
+ * Prevents privilege escalation via agent API keys: a server admin (super_admin included)
+ * may only mint credentials for an agent if they already hold at least the agent's access on every non-personal target.
  */
 export function canManageAgentCredentials(snapshot: VaultSnapshot, actorId: Id, agentUserId: Id): boolean {
   const actor = snapshot.users.get(actorId);
-  if (actor?.status !== 'active') return false;
-  if (actor.systemRole === 'super_admin') return true;
-  if (actor.systemRole !== 'admin') return false;
+  if (actor?.status !== 'active' || actor.systemRole === 'user') return false;
 
   for (const member of snapshot.projectMembers) {
     if (member.userId !== agentUserId) continue;

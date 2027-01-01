@@ -19,9 +19,14 @@ describe('server administration of shared projects and users', () => {
     // The super admin manages the project but reads nothing in it.
     expect((await call({ method: 'POST', url: `/secrets/${secret.id}/reveal`, bearer: admin.bearer })).statusCode).toBe(403);
 
-    const moved = await call({
+    const transfer = () => call({
       method: 'POST', url: `/admin/projects/${projectId}/transfer`, bearer: admin.bearer, payload: { userId: bob.userId },
     });
+    // Only a member can receive the project, and only its own admin adds members.
+    expect((await transfer()).statusCode).toBe(400);
+    expect((await call({ method: 'POST', url: `/projects/${projectId}/members`, bearer: alice.bearer,
+      payload: { userId: bob.userId, role: 'viewer' } })).statusCode).toBe(201);
+    const moved = await transfer();
     expect(moved.statusCode).toBe(200);
     expect((await call({ method: 'POST', url: `/secrets/${secret.id}/reveal`, bearer: bob.bearer })).json())
       .toMatchObject({ password: 'shop-db-marker' });

@@ -1,7 +1,7 @@
 import {
-  canCreateProject, canCreateSecret, canManageCategories, canManageProjectMembers,
+  canAdministerProject, canCreateProject, canCreateSecret, canManageCategories, canManageProjectMembers,
   evaluateCategoryAccess, evaluateProjectAccess, evaluateSecretAccess, hasAccess,
-  isPrivateProject, isProjectAdmin, isProjectMember, matchesPrincipal,
+  isPrivateProject, isProjectMember, matchesPrincipal,
 } from './access.js';
 import { DomainError, projectRoles } from './types.js';
 import type {
@@ -145,7 +145,7 @@ export function evaluateProjectCapabilities(
     view,
     secretsBrowse: hasCategoryOrSecretRead,
     secretsCreate: canCreateAny,
-    update: !personal && (isProjectAdmin(snapshot, actorId, projectId) || actor.systemRole === 'super_admin'),
+    update: canAdministerProject(snapshot, actorId, projectId),
     membersRead: !personal && view,
     membersManage: !personal && canManageProjectMembers(snapshot, actorId, projectId),
     categoriesManage: allowWrite && canManageCategories(snapshot, actorId, projectId),

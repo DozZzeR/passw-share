@@ -1,5 +1,5 @@
 import {
-  canApproveRoleRequests, canAssignProjectRole, roleCarriesGrants,
+  canAdministerProject,
   canCreateProject, canCreateSecret, canGrantAccess, canManageAgentCredentials, canManageCategories,
   canManageProjectMembers, canManageProjectRole, canMoveSecret, canPreserveSecretGrant, canRevokeAccess,
   canRotateDeksForUser, evaluateProjectAccess, evaluateSecretAccess, hasAccess, isAgentEmail,
@@ -16,7 +16,7 @@ import type {
 import type { MoveDestination } from './access.js';
 import { makeAuditEvent } from './audit.js';
 import type { SnapshotScope, VaultChange, VaultCrypto, VaultLock, VaultStore } from './ports.js';
-import { DomainError, projectRoles } from './types.js';
+import { DomainError } from './types.js';
 import type {
   AccessGrant, AuditAction, AuditEvent, AuditMeta, Category, DomainErrorCode, GrantFilter, GrantRequest,
   GrantTarget, Group, Id, Project, ProjectMember, ProjectRole, RevealedSecret, Secret, SecretMetadata, SecretPayload,
@@ -553,12 +553,7 @@ export class VaultService {
   }
 
   /**
-   * Hands a shared project to another user: they become project_admin and every other project_admin
-   * becomes lead. A plain admin cannot hand a project to themselves (that would be reading by the
-   * back door); a super admin may, and it is audited.
-   */
-  /**
-   * Name and description. A shared project is edited by its project_admin (or a super_admin);
+   * Name and description. A shared project is edited by its project_admin;
    * a personal vault by its owner, description only (its name is fixed).
    */
   async updateProject(actorId: Id, projectId: Id, input: UpdateProject): Promise<Project> {
@@ -574,7 +569,7 @@ export class VaultService {
       if (project.isPersonal) {
         approve(actor?.status === 'active' && project.createdBy === actorId && name === undefined);
       } else {
-        approve(canManageProjectMembers(snapshot, actorId, projectId));
+        approve(canAdministerProject(snapshot, actorId, projectId));
       }
       const nextDescription = description ?? project.description ?? '';
       const updated: Project = { ...project, ...(name ? { name } : {}) };
@@ -586,18 +581,23 @@ export class VaultService {
     });
   }
 
+  /**
+   * A super admin hands a shared project to one of its members: they become project_admin and every
+   * other project_admin becomes lead. Never to an outsider or to themselves: only the project's own
+   * admin lets people in, so a server admin cannot reach its secrets through an account they control.
+   */
   async transferProject(actorId: Id, projectId: Id, toUserId: Id): Promise<ManagedProject> {
     const newOwnerId = required(toUserId);
     return this.store.withLocks([`project:${projectId}`], async () => {
       const snapshot = await this.store.read({ projects: [projectId] });
       const actor = snapshot.users.get(actorId);
-      approve(isAdmin(actor));
+      approve(actor?.status === 'active' && actor.systemRole === 'super_admin' && newOwnerId !== actorId);
       const project = snapshot.projects.get(projectId);
       if (!project) throw new DomainError('NOT_FOUND');
       approve(!isPrivateProject(snapshot, project));
-      approve(newOwnerId !== actorId || actor?.systemRole === 'super_admin');
-      if (snapshot.users.get(newOwnerId)?.status !== 'active') throw new DomainError('INVALID_INPUT');
       const members = snapshot.projectMembers.filter((member) => member.projectId === projectId);
+      if (snapshot.users.get(newOwnerId)?.status !== 'active' ||
+          !members.some((member) => member.userId === newOwnerId)) throw new DomainError('INVALID_INPUT');
       const demoted = members
         .filter((member) => member.role === 'project_admin' && member.userId !== newOwnerId)
         .map((member): ProjectMember => ({ ...member, role: 'lead' }));
@@ -726,11 +726,9 @@ export class VaultService {
 
   async addProjectMember(actorId: Id, projectId: Id, input: AddProjectMember): Promise<ProjectMember> {
     return this.store.withLocks([`project:${projectId}`], async () => {
-      // Secret grants too: a role that carries any grant in this project is not a member manager's to give.
-      const snapshot = await this.store.read({ projects: [projectId], secrets: {}, envelopes: false });
-      const project = snapshot.projects.get(projectId);
-      if (!project) throw new DomainError('NOT_FOUND');
-      approve(canAssignProjectRole(snapshot, actorId, projectId, input.role));
+      const snapshot = await this.store.read({ projects: [projectId] });
+      if (!snapshot.projects.has(projectId)) throw new DomainError('NOT_FOUND');
+      approve(canAdministerProject(snapshot, actorId, projectId));
       const member: ProjectMember = { projectId, userId: this.newMemberUser(snapshot, projectId, input).id, role: input.role };
       await this.commit({
         projectMembers: [member],
@@ -758,29 +756,23 @@ export class VaultService {
     return targetUser;
   }
 
-  /**
-   * What the actor may do with role requests in a project: roles that carry data grants (a member
-   * manager requests those), and whether the actor approves requests. Member managers and above only.
-   */
-  async roleRequestPolicy(actorId: Id, projectId: Id): Promise<{ canApprove: boolean; grantedRoles: ProjectRole[] }> {
-    const snapshot = await this.store.read({ projects: [projectId], secrets: {}, envelopes: false });
+  /** Whether the actor approves role requests in a project. Member managers and project admins only. */
+  async roleRequestPolicy(actorId: Id, projectId: Id): Promise<{ canApprove: boolean }> {
+    const snapshot = await this.store.read({ projects: [projectId] });
     if (!snapshot.projects.get(projectId)) throw new DomainError('NOT_FOUND');
     approve(canManageProjectMembers(snapshot, actorId, projectId));
-    return {
-      canApprove: canApproveRoleRequests(snapshot, actorId, projectId),
-      grantedRoles: projectRoles.filter((role) => roleCarriesGrants(snapshot, projectId, role)),
-    };
+    return { canApprove: canAdministerProject(snapshot, actorId, projectId) };
   }
 
   /**
-   * Checks a member manager's request to put someone into a role that carries data grants and
-   * names the user. Refused when the actor could add them directly or may not manage the role.
+   * Checks a member manager's request to add someone to the project and names the user. Refused
+   * when the actor could add them directly or may not manage the role.
    */
   async checkRoleRequest(actorId: Id, projectId: Id, input: AddProjectMember): Promise<{ userId: Id; role: ProjectRole }> {
-    const snapshot = await this.store.read({ projects: [projectId], secrets: {}, envelopes: false });
+    const snapshot = await this.store.read({ projects: [projectId] });
     if (!snapshot.projects.get(projectId)) throw new DomainError('NOT_FOUND');
     approve(canManageProjectRole(snapshot, actorId, projectId, input.role));
-    if (canAssignProjectRole(snapshot, actorId, projectId, input.role)) throw new DomainError('INVALID_INPUT');
+    if (canAdministerProject(snapshot, actorId, projectId)) throw new DomainError('INVALID_INPUT');
     return { userId: this.newMemberUser(snapshot, projectId, input).id, role: input.role };
   }
 

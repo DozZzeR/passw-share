@@ -2,8 +2,8 @@ import { DomainError } from '@passw-share/core';
 import type { AddProjectMember, Id, ProjectMember, ProjectRole, VaultService } from '@passw-share/core';
 
 /**
- * A member manager's request to put someone into a role that carries data grants. A project admin
- * (or super admin) approves it, which adds the member, or rejects it; the requester may withdraw it.
+ * A member manager's request to add someone to the project. A project admin approves it, which adds
+ * the member, or rejects it; the requester may withdraw it.
  */
 export interface RoleRequest {
   id: Id;
@@ -45,9 +45,7 @@ export interface RoleRequestView extends RoleRequest {
 }
 
 export interface RoleRequestList {
-  /** Roles that carry data grants in this project: a member manager requests these. */
-  grantedRoles: ProjectRole[];
-  /** Whether the caller approves and rejects requests (project admin or super admin). */
+  /** Whether the caller approves and rejects requests (project admin). */
   canApprove: boolean;
   requests: RoleRequestView[];
 }

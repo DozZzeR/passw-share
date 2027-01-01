@@ -145,9 +145,7 @@ export interface RoleRequest {
 }
 
 export interface RoleRequestList {
-  /** Roles that carry data grants here: a member manager requests them instead of adding directly. */
-  grantedRoles: ProjectRole[];
-  /** The caller approves and rejects requests (project admin or super admin). */
+  /** The caller approves and rejects requests (project admin). */
   canApprove: boolean;
   requests: RoleRequest[];
 }

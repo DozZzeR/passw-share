@@ -412,7 +412,8 @@ describe('vault access and lifecycle', () => {
     const cat = await vault.createCategory('delegate', 'alpha', { name: 'Ops' });
     expect(cat.slug).toBe('ops');
     await vault.removeProjectMember('delegate', 'alpha', 'reader');
-    await vault.addProjectMember('delegate', 'alpha', { email: 'reader@example.test', role: 'viewer' });
+    await expect(vault.addProjectMember('delegate', 'alpha', { email: 'reader@example.test', role: 'viewer' })).rejects.toMatchObject(forbidden);
+    await vault.addProjectMember('owner', 'alpha', { email: 'reader@example.test', role: 'viewer' });
 
     const [alphaForDelegate] = (await vault.listProjectsWithCapabilities('delegate')).filter((p) => p.id === 'alpha');
     expect(alphaForDelegate?.capabilities).toMatchObject({

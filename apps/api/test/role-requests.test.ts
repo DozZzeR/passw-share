@@ -2,10 +2,10 @@ import { expect, it } from 'vitest';
 import { setup } from './helpers.js';
 
 /**
- * G06: a member manager manages people, not data. A role that carries data grants is assigned only
- * by a project admin, or through a request that one approves.
+ * A member manager only proposes people: every new member is added by a project admin, directly or
+ * by approving the request. Server admins have no say in it.
  */
-it('makes member managers request roles that carry grants, and lets project admins resolve them', async () => {
+it('makes member managers request every new member, and lets only project admins resolve requests', async () => {
   const { call, root, onboard, createSecret, app } = await setup({ newUsersCanCreateProjects: true });
   try {
     const admin = await root();
@@ -28,21 +28,23 @@ it('makes member managers request roles that carry grants, and lets project admi
       } })).statusCode).toBe(201);
     }
 
-    // Direct adds: roles without grants are fine, roles with grants (project or secret level) are not.
+    // No direct adds, whether or not the role carries grants.
     expect((await call({ method: 'POST', url: members, bearer: manager.bearer,
+      payload: { userId: viewer.userId, role: 'viewer' } })).statusCode).toBe(403);
+    expect((await call({ method: 'POST', url: members, bearer: owner.bearer,
       payload: { userId: viewer.userId, role: 'viewer' } })).statusCode).toBe(201);
     expect((await call({ method: 'POST', url: members, bearer: manager.bearer,
       payload: { userId: dev.userId, role: 'dev' } })).statusCode).toBe(403);
     expect((await call({ method: 'POST', url: members, bearer: manager.bearer,
       payload: { userId: dev.userId, role: 'qa' } })).statusCode).toBe(403);
 
-    // The policy tells the manager which roles need a request.
     const policy = await call({ method: 'GET', url: requests, bearer: manager.bearer });
-    expect(policy.json()).toMatchObject({ canApprove: false, grantedRoles: ['dev', 'qa'], requests: [] });
+    expect(policy.json()).toMatchObject({ canApprove: false, requests: [] });
     expect((await call({ method: 'GET', url: requests, bearer: dev.bearer })).statusCode).toBe(403);
+    expect((await call({ method: 'GET', url: requests, bearer: admin.bearer })).statusCode).toBe(403);
 
-    // A request for a role the manager could give directly, a privileged one, or by a non-manager is refused.
-    expect((await call({ method: 'POST', url: requests, bearer: manager.bearer,
+    // A request by someone who could add directly, for a privileged role, or by a non-manager is refused.
+    expect((await call({ method: 'POST', url: requests, bearer: owner.bearer,
       payload: { userId: dev.userId, role: 'viewer' } })).statusCode).toBe(400);
     expect((await call({ method: 'POST', url: requests, bearer: manager.bearer,
       payload: { userId: dev.userId, role: 'project_admin' } })).statusCode).toBe(403);
@@ -66,9 +68,10 @@ it('makes member managers request roles that carry grants, and lets project admi
       requests: [{ id: requestId, userId: dev.userId, role: 'dev', name: 'dina', email: 'dina@example.test', requestedByName: 'maks' }],
     });
 
-    // Only a project admin approves; the requester cannot approve their own request.
+    // Only a project admin approves: not the requester, not a super admin.
     expect((await call({ method: 'POST', url: `${requests}/${requestId}/approve`, bearer: manager.bearer })).statusCode).toBe(403);
-    expect((await call({ method: 'POST', url: `${requests}/${requestId}/approve`, bearer: admin.bearer })).statusCode).toBe(201);
+    expect((await call({ method: 'POST', url: `${requests}/${requestId}/approve`, bearer: admin.bearer })).statusCode).toBe(403);
+    expect((await call({ method: 'POST', url: `${requests}/${requestId}/approve`, bearer: owner.bearer })).statusCode).toBe(201);
     expect((await call({ method: 'POST', url: `/secrets/${secret.id}/reveal`, bearer: dev.bearer })).statusCode).toBe(200);
     expect((await call({ method: 'GET', url: requests, bearer: owner.bearer })).json<{ requests: unknown[] }>().requests).toEqual([]);
     expect((await call({ method: 'POST', url: `${requests}/${requestId}/approve`, bearer: owner.bearer })).statusCode).toBe(404);
