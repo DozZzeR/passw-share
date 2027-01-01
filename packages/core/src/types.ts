@@ -9,7 +9,7 @@ export const accessLevels = Object.freeze(['none', 'see', 'read', 'write', 'shar
 export type AccessLevel = (typeof accessLevels)[number];
 export type GrantLevel = Exclude<AccessLevel, 'none'>;
 export type TargetType = 'project' | 'category' | 'secret';
-export type PrincipalType = 'user' | 'group' | 'project_role';
+export type PrincipalType = 'user' | 'project_role';
 
 export interface User {
   id: Id;
@@ -46,12 +46,6 @@ export interface Category {
   projectId: Id;
   name: string;
   slug: string;
-}
-
-export interface Group {
-  id: Id;
-  name: string;
-  memberUserIds: readonly Id[];
 }
 
 export interface ProjectMember {
@@ -150,7 +144,6 @@ export interface VaultSnapshot {
   projects: ReadonlyMap<Id, Project>;
   categories: ReadonlyMap<Id, Category>;
   secrets: ReadonlyMap<Id, Secret>;
-  groups: ReadonlyMap<Id, Group>;
   projectMembers: readonly ProjectMember[];
   grants: ReadonlyMap<Id, AccessGrant>;
 }
@@ -198,9 +191,6 @@ export interface AuditMeta {
   'project.role_requested': { requestId: Id; userId: Id; role: ProjectRole };
   'project.role_request_approved': { requestId: Id; userId: Id; role: ProjectRole };
   'project.role_request_rejected': { requestId: Id; userId: Id; role: ProjectRole };
-  'group.created': Record<string, never>;
-  'group.member_added': { userId: Id };
-  'group.member_removed': { userId: Id };
   'secret.created': { projectId: Id; categoryId: Id | null; version: number };
   'secret.updated': { projectId: Id; categoryId: Id | null; version: number };
   'secret.revealed': { projectId: Id; categoryId: Id | null; version: number; keyId?: Id };
@@ -248,7 +238,7 @@ export interface AuditMeta {
 }
 
 export type AuditAction = keyof AuditMeta;
-export type AuditTargetType = 'user' | 'project' | 'category' | 'secret' | 'grant' | 'workspace' | 'group' | 'agent' | 'agent_key';
+export type AuditTargetType = 'user' | 'project' | 'category' | 'secret' | 'grant' | 'workspace' | 'agent' | 'agent_key';
 
 export type AuditEvent = {
   [Action in AuditAction]: {

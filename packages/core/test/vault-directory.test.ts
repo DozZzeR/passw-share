@@ -9,7 +9,7 @@ function makeVault() {
   return { store, vault: new VaultService(store, crypto) };
 }
 
-describe('VaultService directory, groups, workspaces & bootstrap', () => {
+describe('VaultService directory, workspaces & bootstrap', () => {
   it('bootstraps super_admin only on an empty vault and serializes with registerUser', async () => {
     const { store, vault } = makeVault();
     const root = await vault.bootstrapSuperAdmin({ email: 'root@example.test', name: 'Root', passwordHash: 'h1' });
@@ -89,7 +89,7 @@ describe('VaultService directory, groups, workspaces & bootstrap', () => {
     expect(store.readAudit().some((event) => event.action === 'project.member_removed')).toBe(true);
   });
 
-  it('manages groups with immediate access grant/revoke and restricts listGrants & listUsers', async () => {
+  it('grants and revokes access immediately and restricts listGrants & listUsers', async () => {
     const { store, vault } = makeVault();
     const root = await vault.bootstrapSuperAdmin({ email: 'root@example.test', name: 'Root', passwordHash: 'h1' });
     const qa = await vault.registerUser({ email: 'qa@example.test', name: 'QA', passwordHash: 'h2' });
@@ -106,29 +106,23 @@ describe('VaultService directory, groups, workspaces & bootstrap', () => {
       principalType: 'user', principalId: root.userId, level: 'read',
     })).rejects.toMatchObject({ code: 'FORBIDDEN' });
 
-    const group = await vault.createGroup(root.userId, { name: 'QA Team' });
+    await expect(vault.revealSecret(qa.userId, secret.id)).rejects.toMatchObject({ code: 'FORBIDDEN' });
     const grant = await vault.grantAccess(root.userId, {
       targetType: 'project', targetId: project.id,
-      principalType: 'group', principalId: group.id, level: 'read',
+      principalType: 'project_role', principalId: `${project.id}:qa`, level: 'read',
     });
-
-    await expect(vault.revealSecret(qa.userId, secret.id)).rejects.toMatchObject({ code: 'FORBIDDEN' });
-    await vault.addGroupMember(root.userId, group.id, qa.userId);
     expect((await vault.revealSecret(qa.userId, secret.id)).password).toBe('qa-password');
-    expect((await vault.listGroups(qa.userId)).map((g) => g.id)).toEqual([group.id]);
 
     // QA has only 'read' on project, so cannot enumerate project grants; root sees project grant but NOT qa's personal grant
     expect(await vault.listGrants(qa.userId, { projectId: project.id })).toEqual([]);
     expect((await vault.listGrants(root.userId)).map((g) => g.id)).toEqual([grant.id]);
 
-    // Removing from group revokes access immediately
-    await vault.removeGroupMember(root.userId, group.id, qa.userId);
+    await vault.revokeAccess(root.userId, grant.id);
     await expect(vault.revealSecret(qa.userId, secret.id)).rejects.toMatchObject({ code: 'FORBIDDEN' });
-    expect(await vault.listGroups(qa.userId)).toEqual([]);
 
     // listUsers is admin-only
     expect((await vault.listUsers(root.userId)).length).toBe(2);
     await expect(vault.listUsers(qa.userId)).rejects.toBeInstanceOf(DomainError);
-    expect(store.readAudit().some((event) => event.action === 'group.member_removed')).toBe(true);
+    expect(store.readAudit().some((event) => event.action === 'grant.revoked')).toBe(true);
   });
 });

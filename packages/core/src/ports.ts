@@ -1,5 +1,5 @@
 import type {
-  AccessGrant, AuditEvent, Category, EncryptedEnvelope, GrantTarget, Group, Id, Project, ProjectMember, Secret,
+  AccessGrant, AuditEvent, Category, EncryptedEnvelope, GrantTarget, Id, Project, ProjectMember, Secret,
   SecretDirectory, SecretPayload, User, VaultSnapshot, Workspace,
 } from './types.js';
 
@@ -8,7 +8,6 @@ export type VaultLock =
   | `secret:${Id}`
   | `workspace:${Id}`
   | `email:${string}`
-  | `group:${Id}`
   | 'system:bootstrap';
 
 export interface VaultCrypto {
@@ -34,7 +33,6 @@ export interface VaultChange {
   workspaces?: readonly Workspace[];
   projects?: readonly Project[];
   categories?: readonly Category[];
-  groups?: readonly Group[];
   projectMembers?: readonly ProjectMember[];
   removedProjectMembers?: readonly ProjectMemberKey[];
   /**
@@ -53,8 +51,8 @@ export interface VaultChange {
 }
 
 /**
- * Narrows a snapshot to what one operation needs. Users and groups are always complete (they are
- * small and every access decision may consult them). Everything else is limited to `projects`:
+ * Narrows a snapshot to what one operation needs. Users are always complete (they are
+ * few and every access decision may consult them). Everything else is limited to `projects`:
  * their workspaces, categories, members and the project/category grants on them, plus the chosen
  * `secrets` inside them and the secret grants on exactly those secrets.
  */

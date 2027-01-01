@@ -1,7 +1,7 @@
 import type { SavedLayout } from '../../../../shared/layout.js';
 import type {
   AccessGrant, AuditEvent, Category, ConnectCode, CopySecretInput, CreateSecretInput, EligiblePrincipals,
-  GrantRequest, Group, Id, Invitation, IssuedAgentKey, ManagedProject, ProjectTransfer, ProjectTransferView, MoveSecretInput, Project,
+  GrantRequest, Id, Invitation, IssuedAgentKey, ManagedProject, ProjectTransfer, ProjectTransferView, MoveSecretInput, Project,
   ProjectAccessReport, ProjectMember, ProjectRole, PublicAgent, RoleRequest, RoleRequestList, PublicAgentKey, PublicUser,
   SecretPayload, SecretSummary, TargetType, UpdateSecretInput, UserStatus, Workspace, WorkspaceKind,
 } from '../model/types';
@@ -113,15 +113,6 @@ export const projectApi = {
     apiRequest<EligiblePrincipals>(`/projects/${seg(projectId)}/eligible-principals`, { signal }),
   accessReport: (projectId: Id, signal?: AbortSignal) =>
     apiRequest<ProjectAccessReport>(`/projects/${seg(projectId)}/access`, { signal }),
-};
-
-export const groupApi = {
-  list: (signal?: AbortSignal) => apiRequest<Group[]>('/groups', { signal }),
-  create: (name: string) => apiRequest<Group>('/groups', { method: 'POST', body: { name } }),
-  addMember: (groupId: Id, userId: Id) =>
-    apiRequest<Group>(`/groups/${seg(groupId)}/members`, { method: 'POST', body: { userId } }),
-  removeMember: (groupId: Id, userId: Id) =>
-    apiRequest<Group>(`/groups/${seg(groupId)}/members/${seg(userId)}`, { method: 'DELETE' }),
 };
 
 export const secretApi = {

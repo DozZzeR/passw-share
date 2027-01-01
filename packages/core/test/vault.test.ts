@@ -45,7 +45,6 @@ function world() {
       { id: 'next', projectId: 'alpha', name: 'Next', slug: 'next' },
       { id: 'destination', projectId: 'beta', name: 'Destination', slug: 'destination' },
     ],
-    groups: [{ id: 'staff', name: 'Staff', memberUserIds: ['reader', 'disabled'] }],
     projectMembers: [
       { userId: 'owner', projectId: 'alpha', role: 'project_admin' },
       { userId: 'owner', projectId: 'beta', role: 'project_admin' },
@@ -193,8 +192,8 @@ describe('vault access and lifecycle', () => {
       grantSeed('legacy-project', {
         targetType: 'project', targetId: 'private', principalType: 'user', principalId: 'root', level: 'share',
       }),
-      grantSeed('legacy-group', {
-        targetType: 'secret', targetId: undisclosed.id, principalType: 'group', principalId: 'staff', level: 'share',
+      grantSeed('legacy-reader', {
+        targetType: 'secret', targetId: undisclosed.id, principalType: 'user', principalId: 'reader', level: 'share',
       }),
       grantSeed('legacy-wrong-grantor', {
         targetType: 'secret', targetId: undisclosed.id, principalType: 'user', principalId: 'root', level: 'share',
@@ -216,7 +215,7 @@ describe('vault access and lifecycle', () => {
     expect(await vault.listSecrets('root', 'private')).toEqual([]);
     // Owner can still revoke legacy seeded personal grants for cleanup.
     expect(await vault.revokeAccess('owner', 'legacy-project')).toBe(true);
-    await expect(vault.revokeAccess('root', 'legacy-group')).rejects.toMatchObject(forbidden);
+    await expect(vault.revokeAccess('root', 'legacy-reader')).rejects.toMatchObject(forbidden);
     expect(decryptSecret).not.toHaveBeenCalled();
     expect(await vault.listSecrets('owner', 'private')).toHaveLength(2);
   });
@@ -228,7 +227,7 @@ describe('vault access and lifecycle', () => {
       targetType: 'project', targetId: 'alpha', principalType: 'user', principalId: 'reader', level: 'see',
     });
     const category = await vault.grantAccess('owner', {
-      targetType: 'category', targetId: 'old', principalType: 'group', principalId: 'staff', level: 'read',
+      targetType: 'category', targetId: 'old', principalType: 'user', principalId: 'reader', level: 'read',
     });
     const role = await vault.grantAccess('owner', {
       targetType: 'secret', targetId: secret.id, principalType: 'project_role', principalId: 'alpha:dev', level: 'write',
@@ -387,10 +386,10 @@ describe('vault access and lifecycle', () => {
     const secret = await create('alpha');
     await shareSecret(secret.id, 'reader', 'read');
     await vault.grantAccess('owner', {
-      targetType: 'project', targetId: 'alpha', principalType: 'group', principalId: 'staff', level: 'read',
+      targetType: 'project', targetId: 'alpha', principalType: 'project_role', principalId: 'alpha:dev', level: 'read',
     });
     expect(await vault.revealSecret('reader', secret.id)).toEqual(revealedWithUrl);
-    // Removing reader cuts both direct and group access immediately.
+    // Removing reader cuts both direct and role access immediately.
     await vault.removeProjectMember('owner', 'alpha', 'reader');
     await expect(vault.revealSecret('reader', secret.id)).rejects.toMatchObject(forbidden);
     // Direct grants cannot be issued to a non-member human user.
@@ -421,12 +420,12 @@ describe('vault access and lifecycle', () => {
     });
 
     await vault.grantAccess('owner', {
-      targetType: 'project', targetId: 'alpha', principalType: 'group', principalId: 'staff', level: 'read',
+      targetType: 'project', targetId: 'alpha', principalType: 'project_role', principalId: 'alpha:viewer', level: 'read',
     });
     const report = await vault.explainProjectAccess('owner', 'alpha');
     const readerEntry = report.members.find((m) => m.userId === 'reader');
     expect(readerEntry?.effectiveLevel).toBe('read');
-    expect(readerEntry?.sources.some((s) => s.kind === 'group')).toBe(true);
+    expect(readerEntry?.sources.some((s) => s.kind === 'project_role')).toBe(true);
 
     // Super admin role promotion/demotion.
     await expect(vault.setUserRole('owner', 'reader', 'admin')).rejects.toMatchObject(forbidden);

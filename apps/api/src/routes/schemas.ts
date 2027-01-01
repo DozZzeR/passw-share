@@ -43,8 +43,6 @@ export const createCategoryBody = z.object({ name: text, slug: z.string().max(64
 export const addMemberBody = z.object({ userId: id.optional(), email: email.optional(), role: projectRole }).strict()
   .refine((body) => Boolean(body.userId) !== Boolean(body.email), { path: ['email'], message: 'Provide either userId or email' });
 export const roleRequestParams = z.object({ id, requestId: id }).strict();
-export const createGroupBody = z.object({ name: text }).strict();
-export const addGroupMemberBody = z.object({ userId: id }).strict();
 
 const payload = z.object({
   password: z.string().max(10_000),
@@ -83,7 +81,7 @@ export const grantBody = z.object({
   targetType: z.enum(['project', 'category', 'secret']),
   targetId: id,
   projectId: id.optional(),
-  principalType: z.enum(['user', 'group', 'project_role']),
+  principalType: z.enum(['user', 'project_role']),
   principalId: id,
   level: grantLevel,
 }).strict();

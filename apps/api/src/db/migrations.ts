@@ -312,4 +312,27 @@ export const migrations: readonly Migration[] = Object.freeze([
       due_at TIMESTAMPTZ NOT NULL
     )`,
   },
+  {
+    // Server groups are gone: a server admin could open secrets by filling a group. Each active group
+    // grant becomes a personal one for the group's people who are members of that project.
+    version: '015_groups_to_personal_grants',
+    sql: `
+      INSERT INTO access_grants (id, target_type, target_id, principal_type, principal_id, level, granted_by, created_at)
+      SELECT gen_random_uuid()::text, g.target_type, g.target_id, 'user', pm.user_id, g.level, g.granted_by, g.created_at
+      FROM access_grants g
+      JOIN group_members gm ON gm.group_id = g.principal_id
+      LEFT JOIN categories c ON g.target_type = 'category' AND c.id = g.target_id
+      LEFT JOIN secrets s ON g.target_type = 'secret' AND s.id = g.target_id
+      JOIN projects p ON p.id = CASE g.target_type
+        WHEN 'project' THEN g.target_id WHEN 'category' THEN c.project_id ELSE s.project_id END
+      JOIN project_members pm ON pm.project_id = p.id AND pm.user_id = gm.user_id
+      WHERE g.principal_type = 'group' AND g.revoked_at IS NULL AND NOT p.is_personal;
+      DELETE FROM access_grants WHERE principal_type = 'group';
+      ALTER TABLE access_grants DROP CONSTRAINT IF EXISTS access_grants_principal_type_check;
+      ALTER TABLE access_grants ADD CONSTRAINT access_grants_principal_type_check
+        CHECK (principal_type IN ('user', 'project_role'));
+      DROP TABLE group_members;
+      DROP TABLE groups;
+    `,
+  },
 ]);

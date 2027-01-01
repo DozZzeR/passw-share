@@ -13,7 +13,6 @@ import { agentRoutes } from './routes/agents.js';
 import { auditRoutes } from './routes/audit.js';
 import { authRoutes } from './routes/auth.js';
 import { grantRoutes } from './routes/grants.js';
-import { groupRoutes } from './routes/groups.js';
 import { projectRoutes } from './routes/projects.js';
 import { secretRoutes } from './routes/secrets.js';
 import { userRoutes } from './routes/users.js';
@@ -136,7 +135,6 @@ export function buildApp(deps: AppDeps): FastifyInstance {
   backupRoutes(app, createBackupService(deps.store, deps.crypto, services, layouts));
   workspaceRoutes(app, services);
   projectRoutes(app, services);
-  groupRoutes(app, services);
   secretRoutes(app, services);
   grantRoutes(app, services);
   auditRoutes(app, services);

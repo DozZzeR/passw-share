@@ -10,6 +10,7 @@ import { PostgresRateLimiter } from '../src/db/postgres-rate-limiter.js';
 import { PostgresVaultStore } from '../src/db/postgres-vault-store.js';
 import { pruneExpired } from '../src/db/maintenance.js';
 import { runMigrations } from '../src/db/migrate.js';
+import { migrations } from '../src/db/migrations.js';
 import { PostgresRateLimitStore } from '../src/db/postgres-rate-limit-store.js';
 import { RateLimiter } from '../src/services/rate-limiter.js';
 import { startServer } from '../src/server.js';
@@ -70,7 +71,7 @@ describe.skipIf(!PG_TEST_URL)('PostgreSQL integration, persistence & concurrency
     await pool.query(`
       TRUNCATE TABLE
         rate_limits, agent_keys, agent_accounts, connect_codes, session_tokens, sessions, invitations, access_grants, project_members,
-        group_members, groups, secrets, categories, projects, workspaces, users
+        project_transfers, secrets, categories, projects, workspaces, users
       CASCADE
     `);
   });
@@ -127,6 +128,43 @@ describe.skipIf(!PG_TEST_URL)('PostgreSQL integration, persistence & concurrency
     ]);
     await expect(pool.query("UPDATE project_members SET role = 'project_admin' WHERE project_id = 'owned' AND user_id = 'ann'"))
       .rejects.toThrow(/project_members_single_admin_idx/);
+  }, 30_000);
+
+  it('turns group grants into personal ones for the project members only, and drops the groups', async () => {
+    const old = `${schema}_old`;
+    await adminPool.query(`CREATE SCHEMA "${old}"`);
+    const db = new Pool({ connectionString: withSearchPath(PG_TEST_URL!, old) });
+    try {
+      await db.query('CREATE TABLE schema_migrations (version TEXT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT now())');
+      for (const { version, sql } of migrations.filter((m) => m.version < '015')) {
+        await db.query(sql);
+        await db.query('INSERT INTO schema_migrations (version) VALUES ($1)', [version]);
+      }
+      await db.query(`
+        INSERT INTO users (id, email, name, password_hash, system_role, status) VALUES
+          ('own', 'own@pg.test', 'Own', 'h', 'user', 'active'), ('dev', 'dev@pg.test', 'Dev', 'h', 'user', 'active'),
+          ('out', 'out@pg.test', 'Out', 'h', 'user', 'active');
+        INSERT INTO workspaces (id, name, kind, owner_user_id) VALUES ('w', 'W', 'company', NULL), ('pw', 'P', 'personal', 'dev');
+        INSERT INTO projects (id, workspace_id, name, created_by, is_personal) VALUES
+          ('p', 'w', 'P', 'own', false), ('mine', 'pw', 'Mine', 'dev', true);
+        INSERT INTO project_members (project_id, user_id, role) VALUES ('p', 'own', 'project_admin'), ('p', 'dev', 'dev');
+        INSERT INTO categories (id, project_id, name, slug) VALUES ('c', 'p', 'C', 'c');
+        INSERT INTO groups (id, name) VALUES ('g', 'Ops');
+        INSERT INTO group_members (group_id, user_id) VALUES ('g', 'dev'), ('g', 'out');
+        INSERT INTO access_grants (id, target_type, target_id, principal_type, principal_id, level, granted_by, created_at, revoked_at) VALUES
+          ('1', 'project', 'p', 'group', 'g', 'see', 'own', now(), NULL), ('2', 'category', 'c', 'group', 'g', 'write', 'own', now(), NULL),
+          ('3', 'project', 'p', 'group', 'g', 'share', 'own', now(), now()), ('4', 'project', 'mine', 'group', 'g', 'read', 'dev', now(), NULL),
+          ('5', 'project', 'p', 'project_role', 'p:dev', 'see', 'own', now(), NULL);
+      `);
+      expect(await runMigrations(db)).toContain('015_groups_to_personal_grants');
+      const { rows } = await db.query<{ row: string }>(`
+        SELECT concat_ws(':', target_type, target_id, principal_type, principal_id, level) AS row FROM access_grants ORDER BY 1`);
+      expect(rows.map(({ row }) => row)).toEqual(['category:c:user:dev:write', 'project:p:project_role:p:dev:see', 'project:p:user:dev:see']);
+      expect((await db.query("SELECT to_regclass('groups') AS t")).rows[0].t).toBeNull();
+    } finally {
+      await db.end();
+      await adminPool.query(`DROP SCHEMA "${old}" CASCADE`);
+    }
   }, 30_000);
 
   it('slides web and client sessions on use and ends both at the absolute cap', async () => {
@@ -400,7 +438,7 @@ describe.skipIf(!PG_TEST_URL)('PostgreSQL integration, persistence & concurrency
     }
   }, 45_000);
 
-  it('persists encrypted secrets, groups, grants, audit logs and sessions across server restarts', async () => {
+  it('persists encrypted secrets, grants, audit logs and sessions across server restarts', async () => {
     let secretId: string;
     let bearer: string;
     let cookie: string;
@@ -461,7 +499,7 @@ describe.skipIf(!PG_TEST_URL)('PostgreSQL integration, persistence & concurrency
     }
   }, 30_000);
 
-  it('handles parallel PATCH CAS, refresh rotation, single-use invites and group revoke races on PostgreSQL', async () => {
+  it('handles parallel PATCH CAS, refresh rotation, single-use invites and member removal races on PostgreSQL', async () => {
     const env = envFor();
     const server = await boot();
     try {
@@ -505,7 +543,7 @@ describe.skipIf(!PG_TEST_URL)('PostgreSQL integration, persistence & concurrency
       })));
       expect(statuses(patches)).toEqual([200, ...Array<number>(7).fill(409)]);
 
-      // 3. Concurrent group removal vs reveal (tests post-lock REPEATABLE READ snapshot)
+      // 3. Concurrent member removal vs reveal (tests post-lock REPEATABLE READ snapshot)
       const team = (await server.app.inject({
         method: 'POST', url: '/projects', headers: { authorization: `Bearer ${adminBearer}` }, payload: { name: 'Team' },
       })).json<{ id: string }>();
@@ -513,28 +551,25 @@ describe.skipIf(!PG_TEST_URL)('PostgreSQL integration, persistence & concurrency
         method: 'POST', url: '/secrets', headers: { authorization: `Bearer ${adminBearer}` },
         payload: { projectId: team.id, title: 'Key', payload: { password: 'team-secret' } },
       })).json<{ id: string }>();
-      const group = (await server.app.inject({
-        method: 'POST', url: '/groups', headers: { authorization: `Bearer ${adminBearer}` }, payload: { name: 'Ops' },
-      })).json<{ id: string }>();
       await server.app.inject({
-        method: 'POST', url: `/groups/${group.id}/members`, headers: { authorization: `Bearer ${adminBearer}` },
-        payload: { userId: user.user.id },
+        method: 'POST', url: `/projects/${team.id}/members`, headers: { authorization: `Bearer ${adminBearer}` },
+        payload: { userId: user.user.id, role: 'dev' },
       });
       await server.app.inject({
         method: 'POST', url: '/grants', headers: { authorization: `Bearer ${adminBearer}` },
-        payload: { targetType: 'project', targetId: team.id, principalType: 'group', principalId: group.id, level: 'read' },
+        payload: { targetType: 'project', targetId: team.id, principalType: 'project_role', principalId: `${team.id}:dev`, level: 'read' },
       });
 
       const [removed, ...reveals] = await Promise.all([
         server.app.inject({
-          method: 'DELETE', url: `/groups/${group.id}/members/${user.user.id}`,
+          method: 'DELETE', url: `/projects/${team.id}/members/${user.user.id}`,
           headers: { authorization: `Bearer ${adminBearer}` },
         }),
         ...Array.from({ length: 6 }, () => server.app.inject({
           method: 'POST', url: `/secrets/${teamSec.id}/reveal`, headers: { authorization: `Bearer ${user.accessToken}` },
         })),
       ]);
-      expect(removed?.statusCode).toBe(200);
+      expect(removed?.statusCode).toBe(204);
       expect(reveals.every((r) => r.statusCode === 200 || r.statusCode === 403)).toBe(true);
       expect((await server.app.inject({
         method: 'POST', url: `/secrets/${teamSec.id}/reveal`, headers: { authorization: `Bearer ${user.accessToken}` },

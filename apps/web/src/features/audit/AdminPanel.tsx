@@ -2,19 +2,17 @@ import type { PublicUser } from '../../shared/model/types';
 import { canAccount } from '../../shared/permissions/can';
 import { AgentsSection } from './AgentsSection';
 import { AuditLog } from './AuditLog';
-import { GroupsSection } from './GroupsSection';
 import { InviteForm } from './InviteForm';
 import { SharedProjectsSection } from './SharedProjectsSection';
 import { useAdminUsers } from './useAdminUsers';
 import { UserStatusForm } from './UserStatusForm';
 import { WorkspacesSection } from './WorkspacesSection';
 
-export type AdminSection = 'users' | 'projects' | 'groups' | 'agents' | 'audit';
+export type AdminSection = 'users' | 'projects' | 'agents' | 'audit';
 
 const pages: Record<AdminSection, { title: string; summary: string }> = {
   users: { title: 'Users', summary: 'Accounts, invitations and server roles.' },
   projects: { title: 'Projects', summary: 'Shared projects and workspaces on this server.' },
-  groups: { title: 'Groups', summary: 'Server groups used in project access grants.' },
   agents: { title: 'Agents', summary: 'AI agent accounts and their read-only API keys.' },
   audit: { title: 'Audit log', summary: 'Who did what on this server.' },
 };
@@ -41,7 +39,6 @@ function AdminPage({ user, section }: { user: PublicUser; section: AdminSection 
       <p className="pws-note">Server admins manage people and project metadata. They do not gain access to project secrets.</p>
       {section === 'users' ? <UsersPage user={user} /> : null}
       {section === 'projects' ? <VaultsPage user={user} /> : null}
-      {section === 'groups' ? <GroupsSection /> : null}
       {section === 'agents' ? <AgentsSection /> : null}
       {section === 'audit' ? <AuditLog /> : null}
     </section>

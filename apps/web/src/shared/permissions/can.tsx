@@ -25,7 +25,6 @@ export function canAccount(
       return admin || user.canCreateProjects !== false;
     case 'serverUsersManage':
     case 'serverVaultsManage':
-    case 'serverGroupsManage':
     case 'serverAgentsManage':
     case 'serverAuditRead':
       return admin;

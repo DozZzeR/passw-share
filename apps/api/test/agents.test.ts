@@ -28,17 +28,10 @@ describe('AI Agent accounts, scoped API keys & read-only route ceiling', () => {
     const agent = createdAgent.json<{ id: string; userId: string; status: string }>();
     expect(agent.status).toBe('active');
 
-    // Agents cannot be added to project roles or groups (explicit direct grants only).
+    // Agents cannot be added to projects (explicit direct grants only).
     expect((await t.call({
       method: 'POST', url: `/projects/${teamProj.id}/members`, cookie: root.cookie,
       payload: { userId: agent.userId, role: 'dev' },
-    })).statusCode).toBe(403);
-    const grp = (await t.call({
-      method: 'POST', url: '/groups', cookie: root.cookie, payload: { name: 'QA' },
-    })).json<{ id: string }>();
-    expect((await t.call({
-      method: 'POST', url: `/groups/${grp.id}/members`, cookie: root.cookie,
-      payload: { userId: agent.userId },
     })).statusCode).toBe(403);
 
     // Agents cannot log in via password endpoint.

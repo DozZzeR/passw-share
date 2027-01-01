@@ -3,7 +3,7 @@ import type { FormEvent } from 'react';
 import { describeError } from '../../shared/model/errors';
 import { grantLevels, principalTypes, targetTypes } from '../../shared/model/types';
 import type {
-  Category, EligiblePrincipals, GrantLevel, GrantRequest, Group, Id, PrincipalType, SecretSummary, TargetType,
+  Category, EligiblePrincipals, GrantLevel, GrantRequest, Id, PrincipalType, SecretSummary, TargetType,
 } from '../../shared/model/types';
 import { useAsyncAction } from '../../shared/model/useAsyncAction';
 import { Button } from '../../shared/ui/Button';
@@ -15,7 +15,6 @@ interface GrantFormProps {
   projectId: Id;
   isPersonal?: boolean;
   categories: readonly Category[];
-  groups: readonly Group[];
   /** Entries of this project, offered as secret targets by title. */
   secrets?: readonly SecretSummary[];
   eligiblePrincipals?: EligiblePrincipals | null;
@@ -28,7 +27,6 @@ interface PickOption { value: string; label: string }
 
 const principalLabels: Record<PrincipalType, { pick: string; manual: string }> = {
   user: { pick: 'User', manual: 'User ID' },
-  group: { pick: 'Group', manual: 'Group ID' },
   project_role: { pick: 'Project role', manual: 'Project role (<projectId>:<role>)' },
 };
 
@@ -62,7 +60,7 @@ function Picker({ labels, value, onChange, choices, error }: {
 }
 
 export function GrantForm({
-  projectId, isPersonal = false, categories, groups, secrets = [], eligiblePrincipals, initialSecretId, onGrant,
+  projectId, isPersonal = false, categories, secrets = [], eligiblePrincipals, initialSecretId, onGrant,
 }: GrantFormProps) {
   const [targetType, setTargetType] = useState<TargetType>(initialSecretId ? 'secret' : 'project');
   const [targetInput, setTargetInput] = useState(initialSecretId ?? '');
@@ -109,9 +107,8 @@ export function GrantForm({
     ...(eligiblePrincipals?.members.map((m) => ({ value: m.id, label: `${m.name} (${m.email}) — ${roleLabel(m.role)}` })) ?? []),
     ...(eligiblePrincipals?.agents.map((a) => ({ value: a.id, label: `AI Agent: ${a.name}` })) ?? []),
   ];
-  const groupChoices: PickOption[] = (eligiblePrincipals?.groups ?? groups).map((g) => ({ value: g.id, label: g.name }));
   const roleChoices: PickOption[] = (eligiblePrincipals?.roles ?? []).map((r) => ({ value: r.id, label: roleLabel(r.role) }));
-  const principalChoices = principalType === 'user' ? userChoices : principalType === 'group' ? groupChoices : roleChoices;
+  const principalChoices = principalType === 'user' ? userChoices : roleChoices;
   const targetChoices: PickOption[] = targetType === 'category'
     ? categories.map((c) => ({ value: c.id, label: c.name }))
     : targetType === 'secret'

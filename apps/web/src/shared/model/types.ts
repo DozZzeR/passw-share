@@ -13,7 +13,7 @@ export type GrantLevel = (typeof grantLevels)[number];
 export type AccessLevel = 'none' | GrantLevel;
 export const targetTypes = ['project', 'category', 'secret'] as const;
 export type TargetType = (typeof targetTypes)[number];
-export const principalTypes = ['user', 'group', 'project_role'] as const;
+export const principalTypes = ['user', 'project_role'] as const;
 export type PrincipalType = (typeof principalTypes)[number];
 
 export interface AccountCapabilities {
@@ -22,7 +22,6 @@ export interface AccountCapabilities {
   vaultCreate: boolean;
   serverUsersManage: boolean;
   serverVaultsManage: boolean;
-  serverGroupsManage: boolean;
   serverAgentsManage: boolean;
   serverAuditRead: boolean;
   serverRolesManage: boolean;
@@ -98,12 +97,6 @@ export interface Workspace {
   ownerUserId?: Id;
 }
 
-export interface Group {
-  id: Id;
-  name: string;
-  memberUserIds: readonly Id[];
-}
-
 export interface Project {
   id: Id;
   workspaceId: Id;
@@ -152,13 +145,12 @@ export interface RoleRequestList {
 
 export interface EligiblePrincipals {
   members: { id: Id; name: string; email: string; role: ProjectRole }[];
-  groups: { id: Id; name: string }[];
   roles: { id: Id; role: ProjectRole; label: string }[];
   agents: { id: Id; agentId: Id; name: string }[];
 }
 
 export interface AccessSource {
-  kind: 'project_admin' | 'direct' | 'group' | 'project_role';
+  kind: 'project_admin' | 'direct' | 'project_role';
   grantId?: Id;
   label: string;
   scope: TargetType;

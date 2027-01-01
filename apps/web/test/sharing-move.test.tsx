@@ -190,7 +190,7 @@ describe('Sharing & moves', () => {
         : Object.values(secretsByProject).flat()),
       'GET /projects/:id/eligible-principals': reply({
         members: [{ id: 'u2', name: 'Bob Dev', email: 'bob@example.test', role: 'dev' }],
-        groups: [], roles: [{ id: 'p2:dev', role: 'dev', label: 'dev' }], agents: [],
+        roles: [{ id: 'p2:dev', role: 'dev', label: 'dev' }], agents: [],
       }),
       'POST /grants': (call) => reply({ ...teamGrant, id: 'g3', ...(call.body as object) }, 201),
     });

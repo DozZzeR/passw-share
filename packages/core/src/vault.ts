@@ -19,11 +19,11 @@ import type { SnapshotScope, VaultChange, VaultCrypto, VaultLock, VaultStore } f
 import { DomainError } from './types.js';
 import type {
   AccessGrant, AuditAction, AuditEvent, AuditMeta, Category, DomainErrorCode, GrantFilter, GrantRequest,
-  GrantTarget, Group, Id, Project, ProjectMember, ProjectRole, RevealedSecret, Secret, SecretMetadata, SecretPayload,
+  GrantTarget, Id, Project, ProjectMember, ProjectRole, RevealedSecret, Secret, SecretMetadata, SecretPayload,
   SecretDirectory, SecretKnownBy, SecretSummary, User, UserStatus, VaultSnapshot, Workspace, WorkspaceKind,
 } from './types.js';
 import {
-  queryCategories, queryGrants, queryGroups, queryProjectMembers, queryUsers, queryWorkspaces,
+  queryCategories, queryGrants, queryProjectMembers, queryUsers, queryWorkspaces,
 } from './vault-queries.js';
 
 export interface Registration {
@@ -51,10 +51,6 @@ export interface RegistrationResult {
 export interface CreateWorkspace {
   name: string;
   kind: Exclude<WorkspaceKind, 'personal'>;
-}
-
-export interface CreateGroup {
-  name: string;
 }
 
 export interface CreateProject {
@@ -268,14 +264,13 @@ function liveSecretGrants(snapshot: VaultSnapshot, secretId: Id): AccessGrant[] 
     grant.targetType === 'secret' && grant.targetId === secretId && grant.revokedAt == null);
 }
 
-/** Projects (with membership or a personal vault) and groups a user appears in. */
-function userFootprint(snapshot: VaultSnapshot, userId: Id): { projects: Id[]; groups: Id[] } {
+/** Projects a user appears in: as a member, or as the owner of a personal vault. */
+function userProjects(snapshot: VaultSnapshot, userId: Id): Id[] {
   const projects = new Set(snapshot.projectMembers.filter((m) => m.userId === userId).map((m) => m.projectId));
   for (const project of snapshot.projects.values()) {
     if (project.isPersonal && snapshot.workspaces.get(project.workspaceId)?.ownerUserId === userId) projects.add(project.id);
   }
-  const groups = [...snapshot.groups.values()].filter((g) => g.memberUserIds.includes(userId)).map((g) => g.id);
-  return { projects: [...projects].sort(), groups: groups.sort() };
+  return [...projects].sort();
 }
 
 function sameIds(left: readonly Id[], right: readonly Id[]): boolean {
@@ -515,10 +510,6 @@ export class VaultService {
     return queryGrants(await this.store.read({ projects, secrets: {}, envelopes: false }), actorId, filter);
   }
 
-  async listGroups(actorId: Id): Promise<Group[]> {
-    return queryGroups(await this.store.read({ projects: [] }), actorId);
-  }
-
   /** Deleted accounts are tombstones for the audit trail and are not listed. */
   async listUsers(actorId: Id): Promise<User[]> {
     return queryUsers(await this.store.read({ projects: [] }), actorId).filter((user) => user.status !== 'deleted');
@@ -674,7 +665,7 @@ export class VaultService {
   }
 
   /**
-   * Deletes a user: their personal vault is destroyed, memberships and group seats are dropped,
+   * Deletes a user: their personal vault is destroyed, memberships are dropped,
    * grants to them are revoked, and the account becomes a tombstone (its email is freed). Refused
    * with CONFLICT while the user is the project_admin of a shared project: transfer it first.
    */
@@ -682,16 +673,14 @@ export class VaultService {
     const target = await this.getUser(userId);
     if (!target || target.status === 'deleted') throw new DomainError('NOT_FOUND');
     for (let attempt = 0; attempt < MAX_ROUTING_RETRIES; attempt += 1) {
-      const touched = userFootprint(await this.store.read({ projects: 'all' }), userId);
+      const touched = userProjects(await this.store.read({ projects: 'all' }), userId);
       const keys: VaultLock[] = [
         `email:${normalizeEmail(target.email)}`,
-        ...touched.projects.map((id): VaultLock => `project:${id}`),
-        ...touched.groups.map((id): VaultLock => `group:${id}`),
+        ...touched.map((id): VaultLock => `project:${id}`),
       ];
       const result = await this.store.withLocks(keys, async () => {
         const snapshot = await this.store.read({ projects: 'all', secrets: {}, envelopes: false });
-        const footprint = userFootprint(snapshot, userId);
-        if (!sameIds(footprint.projects, touched.projects) || !sameIds(footprint.groups, touched.groups)) return retry;
+        if (!sameIds(userProjects(snapshot, userId), touched)) return retry;
 
         const actor = snapshot.users.get(actorId);
         const current = snapshot.users.get(userId);
@@ -712,9 +701,6 @@ export class VaultService {
         const grantsToUser = [...snapshot.grants.values()].filter((grant) => grant.revokedAt == null &&
           grant.principalType === 'user' && grant.principalId === userId && !personalTargets.has(grant.targetId));
         const revoked = this.revoke(grantsToUser, actorId, 'deleted');
-        const groups = [...snapshot.groups.values()]
-          .filter((group) => group.memberUserIds.includes(userId))
-          .map((group) => ({ ...group, memberUserIds: group.memberUserIds.filter((id) => id !== userId) }));
         const secretsDestroyed = [...snapshot.secrets.values()].filter((s) => personalIds.has(s.projectId)).length;
         const tombstone: User = {
           ...current,
@@ -725,7 +711,6 @@ export class VaultService {
         };
         await this.commit({
           users: [tombstone],
-          groups,
           removedProjectMembers: memberships.map(({ projectId }) => ({ projectId, userId })),
           grants: revoked.grants,
           removedProjects: [...personalIds],
@@ -903,65 +888,6 @@ export class VaultService {
 
   async explainProjectAccess(actorId: Id, projectId: Id): Promise<ProjectAccessReport> {
     return explainProjectAccess(await this.store.read({ projects: [projectId], secrets: {}, envelopes: false }), actorId, projectId);
-  }
-
-  async createGroup(actorId: Id, input: CreateGroup): Promise<Group> {
-    const name = required(input.name).trim();
-    const normalized = name.toLowerCase();
-    const group: Group = { id: this.crypto.generateId(), name, memberUserIds: [] };
-    return this.store.withLocks([`group:name:${normalized}`], async () => {
-      const snapshot = await this.store.read();
-      approve(isAdmin(snapshot.users.get(actorId)));
-      if ([...snapshot.groups.values()].some((existing) => existing.name.trim().toLowerCase() === normalized)) {
-        throw new DomainError('CONFLICT');
-      }
-      await this.commit({
-        groups: [group],
-        audit: [this.event(actorId, 'group.created', group.id, {})],
-      });
-      return group;
-    });
-  }
-
-  async addGroupMember(actorId: Id, groupId: Id, userId: Id): Promise<Group> {
-    const targetUserId = required(userId);
-    return this.store.withLocks([`group:${groupId}`], async () => {
-      const snapshot = await this.store.read();
-      const actor = snapshot.users.get(actorId);
-      approve(isAdmin(actor));
-      // Admins manage people, not data: joining a group grants its data access, so only a
-      // super_admin may add themselves; a plain admin needs another admin to do it (audited).
-      approve(targetUserId !== actorId || actor?.systemRole === 'super_admin');
-      const group = snapshot.groups.get(groupId);
-      if (!group) throw new DomainError('NOT_FOUND');
-      if (snapshot.users.get(targetUserId)?.status !== 'active') throw new DomainError('INVALID_INPUT');
-      if (group.memberUserIds.includes(targetUserId)) throw new DomainError('CONFLICT');
-      const updated: Group = { ...group, memberUserIds: [...group.memberUserIds, targetUserId] };
-      await this.commit({
-        groups: [updated],
-        audit: [this.event(actorId, 'group.member_added', groupId, { userId: targetUserId })],
-      });
-      return updated;
-    });
-  }
-
-  async removeGroupMember(actorId: Id, groupId: Id, userId: Id): Promise<Group> {
-    const targetUserId = required(userId);
-    return this.store.withLocks([`group:${groupId}`], async () => {
-      const snapshot = await this.store.read();
-      approve(isAdmin(snapshot.users.get(actorId)));
-      const group = snapshot.groups.get(groupId);
-      if (!group) throw new DomainError('NOT_FOUND');
-      if (!group.memberUserIds.includes(targetUserId)) throw new DomainError('NOT_FOUND');
-      const updated: Group = {
-        ...group, memberUserIds: group.memberUserIds.filter((memberId) => memberId !== targetUserId),
-      };
-      await this.commit({
-        groups: [updated],
-        audit: [this.event(actorId, 'group.member_removed', groupId, { userId: targetUserId })],
-      });
-      return updated;
-    });
   }
 
   /** Records auth-layer events only; vault events are always emitted by the vault itself. */

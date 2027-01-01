@@ -1,4 +1,4 @@
-import type { AccessGrant, Category, Group, Id, ProjectAccessReport, ProjectMember } from '../../shared/model/types';
+import type { AccessGrant, Category, Id, ProjectAccessReport, ProjectMember } from '../../shared/model/types';
 import { useAsyncAction } from '../../shared/model/useAsyncAction';
 import { Badge } from '../../shared/ui/Badge';
 import { Button } from '../../shared/ui/Button';
@@ -10,7 +10,6 @@ interface GrantListProps {
   /** Optional lookups that turn ids into names; unknown ids fall back to a short id. */
   projectName?: string;
   members?: readonly ProjectMember[];
-  groups?: readonly Group[];
   categories?: readonly Category[];
   accessReport?: ProjectAccessReport | null;
 }
@@ -19,7 +18,7 @@ const shortId = (id: Id) => (id.length > 12 ? `${id.slice(0, 8)}…` : id);
 
 /** Grants loaded from GET /grants for the selected project (only visible when actor has share). */
 export function GrantList({
-  grants, onRevoke, projectName, members = [], groups = [], categories = [], accessReport,
+  grants, onRevoke, projectName, members = [], categories = [], accessReport,
 }: GrantListProps) {
   const { run, pending, error } = useAsyncAction();
   // The access report already resolved secret titles for every grant it lists.
@@ -35,8 +34,6 @@ export function GrantList({
         const member = members.find((m) => m.userId === grant.principalId);
         return member?.name ?? member?.email ?? `User ${shortId(grant.principalId)}`;
       }
-      case 'group':
-        return `Group: ${groups.find((g) => g.id === grant.principalId)?.name ?? shortId(grant.principalId)}`;
       default:
         return `Role: ${grant.principalId.split(':')[1] ?? shortId(grant.principalId)}`;
     }

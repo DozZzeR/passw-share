@@ -35,7 +35,7 @@ export function isProjectMember(snapshot: SecretDirectory, userId: Id, projectId
 
 /**
  * Project-only sharing invariant: human users must hold an active membership in a shared project to
- * access its secrets via any grant (direct, group, or role). AI agent service accounts are blocked
+ * access its secrets via any grant (direct or role). AI agent service accounts are blocked
  * from human project membership and are scoped strictly by explicit read-only grants.
  */
 export function isActiveMemberOrAgent(snapshot: SecretDirectory, userId: Id, projectId: Id): boolean {
@@ -73,8 +73,6 @@ export function matchesPrincipal(
   switch (grant.principalType) {
     case 'user':
       return grant.principalId === userId;
-    case 'group':
-      return snapshot.groups.get(grant.principalId)?.memberUserIds.includes(userId) ?? false;
     case 'project_role':
       return matchesRole(projectId, grant.principalId) &&
         snapshot.projectMembers.some((member) => member.projectId === projectId &&
@@ -152,7 +150,6 @@ function validPrincipal(snapshot: VaultSnapshot, project: Project, request: Gran
     case 'user':
       return snapshot.users.get(request.principalId)?.status === 'active' &&
         isActiveMemberOrAgent(snapshot, request.principalId, project.id);
-    case 'group': return snapshot.groups.has(request.principalId);
     case 'project_role': return matchesRole(project.id, request.principalId);
     default: return false;
   }

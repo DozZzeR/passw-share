@@ -55,7 +55,6 @@ export class InMemoryVaultStore implements VaultStore {
       projects: mapRecords(seed.projects),
       categories: mapRecords(seed.categories),
       secrets: mapRecords(seed.secrets),
-      groups: mapRecords(seed.groups),
       projectMembers: copy(seed.projectMembers ?? []),
       grants: mapRecords(seed.grants),
     };
@@ -149,7 +148,6 @@ export class InMemoryVaultStore implements VaultStore {
       workspaces: writeRecords(state.workspaces, change.workspaces),
       projects: writeRecords(state.projects, change.projects),
       categories: writeRecords(state.categories, change.categories),
-      groups: writeRecords(state.groups, change.groups),
       grants: writeRecords(state.grants, change.grants),
       projectMembers,
       secrets,

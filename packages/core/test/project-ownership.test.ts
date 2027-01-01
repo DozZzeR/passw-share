@@ -124,7 +124,7 @@ describe('project ownership and user deletion', () => {
     expect(store.readAudit().at(-1)).toMatchObject({ action: 'project.deleted', meta: { secretsDestroyed: 1 } });
   });
 
-  it('deletes a user with their personal vault, memberships, groups and grants; refuses while they own a project', async () => {
+  it('deletes a user with their personal vault, memberships and grants; refuses while they own a project', async () => {
     const { store, vault } = setup();
     const { project, secret } = await sharedProject(vault);
     const reg = await vault.registerUser({ email: 'gone@example.test', name: 'Gone', passwordHash: 'h' });
@@ -132,8 +132,6 @@ describe('project ownership and user deletion', () => {
 
     await vault.addProjectMember('owner', project.id, { userId: reg.userId, role: 'dev' });
     await vault.grantAccess('owner', { targetType: 'secret', targetId: secret.id, principalType: 'user', principalId: reg.userId, level: 'read' });
-    const group = await vault.createGroup('admin', { name: 'Ops' });
-    await vault.addGroupMember('admin', group.id, reg.userId);
 
     await expect(vault.deleteUser('owner', reg.userId)).rejects.toMatchObject(forbidden);
     await expect(vault.deleteUser('admin', 'admin')).rejects.toMatchObject(forbidden);
@@ -148,7 +146,6 @@ describe('project ownership and user deletion', () => {
     expect(state.workspaces.has(reg.workspaceId)).toBe(false);
     expect(state.secrets.has(vaultSecret.id)).toBe(false);
     expect(state.projectMembers.some(({ userId }) => userId === reg.userId)).toBe(false);
-    expect(state.groups.get(group.id)?.memberUserIds).toEqual([]);
     expect([...state.grants.values()].filter((g) => g.principalId === reg.userId).every((g) => g.revokedAt)).toBe(true);
     expect(state.secrets.has(secret.id)).toBe(true);
     expect((await vault.listUsers('admin')).some(({ id }) => id === reg.userId)).toBe(false);

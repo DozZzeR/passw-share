@@ -22,7 +22,6 @@ const baseRoutes = {
   'GET /admin/users': reply([adminUser, dana]),
   'GET /audit-logs': reply([]),
   'GET /workspaces': reply([]),
-  'GET /groups': reply([]),
   'GET /admin/agents': reply([]),
 };
 

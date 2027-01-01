@@ -62,7 +62,7 @@ export async function prepareDatabase(pool: Pool, options: PrepareDatabaseOption
       REVOKE ALL ON ALL SEQUENCES IN SCHEMA ${schema} FROM ${roleName};
       GRANT SELECT, INSERT, UPDATE, DELETE ON
         ${schema}.users, ${schema}.workspaces, ${schema}.projects, ${schema}.categories, ${schema}.secrets,
-        ${schema}.groups, ${schema}.group_members, ${schema}.project_members, ${schema}.access_grants,
+        ${schema}.project_members, ${schema}.access_grants,
         ${schema}.invitations, ${schema}.sessions, ${schema}.session_tokens, ${schema}.connect_codes,
         ${schema}.agent_accounts, ${schema}.agent_keys, ${schema}.rate_limits, ${schema}.personal_layouts,
         ${schema}.project_role_requests, ${schema}.project_transfers, ${schema}.user_totp TO ${roleName};

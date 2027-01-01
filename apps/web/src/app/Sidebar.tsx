@@ -84,7 +84,6 @@ export function Sidebar({ user, route, personal, shared, onNewVault, onNavigate,
           <ul aria-label="Server administration">
             <NavLink to={paths.admin('users')} icon="user" current={adminAt === 'users'} onNavigate={onNavigate}>Users</NavLink>
             <NavLink to={paths.admin('projects')} icon="folder" current={adminAt === 'projects'} onNavigate={onNavigate}>Projects</NavLink>
-            <NavLink to={paths.admin('groups')} icon="users" current={adminAt === 'groups'} onNavigate={onNavigate}>Groups</NavLink>
             <NavLink to={paths.admin('agents')} icon="bot" current={adminAt === 'agents'} onNavigate={onNavigate}>Agents</NavLink>
             <NavLink to={paths.admin('audit')} icon="list" current={adminAt === 'audit'} onNavigate={onNavigate}>Audit log</NavLink>
           </ul>

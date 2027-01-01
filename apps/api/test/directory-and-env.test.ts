@@ -38,7 +38,7 @@ describe('directory routes, healthcheck, env parsing & db boundaries', () => {
     expect(failRes.body).not.toContain('secret-db-creds');
   });
 
-  it('serves workspaces, categories, members, groups, grants and /admin/users without passwordHash', async () => {
+  it('serves workspaces, categories, members, grants and /admin/users without passwordHash', async () => {
     const { call, root, onboard } = await setup();
     const admin = await root();
     const dev = await onboard(admin, 'dev1');
@@ -77,28 +77,17 @@ describe('directory routes, healthcheck, env parsing & db boundaries', () => {
     expect((await call({ method: 'GET', url: `/projects/${project.id}/members`, bearer: dev.bearer }))
       .json<{ userId: string }[]>().length).toBe(2);
 
-    // Groups + grants
-    const group = (await call({
-      method: 'POST', url: '/groups', bearer: admin.bearer, payload: { name: 'Platform' },
-    })).json<{ id: string }>();
-    expect((await call({
-      method: 'POST', url: `/groups/${group.id}/members`, bearer: admin.bearer, payload: { userId: dev.userId },
-    })).statusCode).toBe(200);
-    expect((await call({ method: 'GET', url: '/groups', bearer: dev.bearer }))
-      .json<{ id: string }[]>().map((g) => g.id)).toEqual([group.id]);
-
+    // Grants
     const grant = (await call({
       method: 'POST', url: '/grants', bearer: admin.bearer,
-      payload: { targetType: 'project', targetId: project.id, principalType: 'group', principalId: group.id, level: 'read' },
+      payload: { targetType: 'project', targetId: project.id, principalType: 'project_role', principalId: `${project.id}:dev`, level: 'read' },
     })).json<{ id: string }>();
     expect((await call({ method: 'GET', url: `/grants?projectId=${project.id}`, bearer: admin.bearer }))
       .json<{ id: string }[]>().map((g) => g.id)).toEqual([grant.id]);
     expect((await call({ method: 'GET', url: `/grants?projectId=${project.id}`, bearer: dev.bearer }))
       .json()).toEqual([]);
 
-    expect((await call({
-      method: 'DELETE', url: `/groups/${group.id}/members/${dev.userId}`, bearer: admin.bearer,
-    })).statusCode).toBe(200);
+    expect((await call({ method: 'GET', url: '/groups', bearer: admin.bearer })).statusCode).toBe(404);
     expect((await call({
       method: 'DELETE', url: `/projects/${project.id}/members/${dev.userId}`, bearer: admin.bearer,
     })).statusCode).toBe(204);

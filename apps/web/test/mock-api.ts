@@ -1,6 +1,6 @@
 import { vi } from 'vitest';
 import type {
-  AccessGrant, AuditEvent, Group, Project, PublicUser, SecretSummary, Workspace,
+  AccessGrant, AuditEvent, Project, PublicUser, SecretSummary, Workspace,
 } from '../src/shared/model/types';
 
 /** Network-boundary mock: the only thing these tests fake is the global `fetch`. */
@@ -97,10 +97,6 @@ export const workspaces: Workspace[] = [
   { id: 'w2', kind: 'company', name: 'Acme', },
 ];
 
-export const groups: Group[] = [
-  { id: 'grp1', name: 'DevOps', memberUserIds: ['u1'] },
-];
-
 export const projects: Project[] = [
   { id: 'p1', workspaceId: 'w1', name: 'Personal', createdBy: 'u1', isPersonal: true },
   { id: 'p2', workspaceId: 'w2', name: 'Team Apollo', createdBy: 'u1', isPersonal: false },
@@ -132,13 +128,12 @@ export function sessionRoutes(user: PublicUser): Record<string, Route> {
     'GET /me': reply(user),
     'GET /me/personal-layout': reply({ version: 0, sort: 'title-asc', folders: [] }),
     'GET /workspaces': reply(workspaces),
-    'GET /groups': reply(groups),
     'GET /admin/agents': reply([]),
     'GET /projects': reply(projects),
     'GET /projects/:id/categories': reply([]),
     'GET /projects/:id/members': reply([]),
     'GET /projects/:id/transfer': reply({ transfer: null }),
-    'GET /projects/:id/eligible-principals': reply({ members: [], groups: [], roles: [], agents: [] }),
+    'GET /projects/:id/eligible-principals': reply({ members: [], roles: [], agents: [] }),
     'GET /projects/:id/access': reply({ projectId: 'p2', members: [] }),
     'GET /grants': reply([]),
     'GET /secrets': (call) => {

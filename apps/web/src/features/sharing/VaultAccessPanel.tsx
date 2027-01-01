@@ -86,7 +86,6 @@ export function VaultAccessPanel({ projectId, section, onTransferred }: {
             projectId={projectId}
             isPersonal={isPersonal}
             categories={sharing.categories}
-            groups={sharing.groups}
             secrets={sharing.secrets}
             eligiblePrincipals={sharing.eligiblePrincipals}
             initialSecretId={secretFromQuery()}
@@ -97,7 +96,6 @@ export function VaultAccessPanel({ projectId, section, onTransferred }: {
             onRevoke={sharing.revokeGrant}
             projectName={project ? projectLabel(project) : undefined}
             members={sharing.members}
-            groups={sharing.groups}
             categories={sharing.categories}
             accessReport={sharing.accessReport}
           />
