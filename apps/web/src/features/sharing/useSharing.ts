@@ -158,6 +158,8 @@ export function useSharing(initialProjectId?: Id) {
     setCategories((list) => [...list.filter((item) => item.id !== category.id), category]);
   }, [projectId]);
 
+  const checkMember = useCallback((userIdOrEmail: Id) => projectApi.checkMember(projectId, userIdOrEmail), [projectId]);
+
   const addMember = useCallback(async (userIdOrEmail: Id, role: ProjectRole) => {
     const targetProject = projectId;
     const member = await projectApi.addMember(targetProject, userIdOrEmail, role);
@@ -242,7 +244,7 @@ export function useSharing(initialProjectId?: Id) {
     categories, categoriesForbidden, members, membersForbidden, grants,
     secrets, eligiblePrincipals, accessReport, loading, error, setError,
     roleRequests, requestRole, approveRoleRequest, rejectRoleRequest,
-    createCategory, addMember, removeMember, transferProject, createGrant, revokeGrant,
+    createCategory, checkMember, addMember, removeMember, transferProject, createGrant, revokeGrant,
   };
 }
 

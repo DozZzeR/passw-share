@@ -43,6 +43,14 @@ it('makes member managers request every new member, and lets only project admins
     expect((await call({ method: 'GET', url: requests, bearer: dev.bearer })).statusCode).toBe(403);
     expect((await call({ method: 'GET', url: requests, bearer: admin.bearer })).statusCode).toBe(403);
 
+    // The project admin sees who let a person onto the server before adding them; nobody else may ask.
+    const check = (bearer: string, payload: object) => call({ method: 'POST', url: `${members}/check`, bearer, payload });
+    const seen = await check(owner.bearer, { email: 'dina@example.test' });
+    expect(seen.json()).toEqual({ userId: dev.userId, name: 'dina', email: 'dina@example.test', invitedByName: 'Root', invitedAt: expect.any(String) });
+    for (const { bearer } of [manager, viewer, admin]) expect((await check(bearer, { userId: dev.userId })).statusCode).toBe(403);
+    expect((await check(owner.bearer, { email: 'nobody@example.test' })).statusCode).toBe(400);
+    expect((await check(owner.bearer, { userId: viewer.userId })).statusCode).toBe(409);
+
     // A request by someone who could add directly, for a privileged role, or by a non-manager is refused.
     expect((await call({ method: 'POST', url: requests, bearer: owner.bearer,
       payload: { userId: dev.userId, role: 'viewer' } })).statusCode).toBe(400);

@@ -1,7 +1,7 @@
 import type { SavedLayout } from '../../../../shared/layout.js';
 import type {
   AccessGrant, AuditEvent, Category, ConnectCode, CopySecretInput, CreateSecretInput, EligiblePrincipals,
-  GrantRequest, Id, Invitation, IssuedAgentKey, ManagedProject, ProjectTransfer, ProjectTransferView, MoveSecretInput, Project,
+  GrantRequest, Id, Invitation, IssuedAgentKey, ManagedProject, MemberCandidate, ProjectTransfer, ProjectTransferView, MoveSecretInput, Project,
   ProjectAccessReport, ProjectMember, ProjectRole, PublicAgent, RoleRequest, RoleRequestList, PublicAgentKey, PublicUser,
   SecretPayload, SecretSummary, TargetType, UpdateSecretInput, UserStatus, Workspace, WorkspaceKind,
 } from '../model/types';
@@ -98,6 +98,12 @@ export const projectApi = {
     const trimmed = userIdOrEmail.trim();
     const body = trimmed.includes('@') ? { email: trimmed, role } : { userId: trimmed, role };
     return apiRequest<ProjectMember>(`/projects/${seg(projectId)}/members`, { method: 'POST', body });
+  },
+  checkMember: (projectId: Id, userIdOrEmail: Id) => {
+    const trimmed = userIdOrEmail.trim();
+    return apiRequest<MemberCandidate>(`/projects/${seg(projectId)}/members/check`, {
+      method: 'POST', body: trimmed.includes('@') ? { email: trimmed } : { userId: trimmed },
+    });
   },
   roleRequests: (projectId: Id, signal?: AbortSignal) =>
     apiRequest<RoleRequestList>(`/projects/${seg(projectId)}/role-requests`, { signal }),

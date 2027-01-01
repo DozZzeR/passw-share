@@ -71,6 +71,7 @@ export class AuthService {
     const inviteToken = newToken();
     const invite: InviteRecord = {
       id: newId(), email: email.trim().toLowerCase(), expiresAt: this.now() + this.config.inviteTtlMs,
+      invitedBy: actorId, invitedAt: new Date(this.now()).toISOString(),
     };
     await this.#invites.save(hashToken(inviteToken), invite);
     await this.vault.recordAuditEvent({
@@ -86,6 +87,7 @@ export class AuthService {
     return this.#invites.consumeAndRun(digest, this.now(), async (invite) => {
       const { userId } = await this.vault.registerUser({
         email: invite.email, name: input.name, passwordHash, canCreateProjects: this.config.newUsersCanCreateProjects,
+        invitedBy: invite.invitedBy, invitedAt: invite.invitedAt,
       });
       return { userId };
     });

@@ -382,4 +382,25 @@ export const migrations: readonly Migration[] = Object.freeze([
         WHERE g.principal_type = 'user' AND g.principal_id = a.user_id AND g.revoked_at IS NULL AND g.level IN ('write', 'share');
     `,
   },
+  {
+    // Shown to a project admin before they let a person in. Past invitations come from the journal.
+    version: '017_invited_by',
+    sql: `
+      ALTER TABLE users ADD COLUMN invited_by TEXT REFERENCES users(id), ADD COLUMN invited_at TIMESTAMPTZ;
+      ALTER TABLE invitations ADD COLUMN invited_by TEXT REFERENCES users(id), ADD COLUMN invited_at TIMESTAMPTZ;
+      UPDATE users u SET invited_by = i.actor_id, invited_at = i.occurred_at
+      FROM (
+        SELECT DISTINCT ON (r.target_id) r.target_id AS user_id, l.actor_id, l.occurred_at
+        FROM audit_logs r
+        JOIN users reg ON reg.id = r.target_id
+        JOIN audit_logs l ON l.action = 'user.invited' AND l.seq < r.seq AND l.meta->>'email' = lower(reg.email)
+        JOIN users inviter ON inviter.id = l.actor_id
+        WHERE r.action = 'user.registered'
+        ORDER BY r.target_id, l.seq DESC
+      ) i WHERE i.user_id = u.id;
+      UPDATE invitations v SET invited_by = l.actor_id, invited_at = l.occurred_at
+      FROM audit_logs l JOIN users inviter ON inviter.id = l.actor_id
+      WHERE l.action = 'user.invited' AND l.target_id = v.id;
+    `,
+  },
 ]);

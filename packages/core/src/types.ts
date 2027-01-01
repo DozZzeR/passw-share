@@ -24,6 +24,9 @@ export interface User {
   canCreateProjects?: boolean;
   /** AI agent accounts only: the one project the agent belongs to. Unset once that project is deleted. */
   agentProjectId?: Id;
+  /** Who invited this person to the server and when; unset for accounts that came without an invitation. */
+  invitedBy?: Id;
+  invitedAt?: string;
 }
 
 export interface Workspace {

@@ -13,6 +13,8 @@ interface InviteRow {
   id: string;
   email: string;
   expires_at: string;
+  invited_by: string | null;
+  invited_at: Date | null;
 }
 
 interface SessionAuthRow {
@@ -32,6 +34,13 @@ interface RefreshRow {
   retired_at: string | null;
 }
 
+function toInvite(row: InviteRow): InviteRecord {
+  return {
+    id: row.id, email: row.email, expiresAt: Number(row.expires_at),
+    ...(row.invited_by && row.invited_at ? { invitedBy: row.invited_by, invitedAt: row.invited_at.toISOString() } : {}),
+  };
+}
+
 /**
  * PostgreSQL single-use invitation store.
  * Consumes the invitation inside the exact same REPEATABLE READ transaction as user creation,
@@ -42,18 +51,18 @@ export class PostgresInviteStore implements InviteStore {
 
   async save(tokenHash: string, invite: InviteRecord): Promise<void> {
     await this.pool.query(
-      'INSERT INTO invitations (token_hash, id, email, expires_at) VALUES ($1, $2, $3, $4)',
-      [tokenHash, invite.id, invite.email, invite.expiresAt],
+      'INSERT INTO invitations (token_hash, id, email, expires_at, invited_by, invited_at) VALUES ($1, $2, $3, $4, $5, $6)',
+      [tokenHash, invite.id, invite.email, invite.expiresAt, invite.invitedBy ?? null, invite.invitedAt ?? null],
     );
   }
 
   async peek(tokenHash: string, nowMs: number): Promise<InviteRecord | null> {
     const result = await this.pool.query<InviteRow>(
-      'SELECT id, email, expires_at FROM invitations WHERE token_hash = $1 AND expires_at > $2',
+      'SELECT id, email, expires_at, invited_by, invited_at FROM invitations WHERE token_hash = $1 AND expires_at > $2',
       [tokenHash, nowMs],
     );
     const row = result.rows[0];
-    return row ? { id: row.id, email: row.email, expiresAt: Number(row.expires_at) } : null;
+    return row ? toInvite(row) : null;
   }
 
   async consumeAndRun<T>(tokenHash: string, nowMs: number, run: (invite: InviteRecord) => Promise<T>): Promise<T> {
@@ -64,12 +73,12 @@ export class PostgresInviteStore implements InviteStore {
       const client = this.vaultStore.activeClient();
       if (!client) throw new DomainError('STORAGE_FAILURE');
       const result = await client.query<InviteRow>(
-        'DELETE FROM invitations WHERE token_hash = $1 RETURNING id, email, expires_at',
+        'DELETE FROM invitations WHERE token_hash = $1 RETURNING id, email, expires_at, invited_by, invited_at',
         [tokenHash],
       );
       const row = result.rows[0];
       if (!row || Number(row.expires_at) <= nowMs) throw new DomainError('INVALID_INPUT');
-      return run({ id: row.id, email: row.email, expiresAt: Number(row.expires_at) });
+      return run(toInvite(row));
     });
   }
 }

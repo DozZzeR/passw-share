@@ -134,6 +134,7 @@ describe('Sharing & moves', () => {
       'GET /projects/:id/members': (call) => call.path.includes('/p2/')
         ? reply([{ projectId: 'p2', userId: 'u1', name: 'Dana Dev', email: 'dev@example.test', role: 'project_admin' }])
         : reply([]),
+      'POST /projects/:id/members/check': reply({ userId: 'u5', name: 'Quinn QA', email: 'qa@example.test', invitedByName: 'Sam Super', invitedAt: '2026-12-01T10:00:00.000Z' }),
       'POST /projects/:id/members': reply({ projectId: 'p2', userId: 'u5', name: 'Quinn QA', email: 'qa@example.test', role: 'qa' }, 201),
       'DELETE /projects/:id/members/:userId': { status: 204 },
     }, 'Members');
@@ -143,11 +144,15 @@ describe('Sharing & moves', () => {
     await user.type(screen.getByLabelText('Member email or user ID'), 'qa@example.test');
     await user.selectOptions(screen.getByLabelText('Project role'), 'qa');
     await user.click(screen.getByRole('button', { name: 'Add member' }));
+    const confirm = within(await screen.findByRole('group', { name: 'Confirm new member' }));
+    expect(confirm.getByText(/Invited to this server by Sam Super/)).toBeInTheDocument();
+    expect(api.callsTo('POST', '/projects/p2/members').map((call) => call.path)).toEqual(['/projects/p2/members/check']);
+    await user.click(confirm.getByRole('button', { name: /^Add as/ }));
     const added = await screen.findByTestId('member-u5');
     expect(added).toHaveTextContent('Quinn QA');
     expect(added).toHaveTextContent('qa@example.test');
     expect(added).toHaveTextContent('qa');
-    expect(api.callsTo('POST', '/projects/p2/members')[0]?.body).toEqual({ email: 'qa@example.test', role: 'qa' });
+    expect(api.callsTo('POST', '/projects/p2/members').map((call) => call.body)).toEqual([{ email: 'qa@example.test' }, { userId: 'u5', role: 'qa' }]);
 
     // Remove u5 -> 204 removes from list
     await user.click(within(screen.getByTestId('member-u5')).getByRole('button', { name: 'Remove' }));
@@ -221,6 +226,7 @@ describe('Sharing & moves', () => {
     let listed = [{ projectId: 'p2', userId: 'u1', name: 'Dana Dev', email: 'dev@example.test', role: 'project_admin' }];
     const { user } = await openSharing({
       'GET /projects/:id/members': () => reply(listed),
+      'POST /projects/:id/members/check': reply({ userId: 'u5', name: 'Quinn QA', email: 'qa@example.test' }),
       'POST /projects/:id/members': () => {
         listed = [...listed, { projectId: 'p2', userId: 'u5', name: 'Quinn QA', email: 'qa@example.test', role: 'qa' }];
         return reply({ projectId: 'p2', userId: 'u5', role: 'qa' }, 201);
@@ -230,6 +236,7 @@ describe('Sharing & moves', () => {
     await user.type(screen.getByLabelText('Member email or user ID'), 'qa@example.test');
     await user.selectOptions(screen.getByLabelText('Project role'), 'qa');
     await user.click(screen.getByRole('button', { name: 'Add member' }));
+    await user.click(await screen.findByRole('button', { name: /^Add as/ }));
     await waitFor(() => expect(screen.getByTestId('member-u5')).toHaveTextContent('Quinn QA'));
     expect(screen.getByTestId('member-u5')).toHaveTextContent('qa@example.test');
   });

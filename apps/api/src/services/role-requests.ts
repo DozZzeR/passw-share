@@ -42,6 +42,9 @@ export interface RoleRequestView extends RoleRequest {
   name?: string;
   email?: string;
   requestedByName?: string;
+  /** For the project admin who decides: who invited this person to the server and when. */
+  invitedByName?: string;
+  invitedAt?: string;
 }
 
 export interface RoleRequestList {
@@ -63,10 +66,12 @@ export class RoleRequestService {
     const requests = await this.store.list(projectId);
     const named = await Promise.all(requests.map(async (request) => {
       const [user, by] = await Promise.all([this.vault.getUser(request.userId), this.vault.getUser(request.requestedBy)]);
+      const inviter = policy.canApprove && user?.invitedBy ? await this.vault.getUser(user.invitedBy) : undefined;
       return {
         ...request,
         ...(user ? { name: user.name, email: user.email } : {}),
         ...(by ? { requestedByName: by.name } : {}),
+        ...(inviter ? { invitedByName: inviter.name, invitedAt: user?.invitedAt } : {}),
       };
     }));
     return { ...policy, requests: named };

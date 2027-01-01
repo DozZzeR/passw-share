@@ -34,6 +34,9 @@ export interface InviteRecord {
   id: Id;
   email: string;
   expiresAt: number;
+  /** Unset on invitations made before the server kept this. */
+  invitedBy?: Id;
+  invitedAt?: string;
 }
 
 export interface InviteStore {

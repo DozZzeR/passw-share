@@ -49,6 +49,7 @@ export function VaultAccessPanel({ projectId, section, onTransferred }: {
             canManage={!project || canProject(project, 'membersManage')}
             // `update` is the project admin: the only one who adds members and hands out privileged roles.
             isProjectAdmin={!project || canProject(project, 'update')}
+            onCheck={sharing.checkMember}
             onAdd={sharing.addMember}
             onRemove={sharing.removeMember}
             onTransfer={async (userId) => {

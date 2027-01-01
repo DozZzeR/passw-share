@@ -32,6 +32,8 @@ export interface Registration {
   passwordHash: string;
   /** Server-level right to create shared projects (the server's default for new users). */
   canCreateProjects?: boolean;
+  invitedBy?: Id;
+  invitedAt?: string;
 }
 
 /** A shared project as server admins see it: metadata and members, never secrets. */
@@ -92,6 +94,14 @@ export interface MoveSecret extends MoveDestination {
 export interface CreateCategory {
   name: string;
   slug?: string;
+}
+
+export interface MemberCandidate {
+  userId: Id;
+  name: string;
+  email: string;
+  invitedByName?: string;
+  invitedAt?: string;
 }
 
 export interface AddProjectMember {
@@ -265,6 +275,11 @@ function liveSecretGrants(snapshot: VaultSnapshot, secretId: Id): AccessGrant[] 
 }
 
 /** Projects a user appears in: as a member, or as the owner of a personal vault. */
+function invitation(users: ReadonlyMap<Id, User>, user: User): Pick<MemberCandidate, 'invitedByName' | 'invitedAt'> {
+  if (!user.invitedBy || !user.invitedAt) return {};
+  return { invitedAt: user.invitedAt, invitedByName: users.get(user.invitedBy)?.name ?? user.invitedBy };
+}
+
 function projectAgents(snapshot: VaultSnapshot, projectId: Id): User[] {
   return [...snapshot.users.values()].filter((user) => user.status !== 'deleted' && isProjectAgent(user, projectId));
 }
@@ -299,6 +314,7 @@ export class VaultService {
     const user: User = {
       id: this.crypto.generateId(), email, name: required(input.name), passwordHash: required(input.passwordHash),
       systemRole: 'user', status: 'active', revocationEpoch: 0, canCreateProjects: input.canCreateProjects === true,
+      ...(input.invitedBy && input.invitedAt ? { invitedBy: input.invitedBy, invitedAt: input.invitedAt } : {}),
     };
     const workspace: Workspace = {
       id: this.crypto.generateId(), kind: 'personal', name: 'Personal', ownerUserId: user.id,
@@ -800,8 +816,20 @@ export class VaultService {
     });
   }
 
+  /**
+   * Whom an add would let in, for the project_admin to check first: the person's name and who invited
+   * them to the server. A server admin can invite an account of their own under any name.
+   */
+  async describeCandidate(actorId: Id, projectId: Id, input: Omit<AddProjectMember, 'role'>): Promise<MemberCandidate> {
+    const snapshot = await this.store.read({ projects: [projectId] });
+    if (!snapshot.projects.has(projectId)) throw new DomainError('NOT_FOUND');
+    approve(canAdministerProject(snapshot, actorId, projectId));
+    const user = this.newMemberUser(snapshot, projectId, input);
+    return { userId: user.id, name: user.name, email: user.email, ...invitation(snapshot.users, user) };
+  }
+
   /** The active, non-agent user an add names (by ID or email) who is not yet a member of the project. */
-  private newMemberUser(snapshot: VaultSnapshot, projectId: Id, input: AddProjectMember): User {
+  private newMemberUser(snapshot: VaultSnapshot, projectId: Id, input: Omit<AddProjectMember, 'role'>): User {
     let targetUser: User | undefined;
     if (input.userId) {
       targetUser = snapshot.users.get(required(input.userId));

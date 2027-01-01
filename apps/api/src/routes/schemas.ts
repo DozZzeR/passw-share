@@ -42,6 +42,8 @@ export const updateProjectBody = z.object({ name: text.optional(), description: 
 export const createCategoryBody = z.object({ name: text, slug: z.string().max(64).optional() }).strict();
 export const addMemberBody = z.object({ userId: id.optional(), email: email.optional(), role: projectRole }).strict()
   .refine((body) => Boolean(body.userId) !== Boolean(body.email), { path: ['email'], message: 'Provide either userId or email' });
+export const checkMemberBody = z.object({ userId: id.optional(), email: email.optional() }).strict()
+  .refine((body) => Boolean(body.userId) !== Boolean(body.email), { path: ['email'], message: 'Provide either userId or email' });
 export const roleRequestParams = z.object({ id, requestId: id }).strict();
 
 const payload = z.object({

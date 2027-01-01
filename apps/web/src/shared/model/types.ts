@@ -131,6 +131,15 @@ export interface ProjectMember {
 }
 
 /** A member manager's pending request for a role that carries data grants (G06). */
+/** Whom an add would let in, shown to the project admin before they confirm. */
+export interface MemberCandidate {
+  userId: Id;
+  name: string;
+  email: string;
+  invitedByName?: string;
+  invitedAt?: string;
+}
+
 export interface RoleRequest {
   id: Id;
   projectId: Id;
@@ -141,6 +150,9 @@ export interface RoleRequest {
   name?: string;
   email?: string;
   requestedByName?: string;
+  /** Sent to the project admin only. */
+  invitedByName?: string;
+  invitedAt?: string;
 }
 
 export interface RoleRequestList {

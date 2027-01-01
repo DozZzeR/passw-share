@@ -3,7 +3,7 @@ import type { FastifyInstance } from 'fastify';
 import type { Services } from '../app.js';
 import { requireAuth, requireHumanAuth } from '../http/auth-plugin.js';
 import {
-  addMemberBody, createCategoryBody, createProjectBody, idParams, memberParams, roleRequestParams, transferBody,
+  addMemberBody, checkMemberBody, createCategoryBody, createProjectBody, idParams, memberParams, roleRequestParams, transferBody,
   updateProjectBody,
 } from './schemas.js';
 
@@ -50,6 +50,13 @@ export function projectRoutes(app: FastifyInstance, { vault, agents, roleRequest
     const body = addMemberBody.parse(request.body);
     if (body.userId && await agents.isAgentUser(body.userId)) throw new DomainError('FORBIDDEN');
     return reply.status(201).send(await vault.addProjectMember(user.id, id, body));
+  });
+
+  // Shows the project admin who they are about to let in; the email stays out of the URL.
+  app.post('/projects/:id/members/check', async (request) => {
+    const { user } = requireHumanAuth(request);
+    const { id } = idParams.parse(request.params);
+    return vault.describeCandidate(user.id, id, checkMemberBody.parse(request.body));
   });
 
   // Member managers propose members, project admins approve.

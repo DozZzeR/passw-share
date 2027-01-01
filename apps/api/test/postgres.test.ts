@@ -9,6 +9,7 @@ import { PostgresConnectCodeStore, PostgresSessionStore } from '../src/db/postgr
 import { PostgresRateLimiter } from '../src/db/postgres-rate-limiter.js';
 import { PostgresVaultStore } from '../src/db/postgres-vault-store.js';
 import { pruneExpired } from '../src/db/maintenance.js';
+import { upgradeReport } from '../src/cli/check-upgrade.js';
 import { runMigrations } from '../src/db/migrate.js';
 import { migrations } from '../src/db/migrations.js';
 import { PostgresRateLimitStore } from '../src/db/postgres-rate-limit-store.js';
@@ -35,6 +36,7 @@ function withCredentials(rawUrl: string, username: string, password: string): st
 
 describe.skipIf(!PG_TEST_URL)('PostgreSQL integration, persistence & concurrency', () => {
   const schema = `pws_test_${Date.now()}_${Math.floor(Math.random() * 1_000_000)}`;
+  const oldDatabases: string[] = [];
   let adminPool: Pool;
   let pool: Pool;
   let schemaUrl: string;
@@ -62,7 +64,7 @@ describe.skipIf(!PG_TEST_URL)('PostgreSQL integration, persistence & concurrency
 
   afterAll(async () => {
     await pool.end();
-    await adminPool.query(`DROP SCHEMA IF EXISTS "${schema}" CASCADE`);
+    for (const name of [schema, ...oldDatabases]) await adminPool.query(`DROP SCHEMA IF EXISTS "${name}" CASCADE`);
     await adminPool.end();
   });
 
@@ -130,16 +132,57 @@ describe.skipIf(!PG_TEST_URL)('PostgreSQL integration, persistence & concurrency
       .rejects.toThrow(/project_members_single_admin_idx/);
   }, 30_000);
 
-  it('binds each agent to one project, splits shared ones and revokes every old key', async () => {
-    const old = `${schema}_agents`;
+  /** A database as an older release left it: only the migrations before `version`. */
+  async function databaseBefore(version: string): Promise<Pool> {
+    const old = `${schema}_${version}_${oldDatabases.length}`;
+    oldDatabases.push(old);
     await adminPool.query(`CREATE SCHEMA "${old}"`);
     const db = new Pool({ connectionString: withSearchPath(PG_TEST_URL!, old) });
+    await db.query('CREATE TABLE schema_migrations (version TEXT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT now())');
+    for (const migration of migrations.filter((candidate) => candidate.version < version)) {
+      await db.query(migration.sql);
+      await db.query('INSERT INTO schema_migrations (version) VALUES ($1)', [migration.version]);
+    }
+    return db;
+  }
+
+  it('reports what the upgrade will change without changing it, and finds past inviters', async () => {
+    const db = await databaseBefore('013');
     try {
-      await db.query('CREATE TABLE schema_migrations (version TEXT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT now())');
-      for (const { version, sql } of migrations.filter((m) => m.version < '016')) {
-        await db.query(sql);
-        await db.query('INSERT INTO schema_migrations (version) VALUES ($1)', [version]);
-      }
+      await db.query(`
+        INSERT INTO users (id, email, name, password_hash, system_role, status) VALUES
+          ('boss', 'boss@pg.test', 'Boss', 'h', 'super_admin', 'active'), ('own', 'own@pg.test', 'Own', 'h', 'user', 'active'),
+          ('bot', 'agent+ag@agents.passwshare.local', 'bot', 'h', 'user', 'active');
+        INSERT INTO workspaces (id, name, kind, owner_user_id) VALUES ('w', 'W', 'company', NULL);
+        INSERT INTO projects (id, workspace_id, name, created_by, is_personal) VALUES ('a', 'w', 'Apollo', 'own', false), ('b', 'w', 'Solo', 'own', false);
+        INSERT INTO project_members (project_id, user_id, role) VALUES ('a', 'own', 'project_admin'), ('a', 'boss', 'project_admin'), ('b', 'own', 'project_admin');
+        INSERT INTO groups (id, name) VALUES ('g', 'Ops');
+        INSERT INTO agent_accounts (id, user_id, name, created_by, created_at) VALUES ('ag', 'bot', 'bot', 'boss', 1);
+        INSERT INTO access_grants (id, target_type, target_id, principal_type, principal_id, level, granted_by, created_at) VALUES
+          ('1', 'project', 'a', 'group', 'g', 'read', 'own', now()), ('2', 'project', 'a', 'user', 'bot', 'read', 'own', now());
+        INSERT INTO audit_logs (id, occurred_at, actor_id, action, target_type, target_id, meta) VALUES
+          ('1', '2026-12-01T10:00:00Z', 'boss', 'user.invited', 'user', 'inv', '{"email":"own@pg.test"}'),
+          ('2', '2026-12-02T10:00:00Z', 'own', 'user.registered', 'user', 'own', '{}');
+      `);
+      const report = await upgradeReport(db);
+      expect(report).toContain('  Apollo: Own stays admin; Boss becomes lead');
+      expect(report).toContain('  Solo: Own');
+      expect(report).toContain('  Apollo: Boss (super_admin) is project_admin');
+      expect(report).toContain('  Ops: Apollo');
+      expect(report).toContain('  bot: Apollo; loses access to whole projects or categories');
+      expect((await db.query("SELECT 1 FROM project_members WHERE role = 'project_admin'")).rows).toHaveLength(3);
+
+      await runMigrations(db);
+      const { rows } = await db.query('SELECT id, invited_by, invited_at FROM users WHERE invited_by IS NOT NULL');
+      expect(rows).toEqual([{ id: 'own', invited_by: 'boss', invited_at: new Date('2026-12-01T10:00:00Z') }]);
+    } finally {
+      await db.end();
+    }
+  }, 30_000);
+
+  it('binds each agent to one project, splits shared ones and revokes every old key', async () => {
+    const db = await databaseBefore('016');
+    try {
       await db.query(`
         INSERT INTO users (id, email, name, password_hash, system_role, status)
           SELECT v, v || '@pg.test', v, 'h', 'user', 'active' FROM unnest(ARRAY['own', 'one', 'two', 'none', 'wide']) v;
@@ -165,20 +208,12 @@ describe.skipIf(!PG_TEST_URL)('PostgreSQL integration, persistence & concurrency
       expect((await db.query('SELECT id FROM agent_keys WHERE revoked_at IS NULL')).rows).toEqual([]);
     } finally {
       await db.end();
-      await adminPool.query(`DROP SCHEMA "${old}" CASCADE`);
     }
   }, 30_000);
 
   it('turns group grants into personal ones for the project members only, and keeps the old ones aside', async () => {
-    const old = `${schema}_old`;
-    await adminPool.query(`CREATE SCHEMA "${old}"`);
-    const db = new Pool({ connectionString: withSearchPath(PG_TEST_URL!, old) });
+    const db = await databaseBefore('015');
     try {
-      await db.query('CREATE TABLE schema_migrations (version TEXT PRIMARY KEY, applied_at TIMESTAMPTZ NOT NULL DEFAULT now())');
-      for (const { version, sql } of migrations.filter((m) => m.version < '015')) {
-        await db.query(sql);
-        await db.query('INSERT INTO schema_migrations (version) VALUES ($1)', [version]);
-      }
       await db.query(`
         INSERT INTO users (id, email, name, password_hash, system_role, status) VALUES
           ('own', 'own@pg.test', 'Own', 'h', 'user', 'active'), ('dev', 'dev@pg.test', 'Dev', 'h', 'user', 'active'),
@@ -203,7 +238,6 @@ describe.skipIf(!PG_TEST_URL)('PostgreSQL integration, persistence & concurrency
       expect((await db.query('SELECT user_id FROM group_members')).rows).toHaveLength(2);
     } finally {
       await db.end();
-      await adminPool.query(`DROP SCHEMA "${old}" CASCADE`);
     }
   }, 30_000);
 

@@ -76,6 +76,21 @@ python3 docker/server-backup.py restore /secure/backups/passwshare-example.dump
 
 The console requires local Compose access and prompts for an application account. Superadmins may run both operations. Delegate them independently to active server admins using comma-separated user IDs in `SERVER_BACKUP_ADMINS` and `SERVER_RESTORE_ADMINS`. The console authenticates against the running API. Operators with host-level Docker access already control the database and can use the offline recovery procedure below. Restore trusted server dumps only. Restore creates a new database and prints its name. Verify it with the matching KEKs, rerun runtime-role provisioning for that database, and invalidate recovered sessions and agent keys before promoting it. PostgreSQL dumps also contain account and session metadata and require protected backup storage.
 
+## Upgrading to one admin per project
+
+This upgrade leaves every project with exactly one admin, replaces server groups with personal access, and moves AI agents into projects. The changes cannot be undone except from a database backup.
+
+1. Build the new images, but do not start them yet. See what will change, without changing anything:
+   ```bash
+   docker compose -f docker/docker-compose.yml --env-file docker/.env run --rm --no-deps api node apps/api/dist/cli/check-upgrade.js
+   ```
+   It lists projects with several admins (the owner stays, the others become lead), projects with a single member, server admins inside projects, groups with access, and agents.
+2. Ask the project admins to remove people who do not belong there and to grant access to those who will become lead.
+3. Back up the database, then start the new version.
+4. Every agent key is revoked. Project admins issue new ones on the project's **Agents** tab and pick the secrets each agent may read, one by one.
+
+The old groups and their grants stay in the `groups`, `group_members` and `group_grants_archive` tables for reference; nothing reads them.
+
 ## 2. Backup Strategy (Strict Separation of DB and KEK)
 
 **Rule:** Never store PostgreSQL dumps and Master KEKs in the same backup bucket or location.

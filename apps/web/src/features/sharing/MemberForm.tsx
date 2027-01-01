@@ -2,7 +2,7 @@ import { useState } from 'react';
 import type { FormEvent } from 'react';
 import { describeError } from '../../shared/model/errors';
 import { projectRoles } from '../../shared/model/types';
-import type { Id, ProjectMember, ProjectRole, RoleRequestList } from '../../shared/model/types';
+import type { Id, MemberCandidate, ProjectMember, ProjectRole, RoleRequestList } from '../../shared/model/types';
 import { roleLabel } from '../../shared/model/roles';
 import { useAsyncAction } from '../../shared/model/useAsyncAction';
 import { Badge } from '../../shared/ui/Badge';
@@ -14,6 +14,12 @@ import { Field, SelectField } from '../../shared/ui/Field';
 const mayHandle = (role: ProjectRole, isProjectAdmin: boolean) =>
   role !== 'project_admin' && (isProjectAdmin || role !== 'member_manager');
 
+/** Lets the project admin tell a real colleague from an account somebody invited for themselves. */
+const invitedLine = ({ invitedByName, invitedAt }: Pick<MemberCandidate, 'invitedByName' | 'invitedAt'>) =>
+  invitedByName && invitedAt
+    ? `Invited to this server by ${invitedByName} on ${new Date(invitedAt).toLocaleDateString()}`
+    : 'No record of who invited them to this server';
+
 interface MemberFormProps {
   members: readonly ProjectMember[];
   isPersonal?: boolean;
@@ -21,6 +27,8 @@ interface MemberFormProps {
   canManage?: boolean;
   /** Adds members directly, appoints member managers and may transfer the project; a member manager only proposes members. */
   isProjectAdmin?: boolean;
+  /** Looks up whom the project admin is about to add. */
+  onCheck: (userIdOrEmail: Id) => Promise<MemberCandidate>;
   onAdd: (userIdOrEmail: Id, role: ProjectRole) => Promise<void>;
   onRemove: (userId: Id) => Promise<void>;
   onTransfer: (userId: Id) => Promise<void>;
@@ -32,11 +40,12 @@ interface MemberFormProps {
 }
 
 export function MemberForm({
-  members, isPersonal = false, forbidden = false, canManage = true, isProjectAdmin = true, onAdd, onRemove, onTransfer,
+  members, isPersonal = false, forbidden = false, canManage = true, isProjectAdmin = true, onCheck, onAdd, onRemove, onTransfer,
   roleRequests = null, onRequest, onApprove, onReject,
 }: MemberFormProps) {
   const [userIdOrEmail, setUserIdOrEmail] = useState('');
   const [role, setRole] = useState<ProjectRole>('dev');
+  const [candidate, setCandidate] = useState<MemberCandidate | null>(null);
   const [transferTo, setTransferTo] = useState<Id | null>(null);
   const { run, pending, error } = useAsyncAction();
   const fields = describeError(error).fieldErrors;
@@ -56,10 +65,19 @@ export function MemberForm({
   const submit = (event: FormEvent) => {
     event.preventDefault();
     void run(async () => {
-      await (isProjectAdmin ? onAdd : onRequest)(userIdOrEmail.trim(), role);
+      if (isProjectAdmin) {
+        setCandidate(await onCheck(userIdOrEmail.trim()));
+        return;
+      }
+      await onRequest(userIdOrEmail.trim(), role);
       setUserIdOrEmail('');
     });
   };
+  const confirmAdd = (userId: Id) => run(async () => {
+    await onAdd(userId, role);
+    setCandidate(null);
+    setUserIdOrEmail('');
+  });
 
   return (
     <form aria-label="Add member" onSubmit={submit}>
@@ -70,14 +88,27 @@ export function MemberForm({
           <Field
             label="Member email or user ID" required value={userIdOrEmail}
             placeholder="alice@example.com"
-            onValueChange={setUserIdOrEmail} error={fields.email ?? fields.userId}
+            onValueChange={(value) => { setUserIdOrEmail(value); setCandidate(null); }} error={fields.email ?? fields.userId}
           />
           <SelectField
             label="Project role" value={role} onValueChange={setRole}
             options={assignable.map((value) => ({ value, label: roleLabel(value) }))}
           />
           {isProjectAdmin ? null : <p className="pws-hint">A project admin must approve every new member.</p>}
-          <Button type="submit" disabled={pending}>{isProjectAdmin ? 'Add member' : 'Request approval'}</Button>
+          {candidate ? (
+            <div role="group" aria-label="Confirm new member" className="pws-note">
+              <p><strong>{candidate.name}</strong> ({candidate.email})</p>
+              <p>{invitedLine(candidate)}. Make sure this account really belongs to them.</p>
+              <span className="pws-actions">
+                <Button variant="primary" disabled={pending} onClick={() => void confirmAdd(candidate.userId)}>
+                  Add as {roleLabel(role)}
+                </Button>
+                <Button disabled={pending} onClick={() => setCandidate(null)}>Cancel</Button>
+              </span>
+            </div>
+          ) : (
+            <Button type="submit" disabled={pending}>{isProjectAdmin ? 'Add member' : 'Request approval'}</Button>
+          )}
         </>
       ) : null}
       {pendingRequests.length > 0 ? (
@@ -93,6 +124,7 @@ export function MemberForm({
                     <Badge>{roleLabel(request.role)}</Badge>
                     {request.requestedByName ? <small>requested by {request.requestedByName}</small> : null}
                   </span>
+                  {roleRequests?.canApprove ? <small>{invitedLine(request)}</small> : null}
                 </span>
                 <span className="pws-actions">
                   {roleRequests?.canApprove && onApprove ? (

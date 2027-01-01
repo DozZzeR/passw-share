@@ -437,6 +437,7 @@ td:first-child { white-space: nowrap; font-variant-numeric: tabular-nums; }
   border: 1px solid color-mix(in srgb, var(--accent) 25%, transparent);
   border-radius: var(--radius-sm);
 }
+form > .pws-note { grid-column: 1 / -1; justify-self: stretch; }
 
 .pws-tabs {
   display: flex;
