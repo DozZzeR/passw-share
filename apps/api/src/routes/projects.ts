@@ -7,7 +7,7 @@ import {
   updateProjectBody,
 } from './schemas.js';
 
-export function projectRoutes(app: FastifyInstance, { vault, agents, roleRequests }: Services): void {
+export function projectRoutes(app: FastifyInstance, { vault, agents, roleRequests, transfers }: Services): void {
   app.get('/projects', async (request) => {
     const auth = requireAuth(request);
     return vault.listProjectsWithCapabilities(auth.user.id, auth.via === 'agent_key');
@@ -85,7 +85,21 @@ export function projectRoutes(app: FastifyInstance, { vault, agents, roleRequest
     const { user } = requireHumanAuth(request);
     const { id } = idParams.parse(request.params);
     const { userId } = transferBody.parse(request.body);
-    await vault.transferProject(user.id, id, userId);
+    await transfers.transferNow(user.id, id, userId);
+    return reply.status(204).send();
+  });
+
+  // A super admin's pending transfer: every member sees it, the project admin may cancel it.
+  app.get('/projects/:id/transfer', async (request) => {
+    const { user } = requireHumanAuth(request);
+    const { id } = idParams.parse(request.params);
+    return { transfer: await transfers.pending(user.id, id) };
+  });
+
+  app.delete('/projects/:id/transfer', async (request, reply) => {
+    const { user } = requireHumanAuth(request);
+    const { id } = idParams.parse(request.params);
+    await transfers.cancel(user.id, id);
     return reply.status(204).send();
   });
 
@@ -104,14 +118,22 @@ export function projectRoutes(app: FastifyInstance, { vault, agents, roleRequest
   });
 
   // Server administration: shared projects and their members, never their secrets.
-  app.get('/admin/projects', async (request) => vault.listManagedProjects(requireAuth(request).user.id));
+  app.get('/admin/projects', async (request) => {
+    const projects = await vault.listManagedProjects(requireAuth(request).user.id);
+    const pending = await transfers.byProject();
+    return projects.map((project) => {
+      const transfer = pending.get(project.id);
+      return transfer ? { ...project, transfer } : project;
+    });
+  });
 
-  app.post('/admin/projects/:id/transfer', async (request) => {
-    const { user } = requireAuth(request);
+  // A super admin's transfer takes effect after TRANSFER_DELAY_MS unless it is cancelled.
+  app.post('/admin/projects/:id/transfer', async (request, reply) => {
+    const { user } = requireHumanAuth(request);
     const { id } = idParams.parse(request.params);
     const { userId } = transferBody.parse(request.body);
     if (await agents.isAgentUser(userId)) throw new DomainError('FORBIDDEN');
-    return vault.transferProject(user.id, id, userId);
+    return reply.status(202).send(await transfers.request(user.id, id, userId));
   });
 
   app.delete('/admin/projects/:id', async (request, reply) => {

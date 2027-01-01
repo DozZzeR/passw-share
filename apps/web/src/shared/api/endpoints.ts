@@ -1,7 +1,7 @@
 import type { SavedLayout } from '../../../../shared/layout.js';
 import type {
   AccessGrant, AuditEvent, Category, ConnectCode, CopySecretInput, CreateSecretInput, EligiblePrincipals,
-  GrantRequest, Group, Id, Invitation, IssuedAgentKey, ManagedProject, MoveSecretInput, Project,
+  GrantRequest, Group, Id, Invitation, IssuedAgentKey, ManagedProject, ProjectTransfer, ProjectTransferView, MoveSecretInput, Project,
   ProjectAccessReport, ProjectMember, ProjectRole, PublicAgent, RoleRequest, RoleRequestList, PublicAgentKey, PublicUser,
   SecretPayload, SecretSummary, TargetType, UpdateSecretInput, UserStatus, Workspace, WorkspaceKind,
 } from '../model/types';
@@ -43,7 +43,7 @@ export const adminApi = {
   deleteUser: (userId: Id) => apiRequest<void>(`/admin/users/${seg(userId)}`, { method: 'DELETE' }),
   listProjects: (signal?: AbortSignal) => apiRequest<ManagedProject[]>('/admin/projects', { signal }),
   transferProject: (projectId: Id, userId: Id) =>
-    apiRequest<ManagedProject>(`/admin/projects/${seg(projectId)}/transfer`, { method: 'POST', body: { userId } }),
+    apiRequest<ProjectTransfer>(`/admin/projects/${seg(projectId)}/transfer`, { method: 'POST', body: { userId } }),
   deleteProject: (projectId: Id) => apiRequest<void>(`/admin/projects/${seg(projectId)}`, { method: 'DELETE' }),
   auditLogs: (limit = 200) => apiRequest<AuditEvent[]>('/audit-logs', { query: { limit } }),
 };
@@ -104,6 +104,9 @@ export const projectApi = {
     apiRequest<void>(`/projects/${seg(projectId)}/role-requests/${seg(requestId)}`, { method: 'DELETE' }),
   removeMember: (projectId: Id, userId: Id) =>
     apiRequest<void>(`/projects/${seg(projectId)}/members/${seg(userId)}`, { method: 'DELETE' }),
+  pendingTransfer: (projectId: Id, signal?: AbortSignal) =>
+    apiRequest<{ transfer: ProjectTransferView | null }>(`/projects/${seg(projectId)}/transfer`, { signal }),
+  cancelTransfer: (projectId: Id) => apiRequest<void>(`/projects/${seg(projectId)}/transfer`, { method: 'DELETE' }),
   transfer: (projectId: Id, userId: Id) =>
     apiRequest<void>(`/projects/${seg(projectId)}/transfer`, { method: 'POST', body: { userId } }),
   eligiblePrincipals: (projectId: Id, signal?: AbortSignal) =>

@@ -301,4 +301,15 @@ export const migrations: readonly Migration[] = Object.freeze([
       CREATE UNIQUE INDEX project_members_single_admin_idx ON project_members (project_id) WHERE role = 'project_admin';
     `,
   },
+  {
+    // A super admin's transfer waits here until due_at, visible to the project's members.
+    version: '014_project_transfers',
+    sql: `CREATE TABLE project_transfers (
+      project_id TEXT PRIMARY KEY REFERENCES projects(id) ON DELETE CASCADE,
+      to_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      requested_by TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      created_at TIMESTAMPTZ NOT NULL,
+      due_at TIMESTAMPTZ NOT NULL
+    )`,
+  },
 ]);

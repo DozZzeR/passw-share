@@ -3,10 +3,12 @@ import { PASSWORD, setup } from './helpers.js';
 
 describe('server administration of shared projects and users', () => {
   it('lists, transfers and deletes shared projects without exposing secrets', async () => {
-    const { call, root, onboard, createSecret } = await setup({ newUsersCanCreateProjects: true });
-    const admin = await root();
+    let time = Date.now();
+    const { call, root, onboard, login, createSecret, completeTransfers } =
+      await setup({ newUsersCanCreateProjects: true }, () => time);
+    let admin = await root();
     const alice = await onboard(admin, 'alina');
-    const bob = await onboard(admin, 'boris');
+    let bob = await onboard(admin, 'boris');
     const created = await call({ method: 'POST', url: '/projects', bearer: alice.bearer, payload: { name: 'Shop' } });
     expect(created.statusCode).toBe(201);
     const projectId = created.json<{ id: string }>().id;
@@ -26,8 +28,19 @@ describe('server administration of shared projects and users', () => {
     expect((await transfer()).statusCode).toBe(400);
     expect((await call({ method: 'POST', url: `/projects/${projectId}/members`, bearer: alice.bearer,
       payload: { userId: bob.userId, role: 'viewer' } })).statusCode).toBe(201);
-    const moved = await transfer();
-    expect(moved.statusCode).toBe(200);
+    expect((await transfer()).statusCode).toBe(202);
+    expect((await transfer()).statusCode).toBe(409);
+    expect((await call({ method: 'GET', url: '/admin/projects', bearer: admin.bearer })).json()[0].transfer)
+      .toMatchObject({ toUserId: bob.userId });
+
+    // Nothing changes before the three days are over.
+    time += 3 * 24 * 60 * 60 * 1000 - 1;
+    expect(await completeTransfers()).toBe(0);
+    time += 1;
+    expect(await completeTransfers()).toBe(1);
+    expect(await completeTransfers()).toBe(0);
+    admin = await root();
+    bob = await login('boris@example.test', PASSWORD);
     expect((await call({ method: 'POST', url: `/secrets/${secret.id}/reveal`, bearer: bob.bearer })).json())
       .toMatchObject({ password: 'shop-db-marker' });
 

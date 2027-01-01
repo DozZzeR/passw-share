@@ -90,6 +90,8 @@ const schemas: {
   'user.role_changed': { target: 'user', fields: { previous: systemRole, current: systemRole } },
   'user.deleted': { target: 'user', fields: { personalProjectId: nullableId, secretsDestroyed: epoch } },
   'project.transferred': { target: 'project', fields: { toUserId: id, demotedUserIds: ids } },
+  'project.transfer_requested': { target: 'project', fields: { toUserId: id, dueAt: isoDate } },
+  'project.transfer_cancelled': { target: 'project', fields: { toUserId: id } },
   'project.updated': { target: 'project', fields: { fields: (value) => Array.isArray(value) && value.length <= 2 && value.every((f) => f === 'name' || f === 'description') } },
   'server.backup_requested': { target: 'user', fields: {} },
   'server.restore_requested': { target: 'user', fields: {} },

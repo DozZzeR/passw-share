@@ -66,7 +66,9 @@ describe('server admin: project rights, user deletion and shared projects', () =
       ...baseRoutes,
       'GET /admin/users': reply([superAdmin, dana, olga, { ...olga, id: 'u8', email: 'outsider@example.test' }]),
       'GET /admin/projects': reply([shop]),
-      'POST /admin/projects/:id/transfer': reply({ ...shop, members: [{ projectId: 'p9', userId: 'u1', role: 'project_admin' }] }),
+      'POST /admin/projects/:id/transfer': reply({ projectId: 'p9', toUserId: 'u1', requestedBy: 'a1',
+        createdAt: '2026-12-01T10:00:00.000Z', dueAt: '2026-12-04T10:00:00.000Z' }, 202),
+      'DELETE /projects/:id/transfer': reply(null, 204),
       'DELETE /admin/projects/:id': reply(null, 204),
     });
     const user = userEvent.setup();
@@ -78,8 +80,12 @@ describe('server admin: project rights, user deletion and shared projects', () =
     expect(within(select).getAllByRole('option').map((option) => option.textContent)).toEqual(['Choose a member', dana.email]);
 
     await user.selectOptions(select, 'u1');
-    await user.click(item.getByRole('button', { name: 'Transfer' }));
+    await user.click(item.getByRole('button', { name: 'Transfer in 3 days' }));
     await waitFor(() => expect(api.callsTo('POST', '/admin/projects/p9/transfer')[0]?.body).toEqual({ userId: 'u1' }));
+    expect(await item.findByRole('status')).toHaveTextContent(/dev@example.test becomes the project admin on/);
+    await user.click(item.getByRole('button', { name: 'Cancel transfer' }));
+    expect(await item.findByRole('button', { name: 'Transfer in 3 days' })).toBeInTheDocument();
+    expect(api.callsTo('DELETE', '/projects/p9/transfer')).toHaveLength(1);
 
     await user.click(item.getByRole('button', { name: 'Delete project' }));
     await user.click(item.getByRole('button', { name: /confirm delete shop/i }));
@@ -93,13 +99,13 @@ describe('server admin: project rights, user deletion and shared projects', () =
     const { unmount } = render(<AdminPanel user={adminUser} section="projects" />);
     const item = within(await screen.findByTestId('managed-project-p9'));
     expect(item.getByRole('button', { name: 'Delete project' })).toBeInTheDocument();
-    expect(item.queryByRole('button', { name: 'Transfer' })).not.toBeInTheDocument();
+    expect(item.queryByRole('button', { name: /^Transfer/ })).not.toBeInTheDocument();
     unmount();
 
     mockApi({ ...baseRoutes, 'GET /admin/projects': reply([alone]) });
     render(<AdminPanel user={superAdmin} section="projects" />);
     expect(await screen.findByText(/no other member to transfer/i)).toBeInTheDocument();
-    expect(screen.queryByRole('button', { name: 'Transfer' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Transfer/ })).not.toBeInTheDocument();
   });
 
   it('drops a deleted user from the owner choices on the Projects page', async () => {

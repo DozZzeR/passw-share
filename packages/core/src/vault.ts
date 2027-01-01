@@ -109,6 +109,7 @@ export type ExternalAuditAction =
   | 'auth.login' | 'auth.login_failed' | 'auth.logout' | 'auth.connect_code_issued' | 'auth.refresh_replayed'
   | 'user.invited' | 'user.totp_enabled' | 'user.totp_disabled' | 'user.totp_recovery_used'
   | 'project.role_requested' | 'project.role_request_approved' | 'project.role_request_rejected'
+  | 'project.transfer_requested' | 'project.transfer_cancelled'
   | 'server.backup_requested' | 'server.restore_requested'
   | 'agent.created' | 'agent.status_changed' | 'agent.key_created' | 'agent.key_revoked';
 
@@ -225,7 +226,10 @@ const externalAuditActions: readonly AuditAction[] = [
   'auth.login', 'auth.login_failed', 'auth.logout', 'auth.connect_code_issued', 'auth.refresh_replayed',
   'server.backup_requested', 'server.restore_requested', 'user.invited', 'user.totp_enabled', 'user.totp_disabled', 'user.totp_recovery_used', 'agent.created', 'agent.status_changed', 'agent.key_created', 'agent.key_revoked',
   'project.role_requested', 'project.role_request_approved', 'project.role_request_rejected',
+  'project.transfer_requested', 'project.transfer_cancelled',
 ];
+
+const isSuperAdmin = (user: User | undefined): boolean => user?.status === 'active' && user.systemRole === 'super_admin';
 
 function secretMeta(secret: Secret): AuditMeta['secret.created'] {
   return { projectId: secret.projectId, categoryId: secret.categoryId ?? null, version: secret.version };
@@ -582,24 +586,60 @@ export class VaultService {
   }
 
   /**
-   * Hands a shared project to another of its members: they become its one project_admin and the
-   * previous one becomes lead. Done by the project_admin, or by a super admin when that one is gone.
-   * Never to an outsider or to the actor: only the project's own admin lets people in, so a server
-   * admin cannot reach its secrets through an account they control.
+   * The project_admin hands a shared project to another of its members: they become its one
+   * project_admin and the previous one becomes lead.
    */
   async transferProject(actorId: Id, projectId: Id, toUserId: Id): Promise<ManagedProject> {
+    return this.handOver(actorId, projectId, toUserId, (snapshot) => canAdministerProject(snapshot, actorId, projectId));
+  }
+
+  /**
+   * Carries out a super admin's transfer, for a project whose admin is gone. Callers announce it to
+   * the members first and wait. Never to an outsider or to the super admin: only the project's own
+   * admin lets people in, so a server admin cannot reach its secrets through an account they control.
+   */
+  async completeServerTransfer(actorId: Id, projectId: Id, toUserId: Id): Promise<ManagedProject> {
+    return this.handOver(actorId, projectId, toUserId, (snapshot) => isSuperAdmin(snapshot.users.get(actorId)));
+  }
+
+  /** Whether a super admin may ask for this transfer; throws as completeServerTransfer would. */
+  async checkServerTransfer(actorId: Id, projectId: Id, toUserId: Id): Promise<void> {
+    const snapshot = await this.store.read({ projects: [projectId] });
+    this.transferMembers(snapshot, actorId, projectId, required(toUserId), isSuperAdmin(snapshot.users.get(actorId)));
+  }
+
+  /** Members of a shared project see its pending transfer; its admin and super admins may cancel it. */
+  async projectTransferPolicy(actorId: Id, projectId: Id): Promise<{ canCancel: boolean }> {
+    const snapshot = await this.store.read({ projects: [projectId] });
+    const actor = snapshot.users.get(actorId);
+    const project = snapshot.projects.get(projectId);
+    const member = snapshot.projectMembers.some((m) => m.projectId === projectId && m.userId === actorId);
+    // Outsiders get the same answer as for an unknown ID.
+    approve(project !== undefined && !isPrivateProject(snapshot, project) &&
+      actor?.status === 'active' && (member || isSuperAdmin(actor)));
+    return { canCancel: isSuperAdmin(actor) || canAdministerProject(snapshot, actorId, projectId) };
+  }
+
+  /** The project and its members, once the transfer is known to be allowed. */
+  private transferMembers(snapshot: VaultSnapshot, actorId: Id, projectId: Id, newOwnerId: Id, allowed: boolean) {
+    const project = snapshot.projects.get(projectId);
+    if (!project) throw new DomainError('NOT_FOUND');
+    approve(allowed && !isPrivateProject(snapshot, project) && newOwnerId !== actorId);
+    const members = snapshot.projectMembers.filter((member) => member.projectId === projectId);
+    const target = members.find((member) => member.userId === newOwnerId);
+    if (!target || target.role === 'project_admin' || snapshot.users.get(newOwnerId)?.status !== 'active') {
+      throw new DomainError('INVALID_INPUT');
+    }
+    return { project, members };
+  }
+
+  private async handOver(
+    actorId: Id, projectId: Id, toUserId: Id, allowed: (snapshot: VaultSnapshot) => boolean,
+  ): Promise<ManagedProject> {
     const newOwnerId = required(toUserId);
     return this.store.withLocks([`project:${projectId}`], async () => {
       const snapshot = await this.store.read({ projects: [projectId] });
-      const actor = snapshot.users.get(actorId);
-      const project = snapshot.projects.get(projectId);
-      if (!project) throw new DomainError('NOT_FOUND');
-      approve(!isPrivateProject(snapshot, project) && newOwnerId !== actorId);
-      approve(canAdministerProject(snapshot, actorId, projectId) ||
-        (actor?.status === 'active' && actor.systemRole === 'super_admin'));
-      const members = snapshot.projectMembers.filter((member) => member.projectId === projectId);
-      if (snapshot.users.get(newOwnerId)?.status !== 'active' ||
-          !members.some((member) => member.userId === newOwnerId)) throw new DomainError('INVALID_INPUT');
+      const { project, members } = this.transferMembers(snapshot, actorId, projectId, newOwnerId, allowed(snapshot));
       const demoted = members
         .filter((member) => member.role === 'project_admin' && member.userId !== newOwnerId)
         .map((member): ProjectMember => ({ ...member, role: 'lead' }));

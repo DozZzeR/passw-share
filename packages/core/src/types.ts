@@ -241,6 +241,8 @@ export interface AuditMeta {
   'user.role_changed': { previous: SystemRole; current: SystemRole };
   'user.deleted': { personalProjectId: Id | null; secretsDestroyed: number };
   'project.transferred': { toUserId: Id; demotedUserIds: Id[] };
+  'project.transfer_requested': { toUserId: Id; dueAt: string };
+  'project.transfer_cancelled': { toUserId: Id };
   'project.updated': { fields: string[] };
   'project.deleted': { secretsDestroyed: number };
 }

@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { FormEvent } from 'react';
-import { adminApi } from '../../shared/api/endpoints';
+import { adminApi, projectApi } from '../../shared/api/endpoints';
 import type { Id, ManagedProject, PublicUser } from '../../shared/model/types';
 import { useAsyncAction } from '../../shared/model/useAsyncAction';
 import { Badge } from '../../shared/ui/Badge';
@@ -10,7 +10,8 @@ import { SelectField } from '../../shared/ui/Field';
 
 /**
  * Server admins see who runs each shared project and may delete it, without reading it. A super admin
- * may also hand it to another of its members: people get into a project only through its own admin.
+ * may also hand it to another of its members, who see it coming for three days and whose admin may
+ * cancel it: people get into a project only through its own admin.
  */
 export function SharedProjectsSection({ currentUser, users }: { currentUser: PublicUser; users: readonly PublicUser[] }) {
   const [projects, setProjects] = useState<ManagedProject[]>([]);
@@ -41,9 +42,17 @@ export function SharedProjectsSection({ currentUser, users }: { currentUser: Pub
     const userId = targets[project.id];
     if (!userId) return;
     void run(async () => {
-      const saved = await adminApi.transferProject(project.id, userId);
-      setProjects((list) => list.map((item) => (item.id === saved.id ? saved : item)));
+      const transfer = await adminApi.transferProject(project.id, userId);
+      setProjects((list) => list.map((item) => (item.id === project.id ? { ...item, transfer } : item)));
       setTargets((current) => ({ ...current, [project.id]: '' }));
+    });
+  };
+
+  const cancelTransfer = (project: ManagedProject) => {
+    void run(async () => {
+      await projectApi.cancelTransfer(project.id);
+      setProjects((list) => list.map(({ transfer: pending, ...item }) =>
+        (item.id === project.id || !pending ? item : { ...item, transfer: pending })));
     });
   };
 
@@ -63,7 +72,7 @@ export function SharedProjectsSection({ currentUser, users }: { currentUser: Pub
       {projects.length === 0 ? <p className="pws-hint">No shared projects yet.</p> : null}
       <ul aria-label="Shared project list">
         {projects.map((project) => {
-          const candidates = mayTransfer ? candidatesFor(project) : [];
+          const candidates = mayTransfer && !project.transfer ? candidatesFor(project) : [];
           const owners = project.members.filter((member) => member.role === 'project_admin');
           return (
             <li key={project.id} data-testid={`managed-project-${project.id}`}>
@@ -83,12 +92,20 @@ export function SharedProjectsSection({ currentUser, users }: { currentUser: Pub
                     ...candidates.map((user) => ({ value: user.id, label: user.email })),
                   ]}
                 />
+              ) : project.transfer ? (
+                <p role="status">
+                  {nameOf(project.transfer.toUserId)} becomes the project admin on {new Date(project.transfer.dueAt).toLocaleString()}.
+                  Members see this, and the current admin may cancel it.
+                </p>
               ) : mayTransfer ? (
                 <p className="pws-hint">No other member to transfer this project to.</p>
               ) : null}
               <div className="pws-actions">
                 {candidates.length > 0 ? (
-                  <Button type="submit" disabled={pending || !targets[project.id]}>Transfer</Button>
+                  <Button type="submit" disabled={pending || !targets[project.id]}>Transfer in 3 days</Button>
+                ) : null}
+                {project.transfer && mayTransfer ? (
+                  <Button disabled={pending} onClick={() => cancelTransfer(project)}>Cancel transfer</Button>
                 ) : null}
                 {confirming === project.id ? (
                   <>

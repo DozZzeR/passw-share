@@ -137,6 +137,7 @@ export function sessionRoutes(user: PublicUser): Record<string, Route> {
     'GET /projects': reply(projects),
     'GET /projects/:id/categories': reply([]),
     'GET /projects/:id/members': reply([]),
+    'GET /projects/:id/transfer': reply({ transfer: null }),
     'GET /projects/:id/eligible-principals': reply({ members: [], groups: [], roles: [], agents: [] }),
     'GET /projects/:id/access': reply({ projectId: 'p2', members: [] }),
     'GET /grants': reply([]),

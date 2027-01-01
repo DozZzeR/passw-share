@@ -184,6 +184,23 @@ export interface ProjectAccessReport {
 /** A shared project as server admins see it: metadata and members, never secrets. */
 export interface ManagedProject extends Project {
   members: ProjectMember[];
+  transfer?: ProjectTransfer;
+}
+
+/** A super admin's transfer that takes effect at `dueAt` unless it is cancelled. */
+export interface ProjectTransfer {
+  projectId: Id;
+  toUserId: Id;
+  requestedBy: Id;
+  createdAt: string;
+  dueAt: string;
+}
+
+export interface ProjectTransferView extends ProjectTransfer {
+  toName?: string;
+  toEmail?: string;
+  requestedByName?: string;
+  canCancel: boolean;
 }
 
 export interface SecretSummary {

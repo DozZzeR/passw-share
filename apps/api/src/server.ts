@@ -5,6 +5,8 @@ import { Pool } from 'pg';
 import { buildApp } from './app.js';
 import { PostgresLayoutStore } from './db/postgres-layout-store.js';
 import { PostgresRoleRequestStore } from './db/postgres-role-request-store.js';
+import { PostgresProjectTransferStore } from './db/postgres-project-transfer-store.js';
+import { ProjectTransferService } from './services/project-transfers.js';
 import { resolveConfig } from './config.js';
 import { runMigrations } from './db/migrate.js';
 import { PostgresAgentStore } from './db/postgres-agent-store.js';
@@ -52,6 +54,7 @@ export async function startServer(options: StartServerOptions = {}): Promise<Run
     const invites = new PostgresInviteStore(pool, store);
     const connectCodes = new PostgresConnectCodeStore(pool);
     const agents = new PostgresAgentStore(pool);
+    const transferStore = new PostgresProjectTransferStore(pool);
 
     if (settings.bootstrapAdmin) {
       const vault = new VaultService(store, crypto);
@@ -70,6 +73,7 @@ export async function startServer(options: StartServerOptions = {}): Promise<Run
     app = buildApp({
       layouts: new PostgresLayoutStore(pool, () => store.activeClient()),
       roleRequests: new PostgresRoleRequestStore(pool),
+      transfers: transferStore,
       store, crypto, sessions, invites, connectCodes, agents, config: settings.apiConfig,
       rateLimits: new PostgresRateLimitStore(pool),
       totp: new PostgresTotpStore(pool),
@@ -86,8 +90,19 @@ export async function startServer(options: StartServerOptions = {}): Promise<Run
         (error: unknown) => log.warn({ err: { name: (error as Error).name } }, 'pruning expired rows failed'),
       );
     };
-    prune();
-    pruneTimer = setInterval(prune, PRUNE_INTERVAL_MS);
+    const transfers = new ProjectTransferService(new VaultService(store, crypto), transferStore);
+    const completeTransfers = () => {
+      transfers.completeDue().then(
+        (completed) => { if (completed) log.info({ completed }, 'due project transfers completed'); },
+        (error: unknown) => log.warn({ err: { name: (error as Error).name } }, 'completing project transfers failed'),
+      );
+    };
+    const maintain = () => {
+      prune();
+      completeTransfers();
+    };
+    maintain();
+    pruneTimer = setInterval(maintain, PRUNE_INTERVAL_MS);
     pruneTimer.unref();
 
     let closing: Promise<void> | undefined;

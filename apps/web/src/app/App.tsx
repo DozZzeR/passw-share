@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react';
 import { SharedIcon } from '../../../shared/icons.jsx';
 import { AdminPanel } from '../features/audit';
 import { AuthProvider, AuthScreen, ChangePasswordForm, ConnectClientPanel, TwoFactorPanel, useAuth } from '../features/auth';
-import { VaultAccessPanel } from '../features/sharing';
+import { PendingTransferNotice, VaultAccessPanel } from '../features/sharing';
 import { ALL_SECRETS_ID, NewVaultDialog, VaultView } from '../features/vault';
 import type { Project, PublicUser } from '../shared/model/types';
 import { Link, navigate, usePath } from '../shared/navigation/router';
@@ -73,7 +73,7 @@ function Workspace({ user, onLogout }: { user: PublicUser; onLogout: () => void 
         const tab = vaultTabs(project).includes(current.tab) ? current.tab : 'secrets';
         return (
           <VaultView key={`${project.id}:${transfers}`} user={user} projectId={project.id}
-            tabs={<VaultTabs project={project} active={tab} />}
+            tabs={<><PendingTransferNotice projectId={project.id} userId={user.id} /><VaultTabs project={project} active={tab} /></>}
             onProjectsChanged={() => void nav.reload()}>
             {tab === 'secrets' ? undefined : <VaultAccessPanel key={`${project.id}:${tab}`} projectId={project.id} section={tab}
               onTransferred={() => void nav.reload().then(() => setTransfers((count) => count + 1))} />}

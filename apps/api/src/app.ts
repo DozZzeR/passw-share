@@ -21,6 +21,8 @@ import { personalLayoutRoutes } from './routes/personal-layout.js';
 import { MemoryLayoutStore } from './services/personal-layout.js';
 import { MemoryRoleRequestStore, RoleRequestService } from './services/role-requests.js';
 import type { RoleRequestStore } from './services/role-requests.js';
+import { MemoryProjectTransferStore, ProjectTransferService } from './services/project-transfers.js';
+import type { ProjectTransferStore } from './services/project-transfers.js';
 import type { LayoutStore } from './services/personal-layout.js';
 import { workspaceRoutes } from './routes/workspaces.js';
 import { AgentService } from './services/agent-service.js';
@@ -41,6 +43,7 @@ import type { TotpStore } from './services/totp-store.js';
 export interface AppDeps {
   layouts?: LayoutStore;
   roleRequests?: RoleRequestStore;
+  transfers?: ProjectTransferStore;
   store: VaultStore & AuditReader;
   crypto: VaultCrypto;
   limiter?: RequestLimiter;
@@ -68,6 +71,7 @@ export interface Services {
   audit: AuditService;
   limiter: RequestLimiter;
   roleRequests: RoleRequestService;
+  transfers: ProjectTransferService;
 }
 
 export type { ApiConfig } from './config.js';
@@ -95,6 +99,7 @@ export function buildApp(deps: AppDeps): FastifyInstance {
     config, vault, limiter, auth, totp, agents,
     audit: new AuditService(vault, deps.store),
     roleRequests: new RoleRequestService(vault, deps.roleRequests ?? new MemoryRoleRequestStore(), () => deps.crypto.generateId(), now),
+    transfers: new ProjectTransferService(vault, deps.transfers ?? new MemoryProjectTransferStore(), now),
   };
 
   const app = Fastify({
