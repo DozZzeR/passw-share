@@ -7,7 +7,7 @@ import { mockApi, regularUser, reply, sessionRoutes } from './mock-api';
 import { navLink } from './nav';
 
 describe('Connect client panel', () => {
-  it('shows the active server API URL, generates a 60s connect string, and auto-hides at expiresAt', async () => {
+  it('shows the server address and a connect string without secrets, and a QR code that hides at expiresAt', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const expiresAt = new Date(Date.now() + 55_000).toISOString();
     mockApi({
@@ -29,20 +29,23 @@ describe('Connect client panel', () => {
     const downloadLink = screen.getByRole('link', { name: 'Download Chrome extension (.zip)' });
     expect(downloadLink).toHaveAttribute('href', '/downloads/passwshare-extension.zip');
 
-    await user.type(screen.getByLabelText('Current password'), 'my-password');
-    await user.click(screen.getByRole('button', { name: 'Show QR code to connect (60 s)' }));
-    const connectEl = await screen.findByTestId('connect-string');
-    const expectedString = `passwshare://connect?api=${encodeURIComponent(expectedApi)}&code=${encodeURIComponent('connect-code-1234567890abcdef')}`;
-    expect(connectEl).toHaveTextContent(expectedString);
+    const expectedString = `passwshare://connect?api=${encodeURIComponent(expectedApi)}&email=${encodeURIComponent(regularUser.email)}`;
+    expect(screen.getByTestId('connect-string')).toHaveTextContent(expectedString);
 
     await user.click(screen.getByRole('button', { name: 'Copy connect string' }));
     expect(writeText).toHaveBeenCalledWith(expectedString);
+
+    await user.type(screen.getByLabelText('Current password'), 'my-password');
+    await user.click(screen.getByRole('button', { name: 'Show QR code to connect (60 s)' }));
+    expect(await screen.findByRole('img', { name: 'QR code that signs the phone in' })).toBeInTheDocument();
+    // The code is only in the picture, never as text to copy.
+    expect(document.body).not.toHaveTextContent('connect-code-1234567890abcdef');
 
     // Auto-hides strictly based on remaining time until expiresAt.
     act(() => {
       vi.advanceTimersByTime(56_000);
     });
-    expect(screen.queryByTestId('connect-string')).not.toBeInTheDocument();
+    expect(screen.queryByRole('img', { name: 'QR code that signs the phone in' })).not.toBeInTheDocument();
   }, 15_000);
 
   it('offers the Android app only when the server really serves an APK', async () => {

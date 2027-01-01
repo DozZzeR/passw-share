@@ -411,13 +411,13 @@ describe('Extension Popup UI', () => {
     vi.unstubAllGlobals();
   }, 15_000);
 
-  it('connects with a single-use connect string via atomic CONNECT_WITH_CODE', async () => {
+  it('fills the sign-in form from a connect string and still asks for the password', async () => {
     let authedUrl: string | null = null;
     const { transport, sent } = makeTransport(async (msg) => {
       switch (msg.type) {
         case 'GET_STATUS': return { apiBaseUrl: authedUrl, user: authedUrl ? userProfile : null };
-        case 'CONNECT_WITH_CODE':
-          authedUrl = msg.url;
+        case 'LOGIN':
+          authedUrl = msg.url ?? null;
           return { apiBaseUrl: msg.url, user: userProfile };
         case 'LIST_PROJECTS': return [];
         default: return null;
@@ -426,21 +426,24 @@ describe('Extension Popup UI', () => {
 
     const user = userEvent.setup();
     render(<PopupApp transport={transport} />);
-    await user.click(await screen.findByRole('tab', { name: 'Connect code' }));
-
-    const input = screen.getByLabelText('Connect string');
-    await user.type(input, 'passwshare://connect?api=https%3A%2F%2Fvault.test%2Fapi&code=0123456789abcdef');
-    await user.click(screen.getByRole('button', { name: 'Connect' }));
+    await user.type(await screen.findByLabelText('Connect string (optional)'), 'passwshare://connect?api=https%3A%2F%2Fvault.test%2Fapi&email=dana%40example.test');
+    await user.click(screen.getByRole('button', { name: 'Fill in address and email' }));
+    expect(screen.getByLabelText('Server API URL')).toHaveValue('https://vault.test/api');
+    expect(screen.getByLabelText('Email')).toHaveValue('dana@example.test');
+    expect(sent.map((msg) => msg.type)).not.toContain('LOGIN');
+    await user.type(screen.getByLabelText('Password'), 'pw');
+    await user.click(screen.getByRole('button', { name: 'Sign in' }));
 
     expect(await screen.findByText('dana@example.test')).toBeInTheDocument();
     expect(sent).toContainEqual({
-      type: 'CONNECT_WITH_CODE',
+      type: 'LOGIN',
       url: 'https://vault.test/api',
-      code: '0123456789abcdef',
+      email: 'dana@example.test',
+      password: 'pw',
     });
   }, 15_000);
 
-  it('offers the connect code only when adding a server, never when signing back in', async () => {
+  it('offers the connect string only when adding a server, never when signing back in', async () => {
     const { transport } = makeTransport(async (msg) => {
       switch (msg.type) {
         case 'GET_STATUS': return {
@@ -457,21 +460,20 @@ describe('Extension Popup UI', () => {
     const user = userEvent.setup();
     render(<PopupApp transport={transport} />);
 
-    // Signed out of a known server: email + password only, no name/URL fields, no connect code.
+    // Signed out of a known server: email + password only, no name/URL fields, no connect string.
     expect(await screen.findByRole('form', { name: 'Extension sign in' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Personal' })).toBeInTheDocument();
     expect(screen.queryByLabelText('Server API URL')).not.toBeInTheDocument();
     expect(screen.queryByLabelText('Server name (optional)')).not.toBeInTheDocument();
-    expect(screen.queryByRole('tab', { name: 'Connect code' })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Connect string (optional)')).not.toBeInTheDocument();
 
-    // "Add server" is where a one-time connect string goes.
+    // "Add server" is where a connect string goes.
     await user.click(screen.getByRole('button', { name: 'Add server' }));
     expect(screen.getByLabelText('Server API URL')).toHaveValue('');
     expect(screen.getByLabelText('Description (optional)')).toBeInTheDocument();
-    await user.click(await screen.findByRole('tab', { name: 'Connect code' }));
-    expect(screen.getByLabelText('Connect string')).toHaveValue('');
+    expect(screen.getByLabelText('Connect string (optional)')).toHaveValue('');
     await user.click(screen.getByRole('button', { name: 'Cancel' }));
-    expect(screen.queryByRole('tab', { name: 'Connect code' })).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Connect string (optional)')).not.toBeInTheDocument();
   }, 15_000);
 
   it('edits server name, description and API URL in the details expander', async () => {

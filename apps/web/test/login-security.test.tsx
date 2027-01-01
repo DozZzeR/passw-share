@@ -81,7 +81,7 @@ describe('second factor outside sign-in', () => {
     await submit();
     await user.type(await screen.findByLabelText('Two-factor code'), '123456');
     await submit();
-    expect(await screen.findByTestId('connect-string')).toBeInTheDocument();
+    expect(await screen.findByRole('img', { name: 'QR code that signs the phone in' })).toBeInTheDocument();
     expect(screen.getByLabelText('Current password')).toHaveValue('');
     expect(api.callsTo('POST', '/auth/connect-codes')).toHaveLength(3);
   }, 20_000);

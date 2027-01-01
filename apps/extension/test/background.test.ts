@@ -359,17 +359,19 @@ describe('Background Service Worker isolation, refresh mutex & domain binding', 
     expect(await clearClipboardIfMatching(expected, salt, dummyDoc, navDenied)).toBe(false);
   });
 
-  it('parses connect strings safely, preserves prior session on failed exchange, and blocks content-script CONNECT_WITH_CODE', async () => {
-    expect(parseConnectString('passwshare://connect?api=https%3A%2F%2Fvault.example.test%2Fapi&code=0123456789abcdef')).toEqual({
+  it('parses connect strings safely, preserves prior session on a failed sign-in to another server, and blocks content-script LOGIN', async () => {
+    expect(parseConnectString('passwshare://connect?api=https%3A%2F%2Fvault.example.test%2Fapi&email=dana%40example.test')).toEqual({
       apiBaseUrl: 'https://vault.example.test/api',
-      code: '0123456789abcdef',
+      email: 'dana@example.test',
     });
+    // A phone's one-time code is not read, only the address is used.
     expect(parseConnectString('passwshare://connect?api=http%3A%2F%2Flocalhost%3A8080%2Fapi&code=0123456789abcdef')).toEqual({
       apiBaseUrl: 'http://localhost:8080/api',
-      code: '0123456789abcdef',
+      email: '',
     });
-    expect(() => parseConnectString('passwshare://connect?api=http%3A%2F%2Fevil.test%2Fapi&code=0123456789abcdef')).toThrow('HTTPS_REQUIRED');
-    expect(() => parseConnectString('passwshare://connect?api=https%3A%2F%2Fvault.test%2Fapi&code=short')).toThrow('INVALID_CONNECT_STRING');
+    expect(() => parseConnectString('passwshare://connect?api=http%3A%2F%2Fevil.test%2Fapi&email=a%40b.test')).toThrow('HTTPS_REQUIRED');
+    expect(() => parseConnectString('passwshare://connect?email=a%40b.test')).toThrow('INVALID_CONNECT_STRING');
+    expect(() => parseConnectString('https://vault.test/api')).toThrow('INVALID_CONNECT_STRING');
 
     const local = memoryStorage();
     const session = memoryStorage();
@@ -381,14 +383,14 @@ describe('Background Service Worker isolation, refresh mutex & domain binding', 
 
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = String(input);
+      if (url === 'https://vault-b.example.test/api/auth/login') {
+        const body = JSON.parse(String(init?.body)) as { password: string };
+        if (body.password === 'wrong-pw') return jsonResponse({ error: 'AUTHENTICATION_FAILED' }, 401);
+        if (body.password === 'malformed-pw') return jsonResponse({}, 200);
+        return jsonResponse({ user: sampleUser, accessToken: 'new-at', refreshToken: 'new-rt' });
+      }
       if (url.endsWith('/auth/login')) {
         return jsonResponse({ user: sampleUser, accessToken: 'old-at', refreshToken: 'old-rt' });
-      }
-      if (url === 'https://vault-b.example.test/api/auth/connect-codes/exchange') {
-        const body = JSON.parse(String(init?.body)) as { code: string };
-        if (body.code === 'expired-code-123456') return jsonResponse({ error: 'AUTHENTICATION_FAILED' }, 401);
-        if (body.code === 'malformed-200-12345') return jsonResponse({}, 200);
-        return jsonResponse({ user: sampleUser, accessToken: 'new-at', refreshToken: 'new-rt' });
       }
       return jsonResponse({ error: 'NOT_FOUND' }, 404);
     }));
@@ -399,27 +401,27 @@ describe('Background Service Worker isolation, refresh mutex & domain binding', 
     await router({ type: 'SET_API_BASE_URL', url: 'https://vault-a.example.test/api' }, popupSender);
     await router({ type: 'LOGIN', email: 'alice@example.test', password: 'pw' }, popupSender);
 
-    // Content script cannot call CONNECT_WITH_CODE.
+    // Content script cannot sign in.
     expect(await router({
-      type: 'CONNECT_WITH_CODE', url: 'https://vault-b.example.test/api', code: 'valid-code-12345678',
+      type: 'LOGIN', url: 'https://vault-b.example.test/api', email: 'alice@example.test', password: 'right-pw',
     }, tabSender)).toEqual({ ok: false, error: 'FORBIDDEN' });
 
-    // Failed connect-code exchange (401 or malformed 200 {}) must preserve the previous valid session on vault-a.
+    // A failed sign-in (401 or malformed 200 {}) must preserve the previous valid session on vault-a.
     const failed = await router({
-      type: 'CONNECT_WITH_CODE', url: 'https://vault-b.example.test/api', code: 'expired-code-123456',
+      type: 'LOGIN', url: 'https://vault-b.example.test/api', email: 'alice@example.test', password: 'wrong-pw',
     }, popupSender);
     expect(failed).toEqual({ ok: false, error: 'AUTHENTICATION_FAILED', status: 401 });
     expect(await client.getStatus()).toMatchObject({ apiBaseUrl: 'https://vault-a.example.test/api', user: sampleUser });
 
     const malformed = await router({
-      type: 'CONNECT_WITH_CODE', url: 'https://vault-b.example.test/api', code: 'malformed-200-12345',
+      type: 'LOGIN', url: 'https://vault-b.example.test/api', email: 'alice@example.test', password: 'malformed-pw',
     }, popupSender);
     expect(malformed).toEqual({ ok: false, error: 'INTERNAL_ERROR', status: 200 });
     expect(await client.getStatus()).toMatchObject({ apiBaseUrl: 'https://vault-a.example.test/api', user: sampleUser });
 
-    // Successful exchange adds vault-b as a second profile while preserving vault-a's session.
+    // A successful one adds vault-b as a second profile while preserving vault-a's session.
     const ok = await router({
-      type: 'CONNECT_WITH_CODE', url: 'https://vault-b.example.test/api', code: 'valid-code-12345678',
+      type: 'LOGIN', url: 'https://vault-b.example.test/api', email: 'alice@example.test', password: 'right-pw',
     }, popupSender);
     expect(ok).toMatchObject({ ok: true, data: { apiBaseUrl: 'https://vault-b.example.test/api', user: sampleUser } });
     const status = await client.getStatus();
@@ -447,9 +449,7 @@ describe('Background Service Worker isolation, refresh mutex & domain binding', 
       const auth = (init?.headers as Record<string, string> | undefined)?.Authorization;
       if (
         url === 'http://localhost:8080/auth/login' ||
-        url === 'http://localhost:8080/auth/connect-codes/exchange' ||
-        url === 'https://vault.example.test/passwshare/auth/login' ||
-        url === 'https://vault.example.test/passwshare/auth/connect-codes/exchange'
+        url === 'https://vault.example.test/passwshare/auth/login'
       ) {
         return new Response('<!doctype html><html><body>SPA</body></html>', {
           status: 200,
@@ -476,18 +476,12 @@ describe('Background Service Worker isolation, refresh mutex & domain binding', 
     const popupSender = { id: RUNTIME_ID, url: 'chrome-extension://ext-runtime-1/popup.html' };
     const tabSender = { id: RUNTIME_ID, url: 'https://github.com/login', tab: { id: 7, url: 'https://github.com/login' } };
 
-    // Missing /api prefix (root or nested subpath) returns API_PATH_HINT for both login and connectWithCode.
+    // Missing /api prefix (root or nested subpath) returns API_PATH_HINT.
     expect(await router({
       type: 'LOGIN', url: 'http://localhost:8080', email: 'a@b.test', password: 'pw',
     }, popupSender)).toEqual({ ok: false, error: 'API_PATH_HINT', status: 200 });
     expect(await router({
-      type: 'CONNECT_WITH_CODE', url: 'http://localhost:8080', code: '0123456789abcdef',
-    }, popupSender)).toEqual({ ok: false, error: 'API_PATH_HINT', status: 200 });
-    expect(await router({
       type: 'LOGIN', url: 'https://vault.example.test/passwshare', email: 'a@b.test', password: 'pw',
-    }, popupSender)).toEqual({ ok: false, error: 'API_PATH_HINT', status: 200 });
-    expect(await router({
-      type: 'CONNECT_WITH_CODE', url: 'https://vault.example.test/passwshare', code: '0123456789abcdef',
     }, popupSender)).toEqual({ ok: false, error: 'API_PATH_HINT', status: 200 });
 
     // Sign into two independent servers.

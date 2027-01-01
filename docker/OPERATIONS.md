@@ -36,7 +36,7 @@ Sessions extend while they are used: the web interface signs out after 1 hour wi
 
 ## Two-factor authentication (TOTP)
 
-Each user turns it on for themselves under **Two-factor sign-in** in the web interface (scan the QR code, confirm with a code): a 6-digit code from an authenticator app (Google Authenticator and alike) is then required after the password at sign-in, when changing the password, when making a connect code, and when downloading or restoring an encrypted backup. Agent keys are not affected. The web sign-in and the extension ask for the code after the password; reload or reinstall an already installed extension after the server update, older builds cannot enter it. Turning it on does not end other sessions, change the password for that. Enabling returns 10 one-time recovery codes; store them away from the phone. Codes depend on time, so keep NTP running on the server.
+Each user turns it on for themselves under **Two-factor sign-in** in the web interface (scan the QR code, confirm with a code): a 6-digit code from an authenticator app (Google Authenticator and alike) is then required after the password at sign-in, when changing the password, when showing the QR code that signs a phone in, and when downloading or restoring an encrypted backup. Agent keys are not affected. The web sign-in and the extension ask for the code after the password; reload or reinstall an already installed extension after the server update, older builds cannot enter it. Turning it on does not end other sessions, change the password for that. Enabling returns 10 one-time recovery codes; store them away from the phone. Codes depend on time, so keep NTP running on the server.
 
 If the phone and the recovery codes are both lost, turn it off from the server:
 

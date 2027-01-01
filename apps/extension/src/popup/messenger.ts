@@ -79,8 +79,8 @@ export function formatPopupError(error: unknown): string {
     if (error.code === 'LOCKED') return 'Vault is locked. Unlock with your master password or sign in again.';
     if (error.code === 'PROFILE_CHANGED') return 'Active server changed. Re-open the menu to fill.';
     if (error.code === 'PENDING_SAVE_EXPIRED') return 'Pending login expired or changed. Please re-enter the password if you still want to save it.';
-    if (error.code === 'NETWORK_ERROR') return 'Network error. If pairing with a one-time code, generate a new connect string.';
-    if (error.code === 'AUTHENTICATION_FAILED') return 'Invalid credentials, expired code, or session expired.';
+    if (error.code === 'NETWORK_ERROR') return 'Cannot reach the server. Check its address and your connection.';
+    if (error.code === 'AUTHENTICATION_FAILED') return 'Invalid credentials or session expired.';
     if (error.code === 'TOTP_REQUIRED') return 'Enter the code from your authenticator app.';
     if (error.code === 'TOTP_INVALID') return 'That code is wrong or already used. Wait for the next one and retry.';
     if (error.code === 'FORBIDDEN') return 'You do not have permission for this action.';

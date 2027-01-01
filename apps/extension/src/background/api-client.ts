@@ -321,60 +321,6 @@ export class BackgroundApiClient {
     });
   }
 
-  /**
-   * Atomically exchanges a single-use connect code against `rawUrl` without clearing
-   * any existing server profile session if the code is invalid/expired or network fails.
-   */
-  async connectWithCode(
-    rawUrl: string,
-    code: string,
-    options: ProfileOptions = {},
-  ): Promise<{ profileId: Id; apiBaseUrl: string; user: PublicUser }> {
-    if (await this.#lock.isLocked()) throw new ExtensionApiError('LOCKED', 401);
-    const resolved = await this.#resolveTargetForAuth({ url: rawUrl, ...(options.profileId ? { profileId: options.profileId } : {}) });
-    const apiBaseUrl = resolved.apiBaseUrl;
-    const startLockGen = this.#lock.generation();
-    const startProfileGen = resolved.profileId ? this.#generationOf(resolved.profileId) : 0;
-
-    const response = await this.#rawFetch(buildUrl(apiBaseUrl, '/auth/connect-codes/exchange'), {
-      method: 'POST',
-      headers: { Accept: 'application/json', 'Content-Type': 'application/json' },
-      body: JSON.stringify({ code }),
-    });
-    const data = await readJson(response);
-    if (!response.ok) throw toAuthEndpointError(apiBaseUrl, response, data);
-    if (data === undefined && looksMissingApiPrefix(apiBaseUrl)) {
-      throw new ExtensionApiError('API_PATH_HINT', response.status);
-    }
-
-    const parsed = parseAuthPayload(data, response.status);
-    return this.#serializeWrite(async () => {
-      if (startLockGen !== this.#lock.generation()) throw new ExtensionApiError('LOCKED', 401);
-      if (resolved.profileId && startProfileGen !== this.#generationOf(resolved.profileId)) {
-        throw new ExtensionApiError('SESSION_SUPERSEDED', 401);
-      }
-      const profile = await this.settings.setApiBaseUrl(apiBaseUrl, {
-        ...(resolved.profileId ? { profileId: resolved.profileId } : {}),
-        ...(options.label ? { label: options.label } : {}),
-        ...(options.description !== undefined ? { description: options.description } : {}),
-      });
-      const generation = this.#bumpGeneration(profile.id);
-      this.#refreshing.delete(profile.id);
-      this.#selectionGeneration += 1;
-      await this.sessions.set({
-        profileId: profile.id,
-        apiBaseUrl: profile.apiBaseUrl,
-        generation,
-        accessToken: parsed.accessToken,
-        refreshToken: parsed.refreshToken,
-        user: parsed.user,
-      });
-      await this.#lock.syncEncryptedVault(await this.sessions.getAll());
-      await this.#lock.recordActivity();
-      return { profileId: profile.id, apiBaseUrl: profile.apiBaseUrl, user: parsed.user };
-    });
-  }
-
   /** Signs out strictly from the selected (or active) server profile, preserving all other profiles. */
   async logout(profileId?: Id): Promise<void> {
     const cleared = await this.#serializeWrite(async () => {
