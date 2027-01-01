@@ -46,6 +46,8 @@ function Workspace({ user, onLogout }: { user: PublicUser; onLogout: () => void 
   const nav = useNavVaults();
   const [menuOpen, setMenuOpen] = useState(false);
   const [creating, setCreating] = useState(false);
+  // Remounts the open project after a transfer, so that it loads with the viewer's new rights.
+  const [transfers, setTransfers] = useState(0);
   const admin = canAccount(user, 'serverUsersManage');
   const personal = nav.projects.find((p) => p.isPersonal && p.createdBy === user.id);
   const shared = nav.projects.filter((p) => !p.isPersonal);
@@ -70,10 +72,11 @@ function Workspace({ user, onLogout }: { user: PublicUser; onLogout: () => void 
         if (!project) return nav.loaded ? <p className="pws-hint">This project does not exist, or you are not a member.</p> : <p role="status">Loading…</p>;
         const tab = vaultTabs(project).includes(current.tab) ? current.tab : 'secrets';
         return (
-          <VaultView key={project.id} user={user} projectId={project.id}
+          <VaultView key={`${project.id}:${transfers}`} user={user} projectId={project.id}
             tabs={<VaultTabs project={project} active={tab} />}
             onProjectsChanged={() => void nav.reload()}>
-            {tab === 'secrets' ? undefined : <VaultAccessPanel key={`${project.id}:${tab}`} projectId={project.id} section={tab} />}
+            {tab === 'secrets' ? undefined : <VaultAccessPanel key={`${project.id}:${tab}`} projectId={project.id} section={tab}
+              onTransferred={() => void nav.reload().then(() => setTransfers((count) => count + 1))} />}
           </VaultView>
         );
       }

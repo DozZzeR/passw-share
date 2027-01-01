@@ -48,10 +48,12 @@ describe('project ownership and user deletion', () => {
     await expect(vault.revealSecret('root', secret.id)).rejects.toMatchObject(forbidden);
   });
 
-  it('transfers a shared project: only a super admin, only to another member, and previous admins become lead', async () => {
+  it('transfers a shared project: by its admin or a super admin, only to another member, and the previous admin becomes lead', async () => {
     const { store, vault } = setup();
     const { project, secret } = await sharedProject(vault);
-    await expect(vault.transferProject('owner', project.id, 'dev')).rejects.toMatchObject(forbidden);
+    await expect(vault.transferProject('dev', project.id, 'owner')).rejects.toMatchObject(forbidden);
+    await expect(vault.transferProject('owner', project.id, 'owner')).rejects.toMatchObject(forbidden);
+    await expect(vault.transferProject('owner', project.id, 'other')).rejects.toMatchObject({ code: 'INVALID_INPUT' });
     await expect(vault.transferProject('admin', project.id, 'dev')).rejects.toMatchObject(forbidden);
     // An outsider, the actor themselves (even as a member) and a disabled member are all refused.
     await expect(vault.transferProject('root', project.id, 'other')).rejects.toMatchObject({ code: 'INVALID_INPUT' });
@@ -71,6 +73,20 @@ describe('project ownership and user deletion', () => {
     expect(evaluateProjectAccess(await store.read(), 'owner', project.id)).toBe('none');
     expect(store.readAudit().find(({ action }) => action === 'project.transferred'))
       .toMatchObject({ actorId: 'root', meta: { toUserId: 'dev', demotedUserIds: ['owner'] } });
+
+    // The new admin hands it back; the one before has no say any more.
+    await expect(vault.transferProject('owner', project.id, 'owner')).rejects.toMatchObject(forbidden);
+    await vault.transferProject('dev', project.id, 'owner');
+    expect(evaluateProjectAccess(await store.read(), 'owner', project.id)).toBe('share');
+    expect(evaluateProjectAccess(await store.read(), 'dev', project.id)).toBe('none');
+  });
+
+  it('keeps exactly one project admin: no second one, no removal', async () => {
+    const { vault } = setup();
+    const { project } = await sharedProject(vault);
+    await expect(vault.addProjectMember('owner', project.id, { userId: 'other', role: 'project_admin' }))
+      .rejects.toMatchObject({ code: 'INVALID_INPUT' });
+    await expect(vault.removeProjectMember('owner', project.id, 'owner')).rejects.toMatchObject({ code: 'CONFLICT' });
   });
 
   it('keeps server admins out of projects they are not members of', async () => {
@@ -106,13 +122,13 @@ describe('project ownership and user deletion', () => {
     expect(store.readAudit().at(-1)).toMatchObject({ action: 'project.deleted', meta: { secretsDestroyed: 1 } });
   });
 
-  it('deletes a user with their personal vault, memberships, groups and grants; refuses while they solely own a project', async () => {
+  it('deletes a user with their personal vault, memberships, groups and grants; refuses while they own a project', async () => {
     const { store, vault } = setup();
     const { project, secret } = await sharedProject(vault);
     const reg = await vault.registerUser({ email: 'gone@example.test', name: 'Gone', passwordHash: 'h' });
     const vaultSecret = await vault.createSecret(reg.userId, { projectId: reg.projectId, title: 'Mine', payload: { password: 'x' } });
 
-    await vault.addProjectMember('owner', project.id, { userId: reg.userId, role: 'project_admin' });
+    await vault.addProjectMember('owner', project.id, { userId: reg.userId, role: 'dev' });
     await vault.grantAccess('owner', { targetType: 'secret', targetId: secret.id, principalType: 'user', principalId: reg.userId, level: 'read' });
     const group = await vault.createGroup('admin', { name: 'Ops' });
     await vault.addGroupMember('admin', group.id, reg.userId);
@@ -120,10 +136,8 @@ describe('project ownership and user deletion', () => {
     await expect(vault.deleteUser('owner', reg.userId)).rejects.toMatchObject(forbidden);
     await expect(vault.deleteUser('admin', 'admin')).rejects.toMatchObject(forbidden);
     await expect(vault.deleteUser('admin', 'root')).rejects.toMatchObject(forbidden);
-    // While 'owner' is the only project_admin of Shop, deleting them would orphan it.
-    await vault.removeProjectMember('owner', project.id, reg.userId);
+    // 'owner' is the project_admin of Shop: deleting them would orphan it.
     await expect(vault.deleteUser('admin', 'owner')).rejects.toMatchObject({ code: 'CONFLICT' });
-    await vault.addProjectMember('owner', project.id, { userId: reg.userId, role: 'project_admin' });
 
     const tombstone = await vault.deleteUser('admin', reg.userId);
     expect(tombstone).toMatchObject({ status: 'deleted', email: `deleted+${reg.userId}@deleted.invalid`, revocationEpoch: 1 });

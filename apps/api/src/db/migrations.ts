@@ -281,4 +281,24 @@ export const migrations: readonly Migration[] = Object.freeze([
       recovery_hashes TEXT[] NOT NULL DEFAULT '{}'
     )`,
   },
+  {
+    // One project_admin per project: its owner (the creator) if still an active admin, else another
+    // active admin. The others become lead, as after a transfer.
+    version: '013_single_project_admin',
+    sql: `
+      UPDATE project_members m SET role = 'lead'
+      FROM (
+        SELECT pm.project_id, pm.user_id, row_number() OVER (
+          PARTITION BY pm.project_id
+          ORDER BY (u.status = 'active') DESC, (pm.user_id = p.created_by) DESC, pm.user_id
+        ) AS place
+        FROM project_members pm
+        JOIN projects p ON p.id = pm.project_id
+        JOIN users u ON u.id = pm.user_id
+        WHERE pm.role = 'project_admin'
+      ) ranked
+      WHERE ranked.place > 1 AND m.project_id = ranked.project_id AND m.user_id = ranked.user_id;
+      CREATE UNIQUE INDEX project_members_single_admin_idx ON project_members (project_id) WHERE role = 'project_admin';
+    `,
+  },
 ]);

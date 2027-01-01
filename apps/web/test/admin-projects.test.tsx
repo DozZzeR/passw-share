@@ -51,14 +51,14 @@ describe('server admin: project rights, user deletion and shared projects', () =
     expect(screen.queryByTestId('admin-user-u1')).not.toBeInTheDocument();
   });
 
-  it('explains why a sole project admin cannot be deleted', async () => {
+  it('explains why a project admin cannot be deleted', async () => {
     mockApi({ ...baseRoutes, 'GET /admin/projects': reply([]), 'DELETE /admin/users/:id': fail(409, 'CONFLICT') });
     const user = userEvent.setup();
     render(<AdminPanel user={adminUser} />);
     const row = within(await screen.findByTestId('admin-user-u1'));
     await user.click(row.getByRole('button', { name: 'Delete user' }));
     await user.click(row.getByRole('button', { name: /confirm delete/i }));
-    expect(await screen.findByText(/only project admin of a shared project/)).toBeInTheDocument();
+    expect(await screen.findByText(/project admin of a shared project/)).toBeInTheDocument();
   });
 
   it('lets a super admin transfer a project to another member and delete it', async () => {

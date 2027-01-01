@@ -10,18 +10,20 @@ import { Button } from '../../shared/ui/Button';
 import { ErrorBanner } from '../../shared/ui/ErrorBanner';
 import { Field, SelectField } from '../../shared/ui/Field';
 
-/** Roles only a project admin may hand out or take away; mirrors core canManageProjectRole. */
-const privilegedRoles: readonly ProjectRole[] = ['project_admin', 'member_manager'];
+/** A project has one admin: the role moves only by transfer. Member managers are the project admin's to appoint. */
+const mayHandle = (role: ProjectRole, isProjectAdmin: boolean) =>
+  role !== 'project_admin' && (isProjectAdmin || role !== 'member_manager');
 
 interface MemberFormProps {
   members: readonly ProjectMember[];
   isPersonal?: boolean;
   forbidden?: boolean;
   canManage?: boolean;
-  /** Adds members directly and manages project_admin / member_manager; a member manager only proposes members. */
+  /** Adds members directly, appoints member managers and may transfer the project; a member manager only proposes members. */
   isProjectAdmin?: boolean;
   onAdd: (userIdOrEmail: Id, role: ProjectRole) => Promise<void>;
   onRemove: (userId: Id) => Promise<void>;
+  onTransfer: (userId: Id) => Promise<void>;
   /** Pending requests to add members; null when the caller may not see them. */
   roleRequests?: RoleRequestList | null;
   onRequest: (userIdOrEmail: Id, role: ProjectRole) => Promise<void>;
@@ -30,16 +32,17 @@ interface MemberFormProps {
 }
 
 export function MemberForm({
-  members, isPersonal = false, forbidden = false, canManage = true, isProjectAdmin = true, onAdd, onRemove,
+  members, isPersonal = false, forbidden = false, canManage = true, isProjectAdmin = true, onAdd, onRemove, onTransfer,
   roleRequests = null, onRequest, onApprove, onReject,
 }: MemberFormProps) {
   const [userIdOrEmail, setUserIdOrEmail] = useState('');
   const [role, setRole] = useState<ProjectRole>('dev');
+  const [transferTo, setTransferTo] = useState<Id | null>(null);
   const { run, pending, error } = useAsyncAction();
   const fields = describeError(error).fieldErrors;
-  const assignable = projectRoles.filter((value) => isProjectAdmin || !privilegedRoles.includes(value));
+  const assignable = projectRoles.filter((value) => mayHandle(value, isProjectAdmin));
   const pendingRequests = roleRequests?.requests ?? [];
-  const mayRemove = (member: ProjectMember) => canManage && (isProjectAdmin || !privilegedRoles.includes(member.role));
+  const mayRemove = (member: ProjectMember) => canManage && mayHandle(member.role, isProjectAdmin);
 
   if (isPersonal) {
     return (
@@ -108,6 +111,9 @@ export function MemberForm({
           </ul>
         </section>
       ) : null}
+      {isProjectAdmin && !forbidden && members.length === 1 ? (
+        <p className="pws-hint">You are the only member. Add a second one: without them nobody can take the project over if you lose access.</p>
+      ) : null}
       {forbidden ? (
         <p className="pws-hint">You do not have permission to view project members.</p>
       ) : members.length > 0 ? (
@@ -119,13 +125,26 @@ export function MemberForm({
                 {member.email ? <small>{member.email}</small> : null}
                 <span className="pws-people__tags"><Badge>{roleLabel(member.role)}</Badge></span>
               </span>
-              {mayRemove(member) ? (
-                <Button
-                  variant="danger" className="pws-btn--sm" disabled={pending}
-                  onClick={() => void run(() => onRemove(member.userId))}
-                >
-                  Remove
-                </Button>
+              {transferTo === member.userId ? (
+                <span className="pws-actions">
+                  <small>They become project admin, you become lead and lose access that is not granted to you.</small>
+                  <Button variant="danger" className="pws-btn--sm" disabled={pending}
+                    onClick={() => void run(() => onTransfer(member.userId))}>Confirm transfer</Button>
+                  <Button className="pws-btn--sm" disabled={pending} onClick={() => setTransferTo(null)}>Cancel</Button>
+                </span>
+              ) : mayRemove(member) ? (
+                <span className="pws-actions">
+                  {isProjectAdmin ? (
+                    <Button className="pws-btn--sm" disabled={pending}
+                      onClick={() => setTransferTo(member.userId)}>Make project admin</Button>
+                  ) : null}
+                  <Button
+                    variant="danger" className="pws-btn--sm" disabled={pending}
+                    onClick={() => void run(() => onRemove(member.userId))}
+                  >
+                    Remove
+                  </Button>
+                </span>
               ) : null}
             </li>
           ))}

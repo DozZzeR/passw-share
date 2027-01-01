@@ -222,6 +222,8 @@ export function useSharing(initialProjectId?: Id) {
     refreshAccessAux(targetProject);
   }, [projectId, refreshAccessAux]);
 
+  const transferProject = useCallback((userId: Id) => projectApi.transfer(projectId, userId), [projectId]);
+
   const createGrant = useCallback(async (request: GrantRequest) => {
     const targetProject = request.targetType === 'project' ? request.targetId : (request.projectId ?? projectId);
     const grant = await grantApi.create(request);
@@ -248,7 +250,7 @@ export function useSharing(initialProjectId?: Id) {
     categories, categoriesForbidden, members, membersForbidden, grants,
     secrets, eligiblePrincipals, accessReport, loading, error, setError,
     roleRequests, requestRole, approveRoleRequest, rejectRoleRequest,
-    createCategory, addMember, removeMember, createGrant, revokeGrant,
+    createCategory, addMember, removeMember, transferProject, createGrant, revokeGrant,
   };
 }
 

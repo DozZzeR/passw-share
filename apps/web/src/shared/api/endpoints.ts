@@ -104,6 +104,8 @@ export const projectApi = {
     apiRequest<void>(`/projects/${seg(projectId)}/role-requests/${seg(requestId)}`, { method: 'DELETE' }),
   removeMember: (projectId: Id, userId: Id) =>
     apiRequest<void>(`/projects/${seg(projectId)}/members/${seg(userId)}`, { method: 'DELETE' }),
+  transfer: (projectId: Id, userId: Id) =>
+    apiRequest<void>(`/projects/${seg(projectId)}/transfer`, { method: 'POST', body: { userId } }),
   eligiblePrincipals: (projectId: Id, signal?: AbortSignal) =>
     apiRequest<EligiblePrincipals>(`/projects/${seg(projectId)}/eligible-principals`, { signal }),
   accessReport: (projectId: Id, signal?: AbortSignal) =>

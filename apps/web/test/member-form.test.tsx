@@ -14,7 +14,7 @@ const members: ProjectMember[] = [
 describe('MemberForm for a member manager', () => {
   it('offers only non-privileged roles and no Remove on admins or managers', () => {
     render(
-      <MemberForm members={members} canManage isProjectAdmin={false} onAdd={vi.fn()} onRemove={vi.fn()} onRequest={vi.fn()} />,
+      <MemberForm members={members} canManage isProjectAdmin={false} onAdd={vi.fn()} onRemove={vi.fn()} onTransfer={vi.fn()} onRequest={vi.fn()} />,
     );
     const roles = within(screen.getByLabelText('Project role')).getAllByRole('option').map((o) => o.textContent);
     expect(roles).not.toContain('Project admin');
@@ -25,11 +25,21 @@ describe('MemberForm for a member manager', () => {
     expect(within(screen.getByTestId('member-u3')).getByRole('button', { name: 'Remove' })).toBeInTheDocument();
   });
 
-  it('lets a project admin assign and remove every role', () => {
-    render(<MemberForm members={members} canManage onAdd={vi.fn()} onRemove={vi.fn()} onRequest={vi.fn()} />);
+  it('lets a project admin manage every role but their own, which moves only by a confirmed transfer', async () => {
+    const onTransfer = vi.fn(async () => undefined);
+    const user = userEvent.setup();
+    render(<MemberForm members={members} canManage onAdd={vi.fn()} onRemove={vi.fn()} onTransfer={onTransfer} onRequest={vi.fn()} />);
     const roles = within(screen.getByLabelText('Project role')).getAllByRole('option').map((o) => o.textContent);
-    expect(roles).toContain('Project admin');
-    expect(screen.getAllByRole('button', { name: 'Remove' })).toHaveLength(3);
+    expect(roles).not.toContain('Project admin');
+    expect(roles).toContain('Member manager');
+    expect(screen.getAllByRole('button', { name: 'Remove' })).toHaveLength(2);
+    expect(within(screen.getByTestId('member-u1')).queryByRole('button')).toBeNull();
+
+    const dan = within(screen.getByTestId('member-u3'));
+    await user.click(dan.getByRole('button', { name: 'Make project admin' }));
+    expect(onTransfer).not.toHaveBeenCalled();
+    await user.click(dan.getByRole('button', { name: 'Confirm transfer' }));
+    expect(onTransfer).toHaveBeenCalledWith('u3');
   });
 
   it('turns every addition by a member manager into a request', async () => {
@@ -45,7 +55,7 @@ describe('MemberForm for a member manager', () => {
     };
     const user = userEvent.setup();
     render(
-      <MemberForm members={members} canManage isProjectAdmin={false} onAdd={onAdd} onRemove={vi.fn()}
+      <MemberForm members={members} canManage isProjectAdmin={false} onAdd={onAdd} onRemove={vi.fn()} onTransfer={vi.fn()}
         roleRequests={roleRequests} onRequest={onRequest} onApprove={vi.fn()} onReject={onReject} />,
     );
     expect(screen.getByText(/a project admin must approve every new member/i)).toBeInTheDocument();
@@ -70,7 +80,7 @@ describe('MemberForm for a member manager', () => {
     };
     const user = userEvent.setup();
     render(
-      <MemberForm members={members} canManage onAdd={vi.fn()} onRemove={vi.fn()}
+      <MemberForm members={members} canManage onAdd={vi.fn()} onRemove={vi.fn()} onTransfer={vi.fn()}
         roleRequests={roleRequests} onRequest={vi.fn()} onApprove={onApprove} onReject={vi.fn()} />,
     );
     expect(screen.getByRole('button', { name: 'Add member' })).toBeInTheDocument();

@@ -102,6 +102,33 @@ describe.skipIf(!PG_TEST_URL)('PostgreSQL integration, persistence & concurrency
     }
   }, 30_000);
 
+  it('leaves one project admin per project on upgrade: the owner, or another active admin', async () => {
+    // The state before migration 013: several admins in one project.
+    await pool.query('DROP INDEX project_members_single_admin_idx');
+    await pool.query("DELETE FROM schema_migrations WHERE version = '013_single_project_admin'");
+    await pool.query(`
+      INSERT INTO users (id, email, name, password_hash, system_role, status) VALUES
+        ('ann', 'ann@pg.test', 'Ann', 'h', 'user', 'active'), ('zoe', 'zoe@pg.test', 'Zoe', 'h', 'user', 'active'),
+        ('off', 'off@pg.test', 'Off', 'h', 'user', 'disabled');
+      INSERT INTO workspaces (id, name, kind) VALUES ('w', 'W', 'company');
+      INSERT INTO projects (id, workspace_id, name, created_by, is_personal) VALUES
+        ('owned', 'w', 'Owned', 'zoe', false), ('orphan', 'w', 'Orphan', 'off', false), ('single', 'w', 'Single', 'off', false);
+      INSERT INTO project_members (project_id, user_id, role) VALUES
+        ('owned', 'ann', 'project_admin'), ('owned', 'zoe', 'project_admin'),
+        ('orphan', 'off', 'project_admin'), ('orphan', 'zoe', 'project_admin'), ('orphan', 'ann', 'dev'),
+        ('single', 'off', 'project_admin');
+    `);
+    expect(await runMigrations(pool)).toEqual(['013_single_project_admin']);
+    const { rows } = await pool.query<{ row: string }>(
+      "SELECT project_id || ':' || user_id || ':' || role AS row FROM project_members ORDER BY 1");
+    expect(rows.map(({ row }) => row)).toEqual([
+      'orphan:ann:dev', 'orphan:off:lead', 'orphan:zoe:project_admin',
+      'owned:ann:lead', 'owned:zoe:project_admin', 'single:off:project_admin',
+    ]);
+    await expect(pool.query("UPDATE project_members SET role = 'project_admin' WHERE project_id = 'owned' AND user_id = 'ann'"))
+      .rejects.toThrow(/project_members_single_admin_idx/);
+  }, 30_000);
+
   it('slides web and client sessions on use and ends both at the absolute cap', async () => {
     const server = await boot();
     try {

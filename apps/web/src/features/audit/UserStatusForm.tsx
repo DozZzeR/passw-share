@@ -67,7 +67,7 @@ export function UserStatusForm({ currentUser, directory }: UserStatusFormProps) 
       {guardError ? <p role="alert">{guardError}</p> : null}
       {soleOwner ? (
         <p role="alert">
-          This user is the only project admin of a shared project. A super admin can transfer it to another member under Projects, or it can be deleted there.
+          This user is the project admin of a shared project. A super admin can transfer it to another member under Projects, or it can be deleted there.
         </p>
       ) : null}
       {notice ? <p role="status">{notice}</p> : null}

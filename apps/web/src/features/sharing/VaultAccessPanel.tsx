@@ -26,7 +26,11 @@ function secretFromQuery(): Id | undefined {
 }
 
 /** One section of a shared vault's administration; the vault page shows it under its tab. */
-export function VaultAccessPanel({ projectId, section }: { projectId: Id; section: SharingSection }) {
+export function VaultAccessPanel({ projectId, section, onTransferred }: {
+  projectId: Id; section: SharingSection;
+  /** The viewer handed the project over: their own rights in it changed. */
+  onTransferred?: () => void;
+}) {
   const sharing = useSharing(projectId);
   const project = sharing.selectedProject;
   const isPersonal = project?.isPersonal === true;
@@ -47,6 +51,10 @@ export function VaultAccessPanel({ projectId, section }: { projectId: Id; sectio
             isProjectAdmin={!project || canProject(project, 'update')}
             onAdd={sharing.addMember}
             onRemove={sharing.removeMember}
+            onTransfer={async (userId) => {
+              await sharing.transferProject(userId);
+              onTransferred?.();
+            }}
             roleRequests={sharing.roleRequests}
             onRequest={sharing.requestRole}
             onApprove={sharing.approveRoleRequest}

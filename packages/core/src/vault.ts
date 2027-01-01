@@ -582,19 +582,21 @@ export class VaultService {
   }
 
   /**
-   * A super admin hands a shared project to one of its members: they become project_admin and every
-   * other project_admin becomes lead. Never to an outsider or to themselves: only the project's own
-   * admin lets people in, so a server admin cannot reach its secrets through an account they control.
+   * Hands a shared project to another of its members: they become its one project_admin and the
+   * previous one becomes lead. Done by the project_admin, or by a super admin when that one is gone.
+   * Never to an outsider or to the actor: only the project's own admin lets people in, so a server
+   * admin cannot reach its secrets through an account they control.
    */
   async transferProject(actorId: Id, projectId: Id, toUserId: Id): Promise<ManagedProject> {
     const newOwnerId = required(toUserId);
     return this.store.withLocks([`project:${projectId}`], async () => {
       const snapshot = await this.store.read({ projects: [projectId] });
       const actor = snapshot.users.get(actorId);
-      approve(actor?.status === 'active' && actor.systemRole === 'super_admin' && newOwnerId !== actorId);
       const project = snapshot.projects.get(projectId);
       if (!project) throw new DomainError('NOT_FOUND');
-      approve(!isPrivateProject(snapshot, project));
+      approve(!isPrivateProject(snapshot, project) && newOwnerId !== actorId);
+      approve(canAdministerProject(snapshot, actorId, projectId) ||
+        (actor?.status === 'active' && actor.systemRole === 'super_admin'));
       const members = snapshot.projectMembers.filter((member) => member.projectId === projectId);
       if (snapshot.users.get(newOwnerId)?.status !== 'active' ||
           !members.some((member) => member.userId === newOwnerId)) throw new DomainError('INVALID_INPUT');
@@ -634,7 +636,7 @@ export class VaultService {
   /**
    * Deletes a user: their personal vault is destroyed, memberships and group seats are dropped,
    * grants to them are revoked, and the account becomes a tombstone (its email is freed). Refused
-   * with CONFLICT while the user is the only project_admin of a shared project: transfer it first.
+   * with CONFLICT while the user is the project_admin of a shared project: transfer it first.
    */
   async deleteUser(actorId: Id, userId: Id): Promise<User> {
     const target = await this.getUser(userId);
@@ -662,13 +664,7 @@ export class VaultService {
         const personalIds = new Set(personal.map((project) => project.id));
         const memberships = snapshot.projectMembers.filter((member) =>
           member.userId === userId && !personalIds.has(member.projectId));
-        for (const membership of memberships) {
-          if (membership.role !== 'project_admin') continue;
-          const otherAdmin = snapshot.projectMembers.some((member) => member.projectId === membership.projectId &&
-            member.userId !== userId && member.role === 'project_admin' &&
-            snapshot.users.get(member.userId)?.status === 'active');
-          if (!otherAdmin) throw new DomainError('CONFLICT');
-        }
+        if (memberships.some((member) => member.role === 'project_admin')) throw new DomainError('CONFLICT');
 
         const personalTargets = new Set([...personalIds,
           ...[...snapshot.categories.values()].filter((c) => personalIds.has(c.projectId)).map((c) => c.id),
@@ -724,11 +720,13 @@ export class VaultService {
     });
   }
 
+  /** A project has exactly one project_admin: the role changes hands only through transferProject. */
   async addProjectMember(actorId: Id, projectId: Id, input: AddProjectMember): Promise<ProjectMember> {
     return this.store.withLocks([`project:${projectId}`], async () => {
       const snapshot = await this.store.read({ projects: [projectId] });
       if (!snapshot.projects.has(projectId)) throw new DomainError('NOT_FOUND');
       approve(canAdministerProject(snapshot, actorId, projectId));
+      if (input.role === 'project_admin') throw new DomainError('INVALID_INPUT');
       const member: ProjectMember = { projectId, userId: this.newMemberUser(snapshot, projectId, input).id, role: input.role };
       await this.commit({
         projectMembers: [member],
@@ -776,7 +774,7 @@ export class VaultService {
     return { userId: this.newMemberUser(snapshot, projectId, input).id, role: input.role };
   }
 
-  /** Removes a project member; refuses to remove the last project_admin to avoid orphaned projects. */
+  /** Removes a project member; never the project_admin, who must transfer the project first. */
   async removeProjectMember(actorId: Id, projectId: Id, userId: Id): Promise<void> {
     const targetUserId = required(userId);
     return this.store.withLocks([`project:${projectId}`], async () => {
@@ -787,9 +785,7 @@ export class VaultService {
       const target = members.find((member) => member.userId === targetUserId);
       if (!target) throw new DomainError('NOT_FOUND');
       approve(canManageProjectRole(snapshot, actorId, projectId, target.role));
-      if (target.role === 'project_admin' && !members.some((m) => m.role === 'project_admin' && m.userId !== targetUserId && snapshot.users.get(m.userId)?.status === 'active')) {
-        throw new DomainError('CONFLICT');
-      }
+      if (target.role === 'project_admin') throw new DomainError('CONFLICT');
       const directGrants = [...snapshot.grants.values()].filter((grant) =>
         grant.revokedAt == null && grant.principalType === 'user' && grant.principalId === targetUserId &&
         resolveTargetProject(snapshot, grant)?.id === projectId);

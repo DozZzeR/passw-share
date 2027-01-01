@@ -80,6 +80,15 @@ export function projectRoutes(app: FastifyInstance, { vault, agents, roleRequest
     return reply.status(204).send();
   });
 
+  // The project admin hands the project to another member and becomes lead.
+  app.post('/projects/:id/transfer', async (request, reply) => {
+    const { user } = requireHumanAuth(request);
+    const { id } = idParams.parse(request.params);
+    const { userId } = transferBody.parse(request.body);
+    await vault.transferProject(user.id, id, userId);
+    return reply.status(204).send();
+  });
+
   app.get('/projects/:id/eligible-principals', async (request) => {
     const { user } = requireHumanAuth(request);
     const { id } = idParams.parse(request.params);
